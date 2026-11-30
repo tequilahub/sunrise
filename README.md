@@ -101,5 +101,18 @@ Each module in [`src/sunrise`](src/sunrise) has a short README with an introduct
 # Examples
 The [examples](examples/) folder has scripts for most modules, for instance the [hybrid molecule](examples/hybrid_molecule/README_example.py), [CLPO orbitals](examples/CLPO_orbitals), [ADAPT](examples/ADAPT), the [circuit visualizer](examples/circuit_visualizer) and the [valence bond embedding](examples/VB_embedding/embedding.py).
 
+# Documentation
+The documentation is at [tequilahub.github.io/sunrise](https://tequilahub.github.io/sunrise/), with the release (`stable`) and the development (`devel`) version.
+To build it locally, install the docs extra and TenCirChem-NG (the TCC backend subclasses `tencirchem`, which cannot be mocked), plus LaTeX with `dvisvgm` for the formulas, then run
+
+```bash
+pip install -e ".[docs]"
+pip install git+https://github.com/davibinco/TenCirChem-NG.git
+cd docs
+make html SPHINXOPTS="-W --keep-going"
+```
+
+and open `docs/_build/html/index.html`. The options are the ones CI uses: any warning, for instance a broken docstring, fails the build.
+
 # License
 This project is licensed under the [MIT License](LICENSE). JANPA, used for the CLPO orbitals, comes with [janpa-py](https://github.com/davibinco/janpa-py), which lists its own citation requirements.
