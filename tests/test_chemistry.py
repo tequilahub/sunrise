@@ -2062,3 +2062,22 @@ def test_basis_convention(tmp_path):
             basis_convention="pyscff",
             **integrals,
         )
+
+
+def test_nbody_tensor_getitem_setitem():
+    n = 4
+    elems = numpy.random.rand(n, n, n, n)
+    # symmetrize to a valid chem ordering (pq|rs) = (qp|rs) = (pq|sr) = (rs|pq)
+    elems = elems + elems.transpose(1, 0, 2, 3)
+    elems = elems + elems.transpose(0, 1, 3, 2)
+    elems = elems + elems.transpose(2, 3, 0, 1)
+    g = qc.NBodyTensor(elems=elems.copy(), ordering="chem")
+
+    assert g[0, 1, 2, 3] == elems[0, 1, 2, 3]
+    assert numpy.allclose(g[:, 0, 1:3, 2], elems[:, 0, 1:3, 2])
+
+    g[0, 1, 2, 3] = 5.0
+    assert g.elems[0, 1, 2, 3] == 5.0
+    g[1] = 0.0
+    assert numpy.allclose(g.elems[1], 0.0)
+    assert numpy.allclose(g.elems[0, 1, 2, 3], 5.0)
