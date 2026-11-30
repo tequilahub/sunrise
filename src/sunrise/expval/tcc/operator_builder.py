@@ -139,7 +139,12 @@ def _matches_restricted(no, int1e, int2e, constant, n_orb) -> bool:
         for s in spins:
             for t in spins:
                 implied += FermionOperator(
-                    ((int(i + s), 1), (int(k + t), 1), (int(l + t), 0), (int(j + s), 0)),
+                    (
+                        (int(i + s), 1),
+                        (int(k + t), 1),
+                        (int(l + t), 0),
+                        (int(j + s), 0),
+                    ),
                     0.5 * int2e[i, j, k, l],
                 )
     diff = normal_ordered(implied - no)
