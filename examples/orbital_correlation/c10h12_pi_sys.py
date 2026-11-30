@@ -5,11 +5,6 @@ from sunrise.fermionic_operations.givens_rotations import get_givens_circuit
 from sunrise.orbital_correlation.density_matrix_utils import *
 from sunrise.orbital_correlation.quantum_info_utils import *
 
-# import sys
-# sys.path.insert(1,'fastspa')
-# from decompose import decompose
-# from spa import run_spa
-
 geometry = """
 C -5.570819 -0.217743 0.000000
 H -5.646184 -1.298410 0.000000
@@ -56,7 +51,7 @@ edges = [(0, 1), (2, 3), (4, 5), (6, 7), (8, 9)]
 #     [0, 0, 0, 0, 0, 0, 0, 0, 1,-1]
 # ], dtype=float)
 # U = mol.make_ansatz(name="HCB-SPA", edges=edges)
-# opt = run_spa(mol=mol, edges=edges,initial_guess=initial_guess.T, decompose=True, silent=False, grouping=12, fast_rdm=True) # optimization through fast-spa
+# opt = sun.SPAFP.run_spa(mol=mol, edges=edges,initial_guess=initial_guess.T, decompose=True, silent=False, grouping=12, fast_rdm=True) # optimization through fast-spa
 # mo_coeff = opt.mo_coeff
 # with open('c10h12_spa_orb.npy', 'wb') as f:
 #     np.save(f, opt.mo_coeff)
