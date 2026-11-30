@@ -10,10 +10,10 @@ from tequila import SUPPORTED_BACKENDS, TequilaWarning
 
 import sunrise as sn
 from sunrise.expval import SUPPORTED_FERMIONIC_BACKENDS, Braket
-from sunrise.MCVBT.big_exp import BigExpVal
-from sunrise.MCVBT.gem import solve_gem
 from sunrise.molecules.fermionic_base import FermionicBase
 from sunrise.molecules.qubit_base import QuantumChemistryBase
+from sunrise.valence_bond.MCVBT.big_exp import BigExpVal
+from sunrise.valence_bond.MCVBT.gem import solve_gem
 
 
 class mcvbt:
@@ -52,7 +52,7 @@ class mcvbt:
 
     Examples
     --------
-    >>> from sunrise.MCVBT.gnm import mcvbt
+    >>> from sunrise.valence_bond.MCVBT.gnm import mcvbt
     >>> graphs = [[(0, 1), (2, 3)], [(0, 3), (1, 2)], [(0, 2), (1, 3)]]  # H4
     >>> solver = mcvbt(mol=mol, graphs=graphs, solver="spex", filename="h4.csv")
     >>> energies = solver.calculate_groundstate(init_strategy="pre-optimize")

@@ -4,7 +4,7 @@ import warnings
 import tequila as tq
 
 import sunrise as sun
-from sunrise.MCVBT.gnm import mcvbt
+from sunrise.valence_bond.MCVBT.gnm import mcvbt
 
 warnings.filterwarnings("ignore", category=tq.TequilaWarning)
 

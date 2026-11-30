@@ -88,8 +88,7 @@ Each module in [`src/sunrise`](src/sunrise) has a short README with an introduct
 | [ADAPT](src/sunrise/ADAPT) | adaptive circuit construction (ADAPT-VQE) |
 | [orbital_transformations](src/sunrise/orbital_transformations) | orbital bases, also by name with `mol.use_orbitals`: native (Löwdin) orbitals, CLPO and HAO, MEAO |
 | [graph_selection](src/sunrise/graph_selection) | choosing SPA edges |
-| [spafastprototype](src/sunrise/spafastprototype) | splits (HCB) expectation values into smaller pieces to speed up SPA |
-| [MCVBT](src/sunrise/MCVBT) | multi-configurational valence bond theory |
+| [valence_bond](src/sunrise/valence_bond) | valence bond methods: `fastspa` splits (HCB) expectation values into smaller pieces to speed up SPA, `MCVBT` is multi-configurational valence bond theory |
 | [excited_states](src/sunrise/excited_states) | excited states with variational quantum deflation (VQD) |
 | [measurement](src/sunrise/measurement) | optimized measurements with hard-core bosons |
 | [orbital_correlation](src/sunrise/orbital_correlation) | orbital entanglement and correlation measures |

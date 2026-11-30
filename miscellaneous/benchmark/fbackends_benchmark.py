@@ -49,7 +49,7 @@ def point(workload, backend, n):
 
     import sunrise as sn
     from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
-    from sunrise.spafastprototype.spa import make_initial_orbital_guess
+    from sunrise.valence_bond.fastspa.spa import make_initial_orbital_guess
 
     # openfermion drops coefficients below 1e-8 while it builds the qubit Hamiltonian (~3e-8 Ha);
     # 1e-12 as spex uses, so that qulacs gets the same Hamiltonian as the fermionic backends
