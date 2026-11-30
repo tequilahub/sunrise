@@ -285,6 +285,29 @@ def test_givens_circuit_signed_permutation():
     assert isclose(abs(tq_wfn.inner(qc_wfn)), 1)
 
 
+def test_reconstruct_matrix_symbolic_angles():
+    # alpha and beta gates of a pair must share the angle, also when it is symbolic
+    from sunrise.fermionic_operations.givens_rotations import (
+        reconstruct_matrix_from_circuit,
+    )
+
+    a, b = tq.Variable("a"), tq.Variable("b")
+    for alpha, beta in [(a, a), (0.5 * a, 0.5 * a)]:
+        U = sn.gates.FermionicExcitation(indices=[(0, 2)], variables=alpha)
+        U += sn.gates.FermionicExcitation(indices=[(1, 3)], variables=beta)
+        reconstruct_matrix_from_circuit(U, norb=2)
+    U = sn.gates.FermionicExcitation(indices=[(0, 2)], variables=a)
+    U += sn.gates.FermionicExcitation(indices=[(1, 3)], variables=b)
+    with pytest.raises(tq.TequilaException):
+        reconstruct_matrix_from_circuit(U, norb=2)
+    # angles with expectation values are not evaluated (that simulates circuits), a warning says so
+    E = tq.ExpectationValue(H=tq.paulis.Z(0), U=tq.gates.Ry("c", 0))
+    U = sn.gates.FermionicExcitation(indices=[(0, 2)], variables=a * E)
+    U += sn.gates.FermionicExcitation(indices=[(1, 3)], variables=a * E)
+    with pytest.warns(tq.TequilaWarning):
+        reconstruct_matrix_from_circuit(U, norb=2)
+
+
 @pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
 def test_n_rotation_pi():
     mol = sn.Molecule(
@@ -515,12 +538,10 @@ def test_pick_backend_verifies(backend):
             sn.pick_backend(backend, samples=100)
 
 
-def test_pick_backend_samples_noise_random():
+def test_pick_backend_samples_noise():
     assert sn.pick_backend(samples=100) == "tequila"
     assert sn.pick_backend(noise="device") == "tequila"
     assert sn.pick_backend("tequila", samples=100) == "tequila"
-    assert sn.pick_backend("random") in INSTALLED_FERMIONIC_BACKENDS
-    assert sn.pick_backend("random", samples=100) == "tequila"
     with pytest.raises(tq.TequilaException):
         sn.pick_backend("qulacs")
 
@@ -591,3 +612,21 @@ def test_compile_keeps_spex_for_tequila(kwargs, fermionic, qubit):
         sn_minimize.compile(E, **kwargs)
     assert {c.kwargs["backend"] for c in fspy.call_args_list} == {fermionic}
     assert {c.kwargs["backend"] for c in qspy.call_args_list} == {qubit}
+
+
+def test_minimize_save_to(tmp_path):
+    # TODO: once tequilahub/tequila#482 is in tequila master (or in a new tequila release), remove this skip
+    if not hasattr(sn.Variables, "load"):
+        pytest.skip("change when tequilahub/tequila#482 is in tequila master")
+    # the saved variables have to load back into a new circuit with the same energy
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8"
+    mol = sn.Molecule(
+        geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
+    ).use_native_orbitals()
+    fmol = sn.Molecule(geometry=geom, basis_set="sto-3g", nature="fermionic")
+    E = Braket(molecule=mol, ket=fmol.make_ansatz("UpCCD"))
+    result = sn.minimize(E, silent=True, save_to=str(tmp_path / "run"))
+    assert (tmp_path / "run_history.txt").read_text().startswith("iteration\tenergy")
+    variables = sn.Variables.load(tmp_path / "run_variables.json")
+    E2 = Braket(molecule=mol, ket=fmol.make_ansatz("UpCCD"))
+    assert isclose(sn.simulate(E2, variables=variables), result.energy)

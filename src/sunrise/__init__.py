@@ -31,6 +31,7 @@ from sunrise.expval import (
 from sunrise.fermionic_operations import gates
 from sunrise.fermionic_operations.circuit import FCircuit
 from sunrise.expval.minimize import grad, minimize, simulate
+from tequila.objective.objective import Variables
 from sunrise.expval.orbital_optimizer import optimize_orbitals
 from sunrise import graphical
 from sunrise.expval import (
@@ -44,17 +45,22 @@ from sunrise import CLPO
 from sunrise.CLPO.orbital_transformation import (
     generate_CLPO_molecule_edges,
     generate_HAO_molecule,
+    generate_HAO_molecule_edges,
 )
+from sunrise import MEAO
+from sunrise.MEAO import generate_MEAO_molecule
 from sunrise.MCVBT.gnm import mcvbt
 from sunrise import spafastprototype as SPAFP
 from sunrise import ADAPT
 from sunrise import ADAPT as adapt
 from sunrise import graph_selection
 from sunrise import utils
+from sunrise import excited_states
 
 __all__ = [
     "ADAPT",
     "CLPO",
+    "MEAO",
     "SPAFP",
     "Braket",
     "ExpectationValue",
@@ -72,12 +78,16 @@ __all__ = [
     "ParametersQC",
     "QuantumChemistryBase",
     "RealBraKet",
+    "Variables",
     "adapt",
     "chemistry",
     "draw",
+    "excited_states",
     "gates",
     "generate_CLPO_molecule_edges",
     "generate_HAO_molecule",
+    "generate_HAO_molecule_edges",
+    "generate_MEAO_molecule",
     "giuseppe",
     "giuseppe_bar",
     "grad",
