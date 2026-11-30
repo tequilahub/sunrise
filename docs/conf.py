@@ -13,7 +13,7 @@ sys.path.insert(0, os.path.abspath("../src"))
 # -- Project information -----------------------------------------------------
 
 project = "sunrise"
-copyright = "2025, Sunrise Developers"
+copyright = "2024, Fco. Javier del Arco Santos"
 author = "Sunrise Developers"
 
 # the commit the docs are built from: shown as version and used in the links to GitHub
