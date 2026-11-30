@@ -68,7 +68,7 @@ Because each bond becomes an orbital *pair*, CLPOs also give a natural graph of 
 
 The same is available as molecule methods for all natures: `mol.use_HAO_orbitals()`, `mol.use_HAO_orbitals_and_edges()`, `mol.use_CLPO_orbitals()`, `mol.use_CLPO_orbitals_and_edges()` and `mol.get_spa_edges()`.
 
-UHF references (PySCF only, e.g. a broken-symmetry `scf.UHF` passed as `pyscf_object`) need `spin_average=True`: the HAOs and CLPOs are then built from the spin-averaged density. Without it they raise `NotImplementedError`, since a sunrise molecule holds a single set of orbitals.
+UHF references (e.g. a broken-symmetry `scf.UHF` passed as `pyscf_object`, or the Psi4 option `reference uhf`) need `spin_average=True`: the HAOs and CLPOs are then built from the spin-averaged density. Without it they raise `NotImplementedError`, since a sunrise molecule holds a single set of orbitals.
 
 ```python
 from sunrise.orbital_transformations.CLPO import generate_CLPO_molecule_edges

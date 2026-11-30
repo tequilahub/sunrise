@@ -1860,6 +1860,38 @@ def test_clpo_psi4():
     assert numpy.allclose(h[0], h[1], atol=1.0e-5)
 
 
+@pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
+def test_clpo_uhf_spin_average_psi4():
+    # a UHF psi4 wavefunction on a closed shell has the RHF density: the same edges and CLPO occupations, up to
+    # rotations among the O hybrids of equal occupancy (compare occupations, not coefficients). Without spin_average
+    # it is refused. A sunrise psi4 molecule always runs the RHF itself, so the pipeline is called on the wavefunctions
+    import psi4
+
+    from sunrise.orbital_transformations.CLPO.psi4_janpa_interface import (
+        _run_janpa_pipeline,
+    )
+
+    out = {}
+    for reference in ["rhf", "uhf"]:
+        psi4.core.clean()
+        psi4.core.be_quiet()
+        psi4.set_options(
+            {"basis": "sto-3g", "reference": reference, "e_convergence": 1.0e-10}
+        )
+        pmol = psi4.geometry("O 0 0 0\nH 0.757 0.586 0\nH -0.757 0.586 0\nsymmetry c1")
+        _, wfn = psi4.energy("scf", molecule=pmol, return_wfn=True)
+        if reference == "uhf":
+            with pytest.raises(NotImplementedError, match="spin_average"):
+                _run_janpa_pipeline(wfn)
+        _, clpo, edges, _, _ = _run_janpa_pipeline(wfn, spin_average=True)
+        s = numpy.asarray(psi4.core.MintsHelper(wfn.basisset()).ao_overlap())
+        d = numpy.asarray(wfn.Da()) + numpy.asarray(wfn.Db())
+        assert numpy.allclose(clpo.T @ s @ clpo, numpy.eye(clpo.shape[1]), atol=1.0e-8)
+        out[reference] = (edges, numpy.diag(clpo.T @ s @ d @ s @ clpo))
+    assert out["uhf"][0] == out["rhf"][0]
+    assert numpy.allclose(out["uhf"][1], out["rhf"][1], atol=1.0e-6)
+
+
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
 def test_meao_orbitals():
     # the MEAOs only rotate the active orbitals, and the symmetry operations map them onto each other
