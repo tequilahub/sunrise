@@ -860,3 +860,17 @@ def test_minimize_save_to(tmp_path):
     variables = sun.Variables.load(tmp_path / "run_variables.json")
     E2 = Braket(molecule=mol, ket=fmol.make_ansatz("UpCCD"))
     assert isclose(sun.simulate(E2, variables=variables), result.energy)
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "ffsim"]
+)
+def test_spin_flip_operator(backend):
+    # 0^ 5^ 4 1 is not spin-restricted: tcc used to contract it as if it were (0.011 instead of 0)
+    geom = "H 0 0 0\nH 0 0 1.5\nH 0 0 3.0\nH 0 0 4.5"
+    mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    hf = mol.make_ansatz("UpCCSD").initial_state
+    U = sun.FCircuit(gates=sun.gates.UX([(2, 4)], 0.3).gates, initial_state=hf)
+    op = 0.5 * (FermionOperator("0^ 5^ 4 1") + FermionOperator("1^ 4^ 5 0"))
+    E = sun.simulate(sun.ExpectationValue(U=U, H=op, mol=mol), {}, backend=backend)
+    assert isclose(E, 0.0, atol=1.0e-10)
