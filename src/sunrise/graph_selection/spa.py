@@ -11,7 +11,7 @@ from numpy import eye
 from numpy.typing import NDArray
 
 from ..molecules.qubit_base import QuantumChemistryBase
-from ..spafastprototype import run_spa, spa_solve_graph
+from ..valence_bond.fastspa import run_spa, spa_solve_graph
 from .shared import generate_min_global_distance_edges
 
 

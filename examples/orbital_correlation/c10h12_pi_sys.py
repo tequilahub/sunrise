@@ -6,7 +6,7 @@ from sunrise.orbital_correlation.density_matrix_utils import *
 from sunrise.orbital_correlation.quantum_info_utils import *
 
 # import sys
-# sys.path.insert(1,'spafastprototype')
+# sys.path.insert(1,'fastspa')
 # from decompose import decompose
 # from spa import run_spa
 

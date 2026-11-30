@@ -120,7 +120,7 @@ def optimize_orbitals(
         and returning a tequila optimization result. If it has a
         ``compute_rdms(U, variables, molecule, use_hcb)`` method, the RDMs are computed with it,
         otherwise with ``molecule.compute_rdms`` (see ``SPASolver`` in
-        ``spafastprototype/spa.py``). By default the energy of ``circuit`` is minimized.
+        ``valence_bond/fastspa/spa.py``). By default the energy of ``circuit`` is minimized.
     pyscf_arguments : dict, optional
         Attributes of the PySCF MCSCF object. Default is
         ``{"max_cycle_macro": 10, "max_cycle_micro": 3}``.
@@ -161,7 +161,7 @@ def optimize_orbitals(
     See Also
     --------
     sunrise.minimize : Optimize only the circuit variables.
-    sunrise.spafastprototype.run_spa : SPA with orbital optimization, using ``SPASolver`` as ``vqe_solver``.
+    sunrise.valence_bond.fastspa.run_spa : SPA with orbital optimization, using ``SPASolver`` as ``vqe_solver``.
     sunrise.graph_selection.run_spa_optimization : Choose the SPA edges from the geometry, then optimize.
 
     Examples

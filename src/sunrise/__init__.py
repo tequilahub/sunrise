@@ -59,8 +59,8 @@ from sunrise.orbital_transformations.CLPO import (
     generate_HAO_molecule_edges,
 )
 from sunrise.orbital_transformations.MEAO import generate_MEAO_molecule
-from sunrise.MCVBT.gnm import mcvbt
-from sunrise import spafastprototype as SPAFP
+from sunrise.valence_bond.MCVBT.gnm import mcvbt
+from sunrise.valence_bond import fastspa as SPAFP
 from sunrise import ADAPT
 from sunrise import ADAPT as adapt
 from sunrise import graph_selection

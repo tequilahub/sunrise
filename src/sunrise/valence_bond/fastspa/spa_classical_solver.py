@@ -87,7 +87,7 @@ import numpy as np
 from tequila import Variable
 from tequila.objective.objective import Variables
 
-from ..molecules.qubit_base.qc_base import QuantumChemistryBase
+from ...molecules.qubit_base.qc_base import QuantumChemistryBase
 
 
 def hcb_model(mol: QuantumChemistryBase):
