@@ -1,0 +1,43 @@
+name: Documentation
+
+on:
+  push:
+    branches: [ devel ]
+  workflow_dispatch:
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+      contents: read
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+      - name: Install LaTeX for the formulas (imgmath)
+        run: sudo apt-get update && sudo apt-get install -y texlive-latex-base texlive-latex-extra dvisvgm
+      - name: Install sunrise and the documentation dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install ".[docs]"
+          # the TCC backend subclasses tencirchem, which cannot be mocked (psi4, fqe, ffsim and MEAO are, see docs/conf.py)
+          pip install git+https://github.com/davibinco/TenCirChem-NG.git
+      - name: Build the documentation
+        env:
+          # qiskit (pulled in by TenCirChem-NG) and the libgomp of pyscf both need static TLS, see ci_basic.yml
+          GLIBC_TUNABLES: glibc.rtld.optional_static_tls=4096
+        # the development docs live under devel/, so that a stable version can be added next to them
+        run: |
+          sphinx-build -W --keep-going -b html docs _site/devel
+          echo '<!DOCTYPE html><meta http-equiv="refresh" content="0; url=devel/index.html"><title>Redirecting...</title><a href="devel/index.html">Click here if you are not redirected.</a>' > _site/index.html
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+      - id: deployment
+        uses: actions/deploy-pages@v5

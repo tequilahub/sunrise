@@ -212,7 +212,7 @@ def Overlap(
     See Also
     --------
     Braket : General overlap, expectation value or transition element.
-    Fidelity : Squared overlap |<bra|ket>|^2.
+    Fidelity : Squared overlap ``|<bra|ket>|^2``.
 
     Examples
     --------
@@ -276,7 +276,7 @@ def Braket(
     --------
     ExpectationValue : Expectation value <U|H|U> of a single circuit.
     Overlap : Overlap <bra|ket> of two circuits, without an operator.
-    Fidelity : Squared overlap |<bra|ket>|^2 of two circuits.
+    Fidelity : Squared overlap ``|<bra|ket>|^2`` of two circuits.
     sunrise.simulate : Evaluate the returned Objective for given variable values.
 
     Examples
