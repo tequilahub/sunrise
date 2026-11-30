@@ -84,6 +84,8 @@ def generate_CLPO_molecule_edges(
         replace the internal Hartree-Fock run, the result is then the responsibility of the user
         (JANPA only considers HF or MP2 references). Psi4: a custom ``wfn`` is currently not
         supported.
+        ``spin_average`` (PySCF only): True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff``
+        from the spin-averaged density; False (default) raises for UHF orbitals.
         With ``use_active``, ``core`` and ``active`` (orbital indices in the full space) are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
@@ -187,6 +189,8 @@ def generate_HAO_molecule(
         replace the internal Hartree-Fock run, the result is then the responsibility of the user
         (JANPA only considers HF or MP2 references). Psi4: a custom ``wfn`` is currently not
         supported.
+        ``spin_average`` (PySCF only): True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff``
+        from the spin-averaged density; False (default) raises for UHF orbitals.
         With ``use_active``, ``core`` and ``active`` (orbital indices in the full space) are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
@@ -356,6 +360,8 @@ def generate_CLPO_molecule(
         replace the internal Hartree-Fock run, the result is then the responsibility of the user
         (JANPA only considers HF or MP2 references). Psi4: a custom ``wfn`` is currently not
         supported.
+        ``spin_average`` (PySCF only): True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff``
+        from the spin-averaged density; False (default) raises for UHF orbitals.
         With ``use_active``, ``core`` and ``active`` (orbital indices in the full space) are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
