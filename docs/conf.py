@@ -2,6 +2,7 @@
 # https://www.sphinx-doc.org/en/master/usage/configuration.html
 
 import glob
+import inspect
 import os
 import re
 import subprocess
@@ -41,7 +42,7 @@ napoleon_use_param = False
 napoleon_use_ivar = True
 
 templates_path = ["_templates"]
-exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "_readme.md"]
+exclude_patterns = ["_build", "Thumbs.db", ".DS_Store", "_readme.md", "_main_api.rst"]
 # document each object once, in the module that defines it (not again where it is re-exported)
 autosummary_ignore_module_all = True
 autosummary_generate = True
@@ -65,7 +66,7 @@ source_suffix = {".rst": "restructuredtext", ".md": "markdown"}
 myst_enable_extensions = ["dollarmath", "amsmath"]
 
 
-def _readme_to_page(readme, page):
+def _readme_to_page(readme, page, api=None):
     """Write ``readme`` as the docs page ``page``, with links and images that work on the site.
 
     The READMEs are written for GitHub: links to other modules become links to their pages,
@@ -97,13 +98,16 @@ def _readme_to_page(readme, page):
         image,
         text,
     )
+    if api:
+        text += f"\n**API reference:** {{py:mod}}`{api}`\n"
     os.makedirs(docs, exist_ok=True)
     with open(page, "w") as f:
         f.write(text)
 
 
 for _readme in sorted(glob.glob("../src/sunrise/*/README.md")):
-    _readme_to_page(_readme, f"modules/{os.path.basename(os.path.dirname(_readme))}.md")
+    _module = os.path.basename(os.path.dirname(_readme))
+    _readme_to_page(_readme, f"modules/{_module}.md", api=f"sunrise.{_module}")
 
 # the introduction of the README (after the logo and badges, before the module table, if there is one)
 # is included in the index page
@@ -140,3 +144,24 @@ pygments_style = "sphinx"
 pygments_dark_style = "github-dark"
 html_static_path = ["_static"]
 html_css_files = ["css/imgmath_furo.css"]
+
+# the objects users get from ``sun.`` (sunrise.__all__ without the subpackages), listed at the top of the API
+# page with links to where they are documented: the module that defines them
+from sphinx.ext.autodoc.mock import mock
+
+with mock(autodoc_mock_imports):
+    import sunrise
+
+_main = {}
+# older releases have no __all__: their public names instead
+for _name in getattr(
+    sunrise, "__all__", [n for n in dir(sunrise) if not n.startswith("_")]
+):
+    _obj = getattr(sunrise, _name)
+    if (
+        inspect.isclass(_obj) or inspect.isfunction(_obj)
+    ) and _obj.__module__.startswith("sunrise"):
+        _main[_obj.__name__] = f"{_obj.__module__}.{_obj.__name__}"
+with open("_main_api.rst", "w") as _f:
+    _f.write(".. autosummary::\n\n")
+    _f.writelines(f"   ~{_main[_n]}\n" for _n in sorted(_main, key=str.lower))
