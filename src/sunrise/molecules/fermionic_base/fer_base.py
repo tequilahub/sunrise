@@ -17,7 +17,6 @@ from tequila import (
     TequilaException,
     TequilaWarning,
 )
-from tequila.hamiltonian import QubitHamiltonian
 from tequila.objective.objective import Objective, Variable, Variables
 
 from sunrise.fermionic_operations import FCircuit, gates
@@ -1456,7 +1455,7 @@ class FermionicBase(QuantumChemistryBase):
         get_rdm1: bool = True,
         get_rdm2: bool = True,
         ordering="dirac",
-        rdm_trafo: QubitHamiltonian | None = None,
+        rdm_trafo=None,
         evaluate=True,
         backend: str | None = None,
         use_hcb: bool = False,

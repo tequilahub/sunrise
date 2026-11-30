@@ -323,3 +323,10 @@ JULES.md
 .aiignore
 .aiexclude
 .uignore
+# Sphinx documentation
+docs/_build/
+docs/generated/
+docs/_readme.md
+docs/modules/
+_site/
+docs/_main_api.rst

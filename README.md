@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/tequilahub/sunrise/master/sunrise_logo.png" width="175"/>
 </p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-lightgrey.svg)](LICENSE) [![PyPI version](https://badge.fury.io/py/project-sunrise.svg)](https://pypi.org/project/project-sunrise/) ![CI](https://github.com/tequilahub/sunrise/actions/workflows/ci_basic.yml/badge.svg)
+[![Documentation](https://img.shields.io/badge/docs-tequilahub.github.io-blue.svg)](https://tequilahub.github.io/sunrise/) [![License: MIT](https://img.shields.io/badge/License-MIT-lightgrey.svg)](LICENSE) [![PyPI version](https://badge.fury.io/py/project-sunrise.svg)](https://pypi.org/project/project-sunrise/) ![CI](https://github.com/tequilahub/sunrise/actions/workflows/ci_basic.yml/badge.svg)
 
 Sunrise is a package for all-around fermionic state preparation and simulation on quantum computers, built as a [tequila](https://github.com/tequilahub/tequila) chemistry extension.
 Its circuits are made of fermionic gates (orbital rotations, pair excitations, generic excitations): they hold no qubits, only the physical information, which makes them efficient to store and manipulate.
@@ -100,6 +100,19 @@ Each module in [`src/sunrise`](src/sunrise) has a short README with an introduct
 
 # Examples
 The [examples](examples/) folder has scripts for most modules, for instance the [hybrid molecule](examples/hybrid_molecule/README_example.py), [CLPO orbitals](examples/CLPO_orbitals), [ADAPT](examples/ADAPT), the [circuit visualizer](examples/circuit_visualizer) and the [valence bond embedding](examples/VB_embedding/embedding.py).
+
+# Documentation
+The documentation is at [tequilahub.github.io/sunrise](https://tequilahub.github.io/sunrise/), with the release (`stable`) and the development (`devel`) version.
+To build it locally, install the docs extra and TenCirChem-NG (the TCC backend subclasses `tencirchem`, which cannot be mocked), plus LaTeX with `dvisvgm` for the formulas, then run
+
+```bash
+pip install -e ".[docs]"
+pip install git+https://github.com/davibinco/TenCirChem-NG.git
+cd docs
+make html SPHINXOPTS="-W --keep-going"
+```
+
+and open `docs/_build/html/index.html`. The options are the ones CI uses: any warning, for instance a broken docstring, fails the build.
 
 # License
 This project is licensed under the [MIT License](LICENSE). JANPA, used for the CLPO orbitals, comes with [janpa-py](https://github.com/davibinco/janpa-py), which lists its own citation requirements.
