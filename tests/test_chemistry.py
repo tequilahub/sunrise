@@ -21,7 +21,7 @@ HAS_PSI4 = "psi4" in qc.INSTALLED_QCHEMISTRY_BACKENDS
 HAS_FRAYED = "frayedends" in qc.INSTALLED_QCHEMISTRY_BACKENDS
 
 standard_trafos = ["JordanWigner", "ReorderedJordanWigner", "BravyiKitaev"]
-trafos = standard_trafos
+trafos = standard_trafos + ["BravyiKitaevFast"]
 # trafos = list(known_encodings().keys() # currently issues with openfermion
 
 
@@ -94,6 +94,10 @@ def test_base(trafo):
 )
 @pytest.mark.parametrize("trafo", trafos)
 def test_prepare_reference(trafo):
+    if trafo == "BravyiKitaevFast":
+        pytest.skip(
+            "BravyiKitaevFast needs one qubit per edge between two spin orbitals, N(N-1)/2: 45 for LiH"
+        )
     geometry = "Li 0.0 0.0 0.0\nH 0.0 0.0 1.5"
     basis_set = "sto-3g"
     mol = sun.Molecule(
@@ -217,7 +221,8 @@ def do_test_h2_hamiltonian(qc_interface):
 @pytest.mark.parametrize(
     "backend, trafo",
     [
-        (k, t)
+        # the symbolic simulator is slow
+        pytest.param(k, t, marks=pytest.mark.slow) if k == "symbolic" else (k, t)
         for k in tequila.simulators.simulator_api.INSTALLED_SIMULATORS
         for t in trafos
         if (k, t) != ("symbolic", "BravyiKitaev")
@@ -441,6 +446,23 @@ def test_rdms_psi4():
     assert numpy.allclose(rdm2, rdm2_ref, atol=1e-8)
 
 
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("trafo", trafos)
+def test_rdms_encodings(trafo):
+    # the rdms of the same state do not depend on the encoding
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6"
+    jw = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
+    mol = sun.Molecule(
+        geometry=geometry, basis_set="sto-3g", backend="pyscf", transformation=trafo
+    )
+    U = {m: m.make_ansatz("UpCCGSD") for m in [jw, mol]}
+    variables = {v: 0.1 * (k + 1) for k, v in enumerate(U[jw].extract_variables())}
+    for m in [jw, mol]:
+        m.compute_rdms(U=U[m], variables=variables)
+    assert numpy.allclose(jw.rdm1, mol.rdm1, atol=1.0e-6)
+    assert numpy.allclose(jw.rdm2, mol.rdm2, atol=1.0e-6)
+
+
 @pytest.mark.skipif(
     condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
 )
@@ -651,6 +673,10 @@ def test_fermionic_gates(assume_real, trafo):
 )
 @pytest.mark.parametrize("trafo", trafos)
 def test_hcb(trafo):
+    if trafo == "BravyiKitaevFast":
+        pytest.skip(
+            "BravyiKitaevFast needs one qubit per edge between two spin orbitals, N(N-1)/2: 66 for BeH2"
+        )
     geomstring = "Be 0.0 0.0 0.0\n H 0.0 0.0 1.6\n H 0.0 0.0 -1.6"
     mol1 = sun.Molecule(
         geometry=geomstring,
@@ -1577,6 +1603,10 @@ def test_orbital_optimization_hcb(geometry):
 @pytest.mark.parametrize("transformation", trafos)
 @pytest.mark.parametrize("size", [2, 8])
 def test_givens_on_molecule(size, transformation):
+    if transformation == "BravyiKitaevFast" and size > 2:
+        pytest.skip(
+            "BravyiKitaevFast needs one qubit per edge between two spin orbitals, N(N-1)/2: 120 for 8 orbitals"
+        )
     # dummy one-electron integrals
     h = numpy.ones(shape=[size, size])
     # dummy two-electron integrals
@@ -1618,7 +1648,15 @@ def test_givens_on_molecule(size, transformation):
     UR = mol.get_givens_circuit(U)  # Works!
 
     # test circuit
-    circuit = rg.make_random_circuit(size)
+    if transformation == "BravyiKitaevFast":
+        # a random qubit circuit leaves the code space of BravyiKitaevFast: a fermionic state instead
+        circuit = mol.prepare_reference()
+        for indices in [[(0, 2)], [(1, 3)], [(0, 2), (1, 3)]]:
+            circuit += mol.make_excitation_gate(
+                indices=indices, angle=numpy.random.uniform(0, 2 * numpy.pi)
+            )
+    else:
+        circuit = rg.make_random_circuit(size)
 
     # create expectation values and see if they are the same
     E1 = tq.ExpectationValue(U=circuit, H=tH)
@@ -1684,11 +1722,38 @@ def test_ghost_atom():
 
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
+def test_ghost_atom_compute_fci_pyscf():
+    # every ghost input (also the psi4 style ones) has to become a ghost in pyscf
+    energies = []
+    for ghost in [
+        "ghost:Li",
+        "ghost-Li",
+        "ghost_Li",
+        "ghostLi",
+        "X:Li",
+        "X-Li",
+        "X_Li",
+        "Gh(Li)",
+        "@Li",
+    ]:
+        mol = sun.Molecule(
+            geometry=f"H 0.0 0.0 0.0\nH 0.0 0.0 0.75\n{ghost} 0.0 0.0 2.0",
+            basis_set="sto-3g",
+            backend="pyscf",
+        )
+        assert mol.n_electrons == 2
+        energies.append(mol.compute_fci())
+    assert numpy.allclose(energies, energies[0])
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
 def test_clpo_pyscf_ao_order():
     # cc-pVDZ has d shells, whose MOLDEN order (used by janpa) differs from the pyscf one
     from pyscf import scf
 
-    from sunrise.CLPO.pyscf_janpa_interace import _run_janpa_pipeline
+    from sunrise.orbital_transformations.CLPO.pyscf_janpa_interface import (
+        _run_janpa_pipeline,
+    )
 
     mol = sun.Molecule(
         geometry="O 0.0 0.0 0.0\nH 0.757 0.586 0.0\nH -0.757 0.586 0.0",
@@ -1779,6 +1844,23 @@ def test_meao_orbitals_complement():
     s = mol.integral_manager.overlap_integrals
     assert c.shape == (13, 13)
     assert numpy.allclose(c.T @ s @ c, numpy.eye(13), atol=1.0e-8)
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
+def test_use_orbitals():
+    mol = sun.Molecule(
+        geometry="H 0 0 0\nH 0 0 0.7\nH 0 0 1.4\nH 0 0 2.1", basis_set="sto-3g"
+    )
+    native = mol.use_native_orbitals().integral_manager.orbital_coefficients
+    for name in ("loewdin", "Native"):
+        c = mol.use_orbitals(name).integral_manager.orbital_coefficients
+        assert numpy.allclose(c, native)
+    c = mol.use_orbitals("CLPO").integral_manager.orbital_coefficients
+    c_clpo = mol.use_CLPO_orbitals().integral_manager.orbital_coefficients
+    assert numpy.allclose(c, c_clpo)
+    assert sun.CLPO is sun.orbital_transformations.CLPO
+    with pytest.raises(ValueError, match="Unknown orbitals"):
+        mol.use_orbitals("foo")
 
 
 def save_and_load(mol, tmp_path, monkeypatch):
@@ -1980,3 +2062,22 @@ def test_basis_convention(tmp_path):
             basis_convention="pyscff",
             **integrals,
         )
+
+
+def test_nbody_tensor_getitem_setitem():
+    n = 4
+    elems = numpy.random.rand(n, n, n, n)
+    # symmetrize to a valid chem ordering (pq|rs) = (qp|rs) = (pq|sr) = (rs|pq)
+    elems = elems + elems.transpose(1, 0, 2, 3)
+    elems = elems + elems.transpose(0, 1, 3, 2)
+    elems = elems + elems.transpose(2, 3, 0, 1)
+    g = qc.NBodyTensor(elems=elems.copy(), ordering="chem")
+
+    assert g[0, 1, 2, 3] == elems[0, 1, 2, 3]
+    assert numpy.allclose(g[:, 0, 1:3, 2], elems[:, 0, 1:3, 2])
+
+    g[0, 1, 2, 3] = 5.0
+    assert g.elems[0, 1, 2, 3] == 5.0
+    g[1] = 0.0
+    assert numpy.allclose(g.elems[1], 0.0)
+    assert numpy.allclose(g.elems[0, 1, 2, 3], 5.0)

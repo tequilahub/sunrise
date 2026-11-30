@@ -1,6 +1,11 @@
+"""Simulation of FCircuits with the fermionic or tequila backends."""
+
 from __future__ import annotations
 
+from copy import deepcopy
+
 from numpy import ceil, zeros
+from numpy.random import multinomial
 from tequila import SUPPORTED_BACKENDS, QCircuit, QubitWaveFunction, TequilaException
 from tequila import simulate as tq_simulate
 from tequila.objective import format_variable_dictionary
@@ -46,18 +51,50 @@ def simulate_fcircuit(
     backend: str | None = None,
     **kwargs,
 ) -> QubitWaveFunction:
-    """
-    Interface with Fermionic Backends to sumulate FCircuits
-    :param U: Fcircuit to simulate
-    :param variables: dictionary of {variable:value} to simulate
-    :param backend: name of the desired backend, if None chosen by pick_backend
+    """Simulate an FCircuit and return the final wavefunction.
 
-    If qubit based backend (see tequila.SUPPORTED_BACKENDS) the n_orb/molecule/FCircuit->QCircuit callable is required.
+    Parameters
+    ----------
+    U : FCircuit
+        Circuit to simulate.
+    variables : dict, optional
+        Values of the circuit variables, {variable: value}.
+    backend : str, optional
+        "spex", "tcc", "fqe" or "ffsim" for the fermionic simulators. A tequila qubit
+        backend is selected as "tequila" (default qubit backend) or
+        "tequila-<name>" / "t-<name>". If None, ``pick_backend`` chooses.
+    **kwargs
+        Passed on to the simulator. For tequila backends, one of ``mol``,
+        ``molecule``, ``transformation`` or ``n_orb`` is needed to map the circuit
+        to qubits; if none is given, the number of orbitals is guessed.
+        ``samples`` and ``noise`` are used to pick the backend if none is given.
+        With ``samples`` the measured counts are returned instead of the wavefunction,
+        and ``initial_state`` replaces the stored initial state of ``U`` for this call.
+
+    Returns
+    -------
+    QubitWaveFunction
+        Final state.
+
+    Raises
+    ------
+    TequilaException
+        If variables are missing, or the backend is unknown or not installed.
     """
     if variables is None:
         variables = {}
     if isinstance(U, QCircuit):
         return tq_simulate(U, variables, backend=backend, **kwargs)
+    initial_state = kwargs.pop("initial_state", None)
+    if initial_state is not None:
+        U = deepcopy(U)
+        n_orb = kwargs.get("n_orb")
+        mol = kwargs.get("mol", kwargs.get("molecule"))
+        if n_orb is None and mol is not None:
+            n_orb = mol.n_orbitals
+        if n_orb is not None:
+            U.n_qubits = max(U.n_qubits, 2 * n_orb)
+        U.initial_state = deepcopy(initial_state)
     variables = format_variable_dictionary(variables)
     if variables is None and not (len(U.extract_variables()) == 0):
         raise TequilaException(
@@ -70,7 +107,17 @@ def simulate_fcircuit(
     if backend in SUPPORTED_FERMIONIC_CIRCUIT_SIMULATOR:
         if backend in INSTALLED_FERMIONIC_CIRCUIT_SIMULATOR:
             simulator = INSTALLED_FERMIONIC_CIRCUIT_SIMULATOR[backend]
-            return simulator(U=U, variables=variables, **kwargs)
+            samples = kwargs.pop("samples", None)
+            if backend == "ffsim":
+                # ffsim samples its state vector itself
+                return simulator(U=U, variables=variables, samples=samples, **kwargs)
+            wfn = simulator(U=U, variables=variables, **kwargs)
+            if samples is None:
+                return wfn
+            # measured counts in the computational basis, as tequila returns them
+            probabilities = abs(wfn.to_array()) ** 2
+            counts = multinomial(samples, probabilities / probabilities.sum())
+            return QubitWaveFunction.from_array(counts)
         else:
             raise TequilaException(f"Backend {backend} not installed.")
     elif (
@@ -88,12 +135,10 @@ def simulate_fcircuit(
         if "mol" in kwargs:
             mol = kwargs["mol"]
             kwargs.pop("mol")
-            mol.transformation.up_then_down = True
             U = U.to_qcircuit(molecule=mol)
         elif "molecule" in kwargs:
             mol = kwargs["molecule"]
             kwargs.pop("molecule")
-            mol.transformation.up_then_down = True
             U = U.to_qcircuit(molecule=mol)
         elif "transformation" in kwargs:
             transformation = kwargs["transformation"]
@@ -102,17 +147,18 @@ def simulate_fcircuit(
         elif "n_orb" in kwargs:
             n_orb = kwargs["n_orb"]
             kwargs.pop("n_orb")
-            mol = __generate_dummy_mol(n_orb)
+            mol = _generate_dummy_mol(n_orb)
             U = U.to_qcircuit(mol)
         else:
-            n_orb = int(ceil(U.max_qubit() + 1 / 2))
-            U = U.to_qcircuit(molecule=__generate_dummy_mol(n_orb=n_orb))
+            n_orb = int(ceil((U.max_qubit() + 1) / 2))
+            U = U.to_qcircuit(molecule=_generate_dummy_mol(n_orb=n_orb))
         return tq_simulate(U, backend=backend, variables=variables, **kwargs)
     else:
         raise TequilaException(f"Not recognised backed: {backend}.")
 
 
-def __generate_dummy_mol(n_orb: int):
+def _generate_dummy_mol(n_orb: int):
+    """Return a molecule with zero integrals, only used to map FCircuits to qubits."""
     h = zeros(shape=(n_orb, n_orb))
     g = zeros(shape=(n_orb, n_orb, n_orb, n_orb))
     geo = "".join([f"H 0. 0. {i}\n" for i in range(n_orb)])

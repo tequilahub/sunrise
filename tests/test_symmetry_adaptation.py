@@ -13,7 +13,7 @@ from sunrise.symmetry_adaptation import (
     PointGroupRepresentation,
     SpinCGSymmetrizationProcedure,
     SpinSymmetrizationProcedure,
-    SymmetryAdaptedLinearCombintationSymmetrization,
+    SymmetryAdaptedLinearCombinationSymmetrization,
 )
 from sunrise.utils.transformation_helpers import FermionicSWAP
 
@@ -423,7 +423,7 @@ def test_SALC_symmetrization(molecule_pointgroup) -> None:
     assigner_projection = IrrepAssigner(mol, "projection")
     states_list = FockSpaceState.non_ionic_states(mol, assigner_projection)
 
-    symm_list = SymmetryAdaptedLinearCombintationSymmetrization(mol).symmetrize(
+    symm_list = SymmetryAdaptedLinearCombinationSymmetrization(mol).symmetrize(
         states_list
     )
     s2_op = mol.make_s2_op()
@@ -446,7 +446,7 @@ def test_SALC_symmetrization_correctness() -> None:
     assigner_projection = IrrepAssigner(mol, "projection")
     states_list = FockSpaceState.non_ionic_states(mol, assigner_projection)
 
-    symm_list = SymmetryAdaptedLinearCombintationSymmetrization(mol).symmetrize(
+    symm_list = SymmetryAdaptedLinearCombinationSymmetrization(mol).symmetrize(
         states_list
     )
 
@@ -500,7 +500,7 @@ def test_SALC_symmetrization_mixed_orbitals() -> None:
     assert mol.point_group.schoenflies_label == "D3h"
 
     states_list = FockSpaceState.non_ionic_states(mol, IrrepAssigner(mol, "pyscf"))
-    procedure = SymmetryAdaptedLinearCombintationSymmetrization(mol)
+    procedure = SymmetryAdaptedLinearCombinationSymmetrization(mol)
     symm_list = procedure.symmetrize(states_list)
     assert len(symm_list) == len(states_list)
     assert Counter(state.irrep for state in symm_list) == {"A1'": 2, "A2'": 3, "E'": 10}
@@ -635,3 +635,18 @@ def test_fermionic_swap_correctness() -> None:
     ).T
     H = mol.make_hamiltonian().to_matrix()
     assert np.allclose(H @ R, R @ H)
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature, select", [("fermionic", None), ("hybrid", "FBBF")])
+def test_spin_of_fermionic_and_hybrid_molecules(nature, select) -> None:
+    geometry = "H 0 0 0\nH 0 0 1.5\nH 0 0 3.0\nH 0 0 4.5"
+    qmol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
+    kwargs = {"select": select} if select else {}
+    mol = sun.Molecule(
+        geometry=geometry, basis_set="sto-3g", backend="pyscf", nature=nature, **kwargs
+    )
+    for bitstring in ["10011100", "10101100", "01101100"]:
+        ref = FockSpaceState(qmol, bitstring, IrrepAssigner(qmol, "projection"))
+        state = FockSpaceState(mol, bitstring, IrrepAssigner(mol, "projection"))
+        assert (state.m_s, state.S2, state.irrep) == (ref.m_s, ref.S2, ref.irrep)

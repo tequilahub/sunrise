@@ -1,15 +1,32 @@
+"""Reduced density matrices of one or two orbitals (and of one spin orbital) from a circuit or wavefunction,
+plus utilities to build and classify bipartite density matrices.
+"""
+
 import numpy as np
 import tequila as tq
-from tequila import QCircuit, QubitWaveFunction
+from openfermion import FermionOperator, hermitian_conjugated
+from tequila import QCircuit, QubitWaveFunction, TequilaException
 from tequila.objective.objective import Variables
 
+from sunrise.expval import ExpectationValue
+from sunrise.expval.minimize import simulate
+from sunrise.fermionic_operations.circuit import FCircuit
 from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase as tqMolecule
 
 
 class Input_State:
-    """
-    Wrapper class to hold the input state to measure the operators
-    The input state can be a quantum circuit or a wavefunction
+    """Hold the state to measure, given either as a circuit or as a wavefunction.
+
+    Parameters
+    ----------
+    circuit : tequila.QCircuit or FCircuit, optional
+    variables : tequila.objective.objective.Variables, optional
+    wavefunction : tequila.QubitWaveFunction, optional
+
+    Raises
+    ------
+    ValueError
+        If neither or both of circuit and wavefunction are given.
     """
 
     circuit = None
@@ -27,9 +44,7 @@ class Input_State:
         self.wavefunction = wavefunction
 
     def get_circuit(self):
-        """
-        Get the circuit from the wavefunction or the circuit
-        """
+        """Return the circuit, or an empty placeholder circuit if only a wavefunction was given."""
         if self.wavefunction is not None and self.circuit is None:
             self.circuit = tq.gates.Rz(
                 angle=0, target=range(self.wavefunction.n_qubits)
@@ -37,9 +52,7 @@ class Input_State:
         return self.circuit
 
     def get_wavefunction(self, variables=None):
-        """
-        Get the wavefunction from the circuit or the wavefunction
-        """
+        """Return the wavefunction, simulating the circuit (with ``variables``, or the stored ones) if needed."""
         if self.circuit is not None and self.wavefunction is None:
             if variables is None:
                 variables = self.variables
@@ -54,6 +67,50 @@ def compute_one_orb_rdm(
     initial_state: QubitWaveFunction = None,
     one_orb: int = 0,
 ) -> np.ndarray:
+    """Compute the one-orbital reduced density matrix (4x4) of a spatial orbital.
+
+    The basis is the occupation of the orbital: empty, spin-down, spin-up, doubly occupied
+    (Eq. 27 of https://doi.org/10.1088/2058-9565/aca4ee). Elements are measured as expectation
+    values of fermionic operators.
+
+    Parameters
+    ----------
+    mol : QuantumChemistryBase
+        Qubit, fermionic or hybrid molecule defining the orbitals. Its fermion-to-qubit encoding is used
+        with a ``tequila.QCircuit``, its ``fermionic_backend`` with an ``FCircuit``.
+    circuit : tequila.QCircuit or FCircuit, optional
+        Circuit preparing the state. Provide it or ``initial_state``.
+    variables : tequila.objective.objective.Variables, optional
+        Values of the circuit variables.
+    initial_state : tequila.QubitWaveFunction, optional
+        Wavefunction to measure when no circuit is given (or to start the circuit from).
+    one_orb : int
+        Index of the spatial orbital.
+
+    Returns
+    -------
+    numpy.ndarray
+        Diagonal-block density matrix of shape (4, 4).
+
+    Raises
+    ------
+    ValueError
+        If neither a circuit nor a wavefunction is given.
+    TequilaException
+        If an orbital is a hard-core boson orbital (``select`` 'B') of a hybrid molecule and
+        ``circuit`` is not an ``FCircuit``.
+
+    Notes
+    -----
+    With an ``FCircuit`` the fermionic operators are measured directly on ``mol.fermionic_backend``
+    (the default fermionic backend if it is not set). A wavefunction without a circuit is measured
+    through the qubit encoding, so it does not work with fermionic molecules.
+
+    Examples
+    --------
+    >>> from sunrise.orbital_correlation.density_matrix_utils import compute_one_orb_rdm
+    >>> rho = compute_one_orb_rdm(mol, U, one_orb=0)
+    """
 
     # Initialize the input state in a wrapper class
     state = Input_State(
@@ -64,16 +121,24 @@ def compute_one_orb_rdm(
         initial_state = state.get_wavefunction()
     elif circuit is None and initial_state is None:
         raise ValueError("Either a circuit or a wavefunction must be provided")
-    up = mol.transformation.up(one_orb)
-    down = mol.transformation.down(one_orb)
+    # the hybrid encoding drops the spin-down operators of hard-core boson orbitals, single fermions are not encoded
+    if not isinstance(circuit, FCircuit) and any(
+        getattr(mol, "select", {}).get(o) == "B" for o in [one_orb]
+    ):
+        raise TequilaException(
+            "Orbital RDMs of hard-core boson orbitals (select 'B') need an FCircuit"
+        )
+    # spin-orbitals are ordered (up, down, up, down, ...) for every molecule nature
+    up = 2 * one_orb
+    down = 2 * one_orb + 1
     ops = {
-        "vacuum": tq.paulis.I(),
-        "a_pu_dag": mol.make_creation_op(up),
-        "a_pu": mol.make_annihilation_op(up),
-        "n_pu": mol.make_number_op(up),
-        "a_pd_dag": mol.make_creation_op(down),
-        "a_pd": mol.make_annihilation_op(down),
-        "n_pd": mol.make_number_op(down),
+        "vacuum": FermionOperator(""),
+        "a_pu_dag": FermionOperator(f"{up}^"),
+        "a_pu": FermionOperator(f"{up}"),
+        "n_pu": FermionOperator(f"{up}^ {up}"),
+        "a_pd_dag": FermionOperator(f"{down}^"),
+        "a_pd": FermionOperator(f"{down}"),
+        "n_pd": FermionOperator(f"{down}^ {down}"),
     }
 
     row = [
@@ -105,15 +170,26 @@ def compute_one_orb_rdm(
                 # but the order is spin-down first and then spin-up
 
                 # for convenience we multiply individual operators before
-                op_i = tq.paulis.I()
+                op_i = FermionOperator("")
                 for v in state_i:
                     op_i *= ops[v]
-                op_j = tq.paulis.I()
+                op_j = FermionOperator("")
                 for v in state_j:
                     op_j *= ops[v]
 
                 P = op_i * (1 - ops["n_pu"]) * (1 - ops["n_pd"]) * op_j
 
+                if isinstance(circuit, FCircuit):
+                    # the fermionic backends measure the Hermitian part, as FermionicBase.compute_rdms
+                    rho[i][j] = simulate(
+                        ExpectationValue(
+                            circuit, 0.5 * (P + hermitian_conjugated(P)), mol=mol
+                        ),
+                        variables=variables,
+                        backend=getattr(mol, "fermionic_backend", None),
+                    )
+                    continue
+                P = mol.transformation(P)
                 if P.is_hermitian():
                     rho[i][j] = tq.simulate(
                         tq.ExpectationValue(circuit, P),
@@ -145,6 +221,57 @@ def compute_two_orb_rdm(
     PSSR: bool = False,
     NSSR: bool = False,
 ) -> np.ndarray:
+    """Compute the two-orbital reduced density matrix (16x16) of spatial orbitals p and q.
+
+    The basis is ordered by particle number (the "molecular basis"), see Figure 4 of
+    https://doi.org/10.1021/acs.jctc.0c00559. Only the elements allowed by particle-number
+    conservation are measured, the others are zero. Use ``change_basis`` to go to the
+    tensor-product basis of the two orbitals.
+
+    Parameters
+    ----------
+    mol : QuantumChemistryBase
+        Qubit, fermionic or hybrid molecule defining the orbitals. Its fermion-to-qubit encoding is used
+        with a ``tequila.QCircuit``, its ``fermionic_backend`` with an ``FCircuit``.
+    circuit : tequila.QCircuit or FCircuit, optional
+        Circuit preparing the state. Provide it or ``initial_state``.
+    variables : tequila.objective.objective.Variables, optional
+        Values of the circuit variables.
+    initial_state : tequila.QubitWaveFunction, optional
+        Wavefunction to measure when no circuit is given (or to start the circuit from).
+    p_orb : int
+        Index of the first spatial orbital.
+    q_orb : int
+        Index of the second spatial orbital.
+    PSSR : bool
+        If True, apply the parity superselection rule (drop RDM elements between states of different particle-number parity).
+    NSSR : bool
+        If True, apply the particle-number superselection rule (drop RDM elements between states with different particle numbers).
+
+    Returns
+    -------
+    numpy.ndarray
+        Density matrix of shape (16, 16).
+
+    Raises
+    ------
+    ValueError
+        If neither a circuit nor a wavefunction is given.
+    TequilaException
+        If an orbital is a hard-core boson orbital (``select`` 'B') of a hybrid molecule and
+        ``circuit`` is not an ``FCircuit``.
+
+    Notes
+    -----
+    With an ``FCircuit`` the fermionic operators are measured directly on ``mol.fermionic_backend``
+    (the default fermionic backend if it is not set). A wavefunction without a circuit is measured
+    through the qubit encoding, so it does not work with fermionic molecules.
+
+    Examples
+    --------
+    >>> from sunrise.orbital_correlation.density_matrix_utils import compute_two_orb_rdm
+    >>> rho = compute_two_orb_rdm(mol, U, p_orb=0, q_orb=1)
+    """
 
     # Initialize the input state in a wrapper class
     state = Input_State(
@@ -156,25 +283,33 @@ def compute_two_orb_rdm(
     elif circuit is None and initial_state is None:
         raise ValueError("Either a circuit or a wavefunction must be provided")
 
-    pup = mol.transformation.up(p_orb)
-    pdown = mol.transformation.down(p_orb)
-    qup = mol.transformation.up(q_orb)
-    qdown = mol.transformation.down(q_orb)
+    # the hybrid encoding drops the spin-down operators of hard-core boson orbitals, single fermions are not encoded
+    if not isinstance(circuit, FCircuit) and any(
+        getattr(mol, "select", {}).get(o) == "B" for o in [p_orb, q_orb]
+    ):
+        raise TequilaException(
+            "Orbital RDMs of hard-core boson orbitals (select 'B') need an FCircuit"
+        )
+    # spin-orbitals are ordered (up, down, up, down, ...) for every molecule nature
+    pup = 2 * p_orb
+    pdown = 2 * p_orb + 1
+    qup = 2 * q_orb
+    qdown = 2 * q_orb + 1
 
     ops = {
-        "vacuum": tq.paulis.I(),
-        "a_pu_dag": mol.make_creation_op(pup),
-        "a_pu": mol.make_annihilation_op(pup),
-        "n_pu": mol.make_number_op(pup),
-        "a_pd_dag": mol.make_creation_op(pdown),
-        "a_pd": mol.make_annihilation_op(pdown),
-        "n_pd": mol.make_number_op(pdown),
-        "a_qu_dag": mol.make_creation_op(qup),
-        "a_qu": mol.make_annihilation_op(qup),
-        "n_qu": mol.make_number_op(qup),
-        "a_qd_dag": mol.make_creation_op(qdown),
-        "a_qd": mol.make_annihilation_op(qdown),
-        "n_qd": mol.make_number_op(qdown),
+        "vacuum": FermionOperator(""),
+        "a_pu_dag": FermionOperator(f"{pup}^"),
+        "a_pu": FermionOperator(f"{pup}"),
+        "n_pu": FermionOperator(f"{pup}^ {pup}"),
+        "a_pd_dag": FermionOperator(f"{pdown}^"),
+        "a_pd": FermionOperator(f"{pdown}"),
+        "n_pd": FermionOperator(f"{pdown}^ {pdown}"),
+        "a_qu_dag": FermionOperator(f"{qup}^"),
+        "a_qu": FermionOperator(f"{qup}"),
+        "n_qu": FermionOperator(f"{qup}^ {qup}"),
+        "a_qd_dag": FermionOperator(f"{qdown}^"),
+        "a_qd": FermionOperator(f"{qdown}"),
+        "n_qd": FermionOperator(f"{qdown}^ {qdown}"),
     }
 
     # For row and column order refer to https://pubs.acs.org/doi/10.1021/acs.jctc.0c00559 Figure 4
@@ -239,10 +374,10 @@ def compute_two_orb_rdm(
                     continue
 
                 # for convenience we multiply individual operators before
-                op_i = tq.paulis.I()
+                op_i = FermionOperator("")
                 for v in state_i:
                     op_i *= ops[v]
-                op_j = tq.paulis.I()
+                op_j = FermionOperator("")
                 for v in state_j:
                     op_j *= ops[v]
 
@@ -254,6 +389,17 @@ def compute_two_orb_rdm(
                     * (1 - ops["n_qd"])
                     * op_j
                 )
+                if isinstance(circuit, FCircuit):
+                    # the fermionic backends measure the Hermitian part, as FermionicBase.compute_rdms
+                    rho[i][j] = simulate(
+                        ExpectationValue(
+                            circuit, 0.5 * (P + hermitian_conjugated(P)), mol=mol
+                        ),
+                        variables=variables,
+                        backend=getattr(mol, "fermionic_backend", None),
+                    )
+                    continue
+                P = mol.transformation(P)
                 if P.is_hermitian():
                     rho[i][j] = tq.simulate(
                         tq.ExpectationValue(circuit, P),
@@ -283,6 +429,43 @@ def compute_one_spin_rdm(
     one_orb: int = 0,
     spin: str = "up",
 ) -> np.ndarray:
+    """Compute the 2x2 reduced density matrix of a single spin orbital (empty, occupied).
+
+    Parameters
+    ----------
+    mol : QuantumChemistryBase
+        Qubit, fermionic or hybrid molecule defining the orbitals. Its fermion-to-qubit encoding is used
+        with a ``tequila.QCircuit``, its ``fermionic_backend`` with an ``FCircuit``.
+    circuit : tequila.QCircuit or FCircuit, optional
+        Circuit preparing the state. Provide it or ``initial_state``.
+    variables : tequila.objective.objective.Variables, optional
+        Values of the circuit variables.
+    initial_state : tequila.QubitWaveFunction, optional
+        Wavefunction to measure when no circuit is given (or to start the circuit from).
+    one_orb : int
+        Index of the spatial orbital.
+    spin : str {"up", "down"}
+        Spin of the orbital.
+
+    Returns
+    -------
+    numpy.ndarray
+        Density matrix of shape (2, 2).
+
+    Raises
+    ------
+    ValueError
+        If ``spin`` is not "up" or "down", or if neither a circuit nor a wavefunction is given.
+    TequilaException
+        If an orbital is a hard-core boson orbital (``select`` 'B') of a hybrid molecule and
+        ``circuit`` is not an ``FCircuit``.
+
+    Notes
+    -----
+    With an ``FCircuit`` the fermionic operators are measured directly on ``mol.fermionic_backend``
+    (the default fermionic backend if it is not set). A wavefunction without a circuit is measured
+    through the qubit encoding, so it does not work with fermionic molecules.
+    """
 
     # Initialize the input state in a wrapper class
     state = Input_State(
@@ -294,18 +477,25 @@ def compute_one_spin_rdm(
     elif circuit is None and initial_state is None:
         raise ValueError("Either a circuit or a wavefunction must be provided")
 
+    # the hybrid encoding drops the spin-down operators of hard-core boson orbitals, single fermions are not encoded
+    if not isinstance(circuit, FCircuit) and any(
+        getattr(mol, "select", {}).get(o) == "B" for o in [one_orb]
+    ):
+        raise TequilaException(
+            "Orbital RDMs of hard-core boson orbitals (select 'B') need an FCircuit"
+        )
     if spin == "up":
-        target_qubit = mol.transformation.up(one_orb)
+        target_qubit = 2 * one_orb
     elif spin == "down":
-        target_qubit = mol.transformation.down(one_orb)
+        target_qubit = 2 * one_orb + 1
     else:
         raise ValueError("Spin must be 'up' or 'down'")
 
     ops = {
-        "vacuum": tq.paulis.I(),
-        "a": mol.make_annihilation_op(target_qubit),
-        "a_dag": mol.make_creation_op(target_qubit),
-        "n": mol.make_number_op(target_qubit),
+        "vacuum": FermionOperator(""),
+        "a": FermionOperator(f"{target_qubit}"),
+        "a_dag": FermionOperator(f"{target_qubit}^"),
+        "n": FermionOperator(f"{target_qubit}^ {target_qubit}"),
     }
 
     row = [
@@ -330,14 +520,28 @@ def compute_one_spin_rdm(
     for i, state_i in enumerate(row):
         for j, state_j in enumerate(column):
             # for convenience we multiply individual operators before
-            op_i = tq.paulis.I()
+            op_i = FermionOperator("")
             for v in state_i:
                 op_i *= ops[v]
-            op_j = tq.paulis.I()
+            op_j = FermionOperator("")
             for v in state_j:
                 op_j *= ops[v]
 
             P = op_i * (1 - ops["n"]) * op_j
+            if isinstance(circuit, FCircuit):
+                # FCircuits keep the particle number, the odd terms (i != j) vanish and fqe/ffsim reject them
+                if i != j:
+                    continue
+                # the fermionic backends measure the Hermitian part, as FermionicBase.compute_rdms
+                rho[i][j] = simulate(
+                    ExpectationValue(
+                        circuit, 0.5 * (P + hermitian_conjugated(P)), mol=mol
+                    ),
+                    variables=variables,
+                    backend=getattr(mol, "fermionic_backend", None),
+                )
+                continue
+            P = mol.transformation(P)
             if P.is_hermitian():
                 rho[i][j] = tq.simulate(
                     tq.ExpectationValue(circuit, P),
@@ -360,12 +564,12 @@ def compute_one_spin_rdm(
 
 
 def outer(psi):
-    """Helper: Computes |psi><psi|."""
+    r"""Return the projector :math:`|\psi\rangle\langle\psi|`."""
     return np.outer(psi, psi.conj())
 
 
 def normalize_vector(psi):
-    """Helper: Normalizes a vector if needed."""
+    """Return ``psi`` normalized to 1 (unchanged if already normalized or about zero)."""
     norm = np.linalg.norm(psi)
     if norm > 1e-9 and not np.isclose(norm, 1.0):
         return psi / norm
@@ -373,10 +577,7 @@ def normalize_vector(psi):
 
 
 def create_product_state(psi_A, psi_B):
-    """
-    Returns the density matrix for a pure product state:
-    rho = |psi_A><psi_A| (tensor) |psi_B><psi_B|
-    """
+    r"""Return the density matrix of the pure product state :math:`|\psi_A\rangle\langle\psi_A| \otimes |\psi_B\rangle\langle\psi_B|`."""
     # Normalize inputs
     psi_A = normalize_vector(psi_A)
     psi_B = normalize_vector(psi_B)
@@ -387,15 +588,26 @@ def create_product_state(psi_A, psi_B):
 
 
 def create_separable_mixed_state(components, reorder_indices=None):
-    """
-    Returns a Separable Mixed State (convex sum of products).
+    r"""Return a separable mixed state, the convex sum of product states.
 
-    Args:
-        components: List of tuples (probability, psi_A, psi_B)
-        reorder_indices: (Optional) List of indices to permute the final matrix.
+    :math:`\rho = \sum_i p_i |\psi^A_i\rangle\langle\psi^A_i| \otimes |\psi^B_i\rangle\langle\psi^B_i|`. Probabilities and vectors are normalized.
 
-    Formula:
-        rho = Sum( p_i * (|psiA_i><psiA_i| tensor |psiB_i><psiB_i|) )
+    Parameters
+    ----------
+    components : list of tuple
+        Tuples ``(p_i, psi_A_i, psi_B_i)`` with the probability and the vectors of the two subsystems.
+    reorder_indices : list of int, optional
+        Permutation applied to the rows and columns of the result.
+
+    Returns
+    -------
+    numpy.ndarray
+
+    Raises
+    ------
+    ValueError
+        If components is empty, the probabilities do not sum to a positive number, or
+        ``reorder_indices`` has the wrong length.
     """
     if not components:
         raise ValueError("Components list is empty.")
@@ -448,18 +660,32 @@ def create_separable_mixed_state(components, reorder_indices=None):
 
 
 def create_general_mixed_state(components, reorder_indices=None):
-    """
-    Returns a General Mixed State (sum of global pure states).
-    This allows for mixing Entangled states.
+    r"""Return a general mixed state, the sum of pure states on the whole space (which may be entangled).
 
-    Args:
-        components: List of tuples (probability, psi_AB)
-        reorder_indices: (Optional) List of indices to permute the final matrix.
-                         Useful for changing basis (e.g., to particle number basis).
-        Note: psi_AB is a vector in the FULL Hilbert space.
+    :math:`\rho = \sum_i p_i |\psi_i\rangle\langle\psi_i|`. Probabilities and vectors are normalized.
 
-    Formula:
-        rho = Sum( p_i * |psiAB_i><psiAB_i| )
+    Parameters
+    ----------
+    components : list of tuple
+        Tuples ``(p_i, psi_i)`` with the probability and the vector in the full Hilbert space.
+    reorder_indices : list of int, optional
+        Permutation applied to the rows and columns of the result, e.g. to change to the
+        particle-number basis.
+
+    Returns
+    -------
+    numpy.ndarray
+
+    Raises
+    ------
+    ValueError
+        If components is empty, the probabilities do not sum to a positive number, or
+        ``reorder_indices`` has the wrong length.
+
+    Examples
+    --------
+    >>> from sunrise.orbital_correlation.density_matrix_utils import create_general_mixed_state
+    >>> sigma = create_general_mixed_state([(0.5, numpy.kron(up, down)), (0.5, numpy.kron(down, up))])
     """
     if not components:
         raise ValueError("Components list is empty.")
@@ -503,13 +729,28 @@ def create_general_mixed_state(components, reorder_indices=None):
 
 
 def change_basis(rho, direction="to_molecular"):
-    """
-    Switches matrix between Computational Kronecker Basis and Molecular Particle-Number Basis.
+    """Convert a 16x16 two-orbital density matrix between the tensor-product (computational) basis and the particle-number (molecular) basis.
 
-    Args:
-        rho: The density matrix (16x16)
-        direction: 'to_molecular' (Computational -> Molecular)
-                   'to_computational'  (Molecular -> Computational)
+    Parameters
+    ----------
+    rho : numpy.ndarray
+        Density matrix of shape (16, 16).
+    direction : str {"to_molecular", "to_computational"}
+        Target basis.
+
+    Returns
+    -------
+    numpy.ndarray
+
+    Raises
+    ------
+    ValueError
+        If ``direction`` is not valid.
+
+    Examples
+    --------
+    >>> from sunrise.orbital_correlation.density_matrix_utils import change_basis
+    >>> sigma = change_basis(sigma, "to_molecular")
     """
     MOLECULAR_PERM_ORDER = [0, 1, 4, 2, 8, 5, 3, 6, 9, 12, 10, 7, 13, 11, 14, 15]
     if direction == "to_molecular":
@@ -524,7 +765,15 @@ def change_basis(rho, direction="to_molecular"):
 
 
 def get_reduced_states(rho, d_A, d_B):
-    """Calculates reduced density matrices rho_A and rho_B."""
+    """Return the reduced density matrices (rho_A, rho_B) of a bipartite state.
+
+    Parameters
+    ----------
+    rho : numpy.ndarray
+        Density matrix of dimension :math:`d_A d_B`.
+    d_A, d_B : int
+        Dimensions of the two subsystems.
+    """
     # Reshape to (dim_A, dim_B, dim_A, dim_B)
     rho_tensor = rho.reshape(d_A, d_B, d_A, d_B)
     rho_A = np.trace(rho_tensor, axis1=1, axis2=3)
@@ -533,7 +782,19 @@ def get_reduced_states(rho, d_A, d_B):
 
 
 def is_entangled_ppt(rho, d_A, d_B, tol=1e-9):
-    """Peres-Horodecki Criterion (Partial Transpose)."""
+    """Return True if the state is entangled according to the Peres-Horodecki (partial transpose) criterion.
+
+    The state is flagged when the partially transposed matrix has an eigenvalue below ``-tol``.
+
+    Parameters
+    ----------
+    rho : numpy.ndarray
+        Density matrix of the bipartite system, shape ``(d_A * d_B, d_A * d_B)``.
+    d_A, d_B : int
+        Dimensions of the two subsystems.
+    tol : float, optional
+        Tolerance for negative eigenvalues. Default is 1e-9.
+    """
     # Transpose B indices (1 and 3)
     rho_tensor = rho.reshape(d_A, d_B, d_A, d_B)
     rho_pt = rho_tensor.transpose(0, 3, 2, 1).reshape(d_A * d_B, d_A * d_B)
@@ -542,6 +803,23 @@ def is_entangled_ppt(rho, d_A, d_B, tol=1e-9):
 
 
 def classify_7_categories(rho, tol=1e-7):
+    """Classify a bipartite state, split in two equal halves, into one of seven categories.
+
+    The categories are pure product, pure entangled, mixed entangled, mixed product,
+    classically correlated, classical-quantum and discordant (separable but quantum).
+
+    Parameters
+    ----------
+    rho : array_like
+        Density matrix of dimension :math:`d^2`.
+    tol : float
+        Tolerance of the purity, product and commutation tests.
+
+    Returns
+    -------
+    str
+        Name of the category.
+    """
     rho = np.array(rho)
     dim = rho.shape[0]
     # Assume equal partition for molecular orbitals (e.g., 4x4 -> 2x2, 16x16 -> 4x4)
@@ -592,9 +870,21 @@ def classify_7_categories(rho, tol=1e-7):
 
 
 def classify_hierarchy(rho, tol=1e-7):
-    """
-    Classifies according to the nested sets in Figure 1:
-    D0 (Black) subset D_cl (Red) subset D_sep (Blue) subset All
+    """Classify a bipartite state, split in two equal halves, in the nested sets entangled > D_sep > D_cl > D_0.
+
+    D_0 are product states, D_cl classically correlated states, D_sep separable states.
+
+    Parameters
+    ----------
+    rho : array_like
+        Density matrix of dimension :math:`d^2`.
+    tol : float
+        Tolerance of the product and commutation tests.
+
+    Returns
+    -------
+    str
+        Name of the smallest set containing the state, or "Entangled (Outside D_sep)".
     """
     rho = np.array(rho)
     d = int(np.sqrt(rho.shape[0]))

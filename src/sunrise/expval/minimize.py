@@ -1,3 +1,9 @@
+"""Drop-in replacements for tequila's minimize, grad, simulate and compile.
+
+They accept sunrise Objectives (built from FCircuits) and dispatch them to the
+fermionic backends, falling back to tequila for everything else.
+"""
+
 from __future__ import annotations
 
 from collections.abc import Hashable
@@ -5,12 +11,14 @@ from numbers import Number
 from numbers import Real as RealNumber
 from typing import Callable
 
+from numpy.random import binomial
 from tequila import SUPPORTED_BACKENDS, QCircuit, QubitWaveFunction, TequilaException
 from tequila import grad as tqgrad
 from tequila.circuit.noise import NoiseModel
 from tequila.objective import QTensor, format_variable_dictionary
 from tequila.objective.objective import Objective, Variable, Variables, assign_variable
 from tequila.optimizers import minimize as tminimize
+from tequila.simulators.simulator_api import INSTALLED_SAMPLERS
 from tequila.simulators.simulator_api import compile as tq_compile
 from tequila.simulators.simulator_base import BackendCircuit
 
@@ -21,6 +29,7 @@ from sunrise.expval import (
 )
 
 from ..fermionic_operations import FCircuit
+from .fermionic_braket import FermBraketImpl
 from .simulate_circuit import simulate_fcircuit
 
 
@@ -35,14 +44,56 @@ def minimize(
     save_to: str | None = None,
     **kwargs,
 ):
-    """
-    Minimize a tequila or sunrise objective, see tequila.minimize for the common arguments
+    """Minimize an objective, using fermionic backends for sunrise Objectives.
+
+    Same as ``tequila.minimize``, but if the objective contains fermionic brakets,
+    gradients and objectives are compiled with a fermionic backend first. The
+    backend is selected with the keyword ``fbackend`` (or ``fermionic_backend``),
+    or with ``backend`` if it names an installed fermionic backend. Otherwise
+    ``pick_backend`` is used.
 
     Parameters
     ----------
-    save_to: str:
-       if given, write the history to save_to + "_history.txt" (readable table)
-       and the final variables to save_to + "_variables.json" (load with sn.Variables.load)
+    objective : tq.Objective
+        Objective to minimize.
+    method : str
+        Optimization method, any of tequila's optimizers. Default is "bfgs".
+    variables : list, optional
+        Variables to optimize. Default is all variables of the objective.
+    initial_values : dict or float or callable
+        Initial values of the variables. Default is 0.0.
+    maxiter : int, optional
+        Maximum number of iterations.
+    silent : bool
+        If True, do not print optimization progress. Default is True.
+    save_to : str, optional
+        If given, write the history to ``save_to + "_history.txt"`` (readable table) and the
+        final variables to ``save_to + "_variables.json"`` (load them with ``sun.Variables.load``).
+        Needs a tequila release with tequilahub/tequila#482.
+    *args, **kwargs
+        Passed on to ``tequila.minimize``.
+
+    Returns
+    -------
+    OptimizerResults
+        Tequila optimization result (energy, optimal variables, history).
+
+    Raises
+    ------
+    TequilaException
+        If ``save_to`` is given and the installed tequila does not support it.
+
+    See Also
+    --------
+    simulate : Evaluate an Objective for fixed variable values.
+    grad : Gradient of an Objective.
+    sunrise.optimize_orbitals : Optimize the orbitals together with the circuit.
+
+    Examples
+    --------
+    >>> E = sun.Braket(ket=U, mol=mol)
+    >>> result = sun.minimize(E, silent=True)
+    >>> result.energy, result.variables
     """
     if save_to is not None:
         # TODO: remove this check once tequilahub/tequila#482 is in tequila master (or in a new tequila release)
@@ -107,15 +158,44 @@ def grad(
     *args,
     **kwargs,
 ):
-    """
-    function for getting the gradients of directly differentiable gates. Expects precompiled circuits.
-    :param unitary: QCircuit: the QCircuit object containing the gate to be differentiated
-    :param g: a parametrized: the gate being differentiated
-    :param i: Int: the position in unitary at which g appears
-    :param variable: Variable or String: the variable with respect to which gate g is being differentiated
-    :param hamiltonian: the hamiltonian with respect to which unitary is to be measured, in the case that unitary
-        is contained within an ExpectationValue
-    :return: an Objective, whose calculation yields the gradient of g w.r.t variable
+    """Compute the gradient of an objective with respect to its variables.
+
+    For objectives with fermionic brakets the gradient is built from the
+    braket's own ``grad`` and not compiled here. Otherwise see ``tequila.grad``.
+
+    Parameters
+    ----------
+    objective : tq.Objective or QTensor
+        Objective to differentiate.
+    variable : Variable or list of Variable, optional
+        Variable(s) to differentiate with respect to. A list returns a dict
+        {variable: gradient}.
+    no_compile : bool
+        If True, do not compile the circuits before differentiating. Always True
+        for fermionic brakets.
+    *args, **kwargs
+        Passed on to ``tequila.grad``.
+
+    Returns
+    -------
+    tq.Objective or dict
+        Gradient Objective, or a dict mapping variables to gradient Objectives.
+
+    Raises
+    ------
+    TequilaException
+        If an empty list of variables is given.
+
+    See Also
+    --------
+    simulate : Evaluate the gradient Objective.
+    minimize : Optimize the variables of an Objective.
+
+    Examples
+    --------
+    >>> E = sun.Braket(ket=U, mol=mol)
+    >>> dE = sun.grad(E, "a")  # gradient Objective w.r.t. variable "a"
+    >>> sun.simulate(dE, variables={"a": 0.1})
     """
     if isinstance(variable, (list, tuple)):
         if len(variable) == 0:
@@ -148,46 +228,58 @@ def simulate(
     backend: str | None = None,
     noise: NoiseModel | None = None,
     device: str | None = None,
-    initial_state: int | QubitWaveFunction = 0,
+    initial_state: int | QubitWaveFunction | None = None,
     *args,
     **kwargs,
 ) -> RealNumber | QubitWaveFunction | None:
-    """Simulate a tequila objective or circuit
+    """Simulate an objective or circuit.
+
+    Same as ``tequila.simulate`` but also accepts sunrise ``FCircuit`` and
+    Objectives containing fermionic brakets.
 
     Parameters
     ----------
-    objective: Objective:
-        tequila objective or circuit
-    variables: Dict:
-        The variables of the objective given as dictionary
-        with keys as tequila Variables/hashable types and values the corresponding real numbers
-    samples : int, optional:
-        if None a full wavefunction simulation is performed, otherwise a fixed number of samples is simulated
-    backend : str, optional:
-        specify the backend or give None for automatic assignment
-    noise: NoiseModel, optional:
-        specify a noise model to apply to simulation/sampling
-    device:
-        a device upon which (or in emulation of which) to sample
-    initial_state: int or QubitWaveFunction:
-        the initial state of the circuit
-    *args :
-
-    **kwargs :
-        read_out_qubits = list[int] (define the qubits which shall be measured, has only effect on pure QCircuit simulation with samples)
+    objective : FCircuit or Objective or QCircuit or QTensor
+        Object to simulate.
+    variables : dict, optional
+        Values of the variables, with tequila Variables or hashable names as keys.
+    samples : int, optional
+        Number of samples. If None, the exact wavefunction/expectation is computed.
+    backend : str, optional
+        Backend name. If None, it is chosen automatically.
+    noise : NoiseModel, optional
+        Noise model to apply.
+    device : str, optional
+        Device on which (or in emulation of which) to sample.
+    initial_state : int or QubitWaveFunction, optional
+        Initial state of the circuit. If None, an FCircuit keeps its stored initial state
+        and other circuits start from 0.
+    *args, **kwargs
+        Passed on to the backend. ``read_out_qubits`` (list of int) selects the
+        measured qubits for sampled QCircuit simulations.
 
     Returns
     -------
     float or QubitWaveFunction
-        the result of simulation.
+        Result of the simulation. A list of objectives returns a list of results.
+
+    Raises
+    ------
+    TequilaException
+        If the objective is parametrized and no variables are passed.
+
+    See Also
+    --------
+    minimize : Optimize the variables of an Objective.
+    grad : Gradient of an Objective.
+
+    Examples
+    --------
+    >>> E = sun.Braket(ket=U, mol=mol)
+    >>> energy = sun.simulate(E, variables={"a": 0.1}, backend="spex")
     """
 
     variables = format_variable_dictionary(variables)
-
-    if variables is None and not (len(objective.extract_variables()) == 0):
-        raise TequilaException(
-            f"You called simulate for a parametrized type but forgot to pass down the variables: {objective.extract_variables()}"
-        )
 
     if isinstance(objective, list):
         return [
@@ -203,10 +295,21 @@ def simulate(
                 **kwargs,
             )
             for op in objective
-        ]  # TODO Multidimensional
+        ]
+    if variables is None and not (len(objective.extract_variables()) == 0):
+        raise TequilaException(
+            f"You called simulate for a parametrized type but forgot to pass down the variables: {objective.extract_variables()}"
+        )
+
     if isinstance(objective, FCircuit):
         return simulate_fcircuit(
-            *args, U=objective, variables=variables, backend=backend, **kwargs
+            *args,
+            U=objective,
+            variables=variables,
+            backend=backend,
+            samples=samples,
+            initial_state=initial_state,
+            **kwargs,
         )
 
     compiled_objective = compile(
@@ -223,7 +326,7 @@ def simulate(
         *args,
         variables=variables,
         samples=samples,
-        initial_state=initial_state,
+        initial_state=0 if initial_state is None else initial_state,
         **kwargs,
     )
 
@@ -239,28 +342,36 @@ def compile(
     *args,
     **kwargs,
 ) -> BackendCircuit | Objective | None:
-    """Compile a tequila objective or circuit to a backend
+    """Compile an objective or circuit for a backend.
+
+    Same as ``tequila.compile``, but fermionic brakets inside Objectives are
+    compiled with a fermionic backend (see ``pick_backend``). Select it with the
+    keyword ``fbackend`` or by passing its name as ``backend``. An ``FCircuit`` is
+    returned unchanged, since fermionic backends do not compile circuits.
 
     Parameters
     ----------
-    objective: Objective:
-        tequila objective or circuit
-    variables: dict, optional:
-        The variables of the objective given as dictionary
-        with keys as tequila Variables and values the corresponding real numbers
-    samples: int, optional:
-        if None a full wavefunction simulation is performed, otherwise a fixed number of samples is simulated
-    backend : str, optional:
-        specify the backend or give None for automatic assignment
-    noise: NoiseModel, optional:
-        the noise model to apply to the objective or QCircuit.
-    device: optional:
-        a device on which (or in emulation of which) to sample the circuit.
+    objective : Objective or QCircuit or QTensor or FCircuit
+        Object to compile.
+    variables : dict, optional
+        Values of the variables.
+    samples : int, optional
+        Number of samples. If None, the exact wavefunction is simulated.
+    simulate_density : bool
+        Passed on to tequila's compile. Default is False.
+    backend : str, optional
+        Backend name. If None, it is chosen automatically.
+    noise : NoiseModel, optional
+        Noise model to apply.
+    device : optional
+        Device on which (or in emulation of which) to sample.
+    *args, **kwargs
+        Passed on to tequila's compile.
+
     Returns
     -------
-    simulators.BackendCircuit or Objective
-        the compiled object.
-
+    BackendCircuit or Objective or FCircuit
+        The compiled object.
     """
 
     fbackend = None
@@ -274,11 +385,31 @@ def compile(
     if backend in SUPPORTED_FERMIONIC_BACKENDS:
         if fbackend is None:
             fbackend = backend
-        if backend not in SUPPORTED_BACKENDS:
+        if backend not in SUPPORTED_BACKENDS or (
+            samples is not None and backend not in INSTALLED_SAMPLERS
+        ):
+            # the qubit part goes to the default of tequila (tequila's spex can't sample)
             backend = None
     fbackend = pick_backend(
         backend=fbackend, samples=samples, noise=noise, device=device
     )
+    if isinstance(objective, QTensor):
+        # compile every element, as tequila does
+        compiled = [
+            compile(
+                o,
+                variables=variables,
+                samples=samples,
+                simulate_density=simulate_density,
+                backend=backend,
+                noise=noise,
+                device=device,
+                fbackend=fbackend,
+                **kwargs,
+            )
+            for o in objective.flatten()
+        ]
+        return QTensor(objective_list=compiled, shape=objective.shape)
     if isinstance(objective, FCircuit):
         return objective  # Currently there is not FCircuit compilation since the fermionic backends work with lists of operations instead of actual qcircuit compilation
 
@@ -292,9 +423,12 @@ def compile(
             for arg in argset:
                 if type(arg).__name__ == "FermBraketImpl":
                     if id(arg) not in expectationvalues:
-                        compiled_expval = compile_fexpval(
-                            *args, objective=arg, backend=fbackend, **kwargs
-                        )
+                        if samples is not None and fbackend != "tequila":
+                            compiled_expval = SampledBraket(arg, backend=fbackend)
+                        else:
+                            compiled_expval = compile_fexpval(
+                                *args, objective=arg, backend=fbackend, **kwargs
+                            )
                         if fbackend == "tequila":
                             compiled_expval = tq_compile(
                                 *args,
@@ -333,8 +467,72 @@ def compile(
 
 def compile_fexpval(
     objective=None, backend: str | None = None, *args, **kwargs
-):  # For now our fermionic backends don't support noise/samples... Variables not passed since already inside FermBraketImpl
+):  # Variables not passed since already inside FermBraketImpl
+    """Compile a fermionic braket with the chosen fermionic backend.
+
+    Parameters
+    ----------
+    objective : FermBraketImpl
+        Braket to compile. Variables are already stored inside it.
+    backend : str
+        Name of an installed fermionic backend.
+    *args, **kwargs
+        Passed on to the backend braket class.
+
+    Raises
+    ------
+    ImportError
+        If the backend is not installed.
+    """
     if backend.lower() in INSTALLED_FERMIONIC_BACKENDS:
         return INSTALLED_FERMIONIC_BACKENDS[backend.lower()](objective, *args, **kwargs)
     else:
         raise ImportError(f"Fermionic backend not recognised {backend}")
+
+
+class SampledBraket:
+    """Braket of a fermionic backend estimated from measurements.
+
+    Each Pauli string of the operator (Jordan-Wigner, up-then-down, as in the tequila backend) is
+    measured ``samples`` times on the wavefunctions of the fermionic circuit simulator.
+
+    Parameters
+    ----------
+    braket : FermBraketImpl
+        Braket to estimate.
+    backend : str
+        Name of the fermionic circuit simulator.
+    """
+
+    def __init__(self, braket: FermBraketImpl, backend: str):
+        self.braket = braket
+        self.backend = backend
+        # the qubit operator of the tequila backend
+        operator_only = FermBraketImpl(
+            ket=FCircuit(), operator=braket.operator, molecule=braket.molecule
+        )
+        self.H = INSTALLED_FERMIONIC_BACKENDS["tequila"](operator_only).args[0].H[0]
+
+    def extract_variables(self) -> list:
+        return self.braket.extract_variables()
+
+    def __call__(self, variables=None, samples: int | None = None, *args, **kwargs):
+        n_orb = self.braket.molecule.n_orbitals
+        ket = simulate_fcircuit(
+            U=self.braket.ket, variables=variables, backend=self.backend, n_orb=n_orb
+        )
+        bra = ket
+        if self.braket.bra is not None:
+            bra = simulate_fcircuit(
+                U=self.braket.bra,
+                variables=variables,
+                backend=self.backend,
+                n_orb=n_orb,
+            )
+        result = 0.0
+        for ps in self.H.paulistrings:
+            # a measurement gives +1 with probability (1 + Re<bra|P|ket>)/2
+            p = (1 + bra.inner(ket.apply_paulistring(ps.naked())).real) / 2
+            p = min(max(p, 0.0), 1.0)
+            result += ps.coeff * (2 * binomial(samples, p) / samples - 1)
+        return float(result.real)
