@@ -105,8 +105,13 @@ def _readme_to_page(readme, page):
 for _readme in sorted(glob.glob("../src/sunrise/*/README.md")):
     _readme_to_page(_readme, f"modules/{os.path.basename(os.path.dirname(_readme))}.md")
 
-# the README, whose introduction (installation, quick start) is included in the index page
+# the introduction of the README (after the logo and badges, before the module table, if there is one)
+# is included in the index page
 _readme_to_page("../README.md", "_readme.md")
+with open("_readme.md") as _f:
+    _intro = "".join(_f.readlines()[6:]).split("\n# Modules")[0]
+with open("_readme.md", "w") as _f:
+    _f.write(_intro)
 
 imgmath_image_format = "svg"
 imgmath_use_preview = True

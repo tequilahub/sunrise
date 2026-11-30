@@ -1,8 +1,6 @@
 # sunrise
 
 ```{include} _readme.md
-:start-line: 6
-:end-before: "# Modules"
 :heading-offset: 1
 ```
 
