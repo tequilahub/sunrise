@@ -15,21 +15,7 @@ GEOMETRY = "H 0 0 0\nH 0 0 1.5\nH 0 0 3.0\nH 0 0 4.5"
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize(
-    "backend",
-    [
-        pytest.param(
-            b,
-            # TODO: fix tcc for spin-flip terms in expval/tcc (0.071 instead of -0.040 for
-            # 0.5 * (0^ 5^ 4 1 + h.c.) on H4 UpCCSD), then drop this xfail
-            marks=pytest.mark.xfail(
-                reason="tcc gets spin-flip terms like 0^ 5^ 4 1 wrong"
-            )
-            if b == "tcc"
-            else (),
-        )
-        for b in INSTALLED_FERMIONIC_BACKENDS
-        if b != "tequila"
-    ],
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tequila"]
 )
 def test_rdms_fcircuit(backend):
     # same UpCCSD state as qubit circuit (reference) and as FCircuit on a fermionic and a hybrid molecule

@@ -98,14 +98,11 @@ def extract_restricted_integrals(
             return True
         return abs(cur - v) <= 1e-7
 
-    same_spin_terms = []
     for p, q, r, s, val in two_body_terms:
         sp, sq, sr, ss = isalpha(p), isalpha(q), isalpha(r), isalpha(s)
         if sp == sq:
             # same-spin (aa/bb) block: coefficient is a difference of two int2e
-            # entries, so it cannot be read off directly. Validated afterwards
-            # against the int2e recovered from the (unambiguous) mixed-spin terms.
-            same_spin_terms.append((p, q, r, s, val))
+            # entries, so it cannot be read off directly. Covered by the final check.
             continue
         if sp == ss and sq == sr:
             if not set_or_check(p, s, q, r, val):
@@ -118,16 +115,35 @@ def extract_restricted_integrals(
 
     int2e = np.where(np.isnan(int2e), 0.0, int2e)
 
-    for p, q, r, s, val in same_spin_terms:
-        sp, sq, sr, ss = isalpha(p), isalpha(q), isalpha(r), isalpha(s)
-        if not (sp == ss and sq == sr):
-            return None  # not Sz-conserving
-        pm, qm, rm, sm = p % n_orb, q % n_orb, r % n_orb, s % n_orb
-        predicted = int2e[pm, sm, qm, rm] - int2e[qm, sm, pm, rm]
-        if abs(predicted - val) > 1e-6:
-            return None  # not spin-restricted / not consistent with a real int2e
+    # The contraction applies every spin block that int1e/int2e imply, so the
+    # operator must contain all of them, e.g. a lone spin-flip term like
+    # 0^ 5^ 4 1 gives an int2e that also implies same-spin terms it lacks.
+    if not _matches_restricted(no, int1e, int2e, constant, n_orb):
+        return None
 
     return int1e, int2e, constant
+
+
+def _matches_restricted(no, int1e, int2e, constant, n_orb) -> bool:
+    """Check that ``no`` is exactly the operator the integrals stand for.
+
+    That operator is ``constant + sum h_ij E_ij + 1/2 sum (ij|kl) a+_is a+_kt a_lt a_js``,
+    summed over spins s, t (PySCF ``direct_nosym`` convention).
+    """
+    implied = FermionOperator((), constant)
+    spins = (0, n_orb)
+    for i, j in zip(*np.nonzero(np.abs(int1e) > TOL)):
+        for o in spins:
+            implied += FermionOperator(((int(i + o), 1), (int(j + o), 0)), int1e[i, j])
+    for i, j, k, l in zip(*np.nonzero(np.abs(int2e) > TOL)):
+        for s in spins:
+            for t in spins:
+                implied += FermionOperator(
+                    ((int(i + s), 1), (int(k + t), 1), (int(l + t), 0), (int(j + s), 0)),
+                    0.5 * int2e[i, j, k, l],
+                )
+    diff = normal_ordered(implied - no)
+    return all(abs(v) <= 1e-6 for v in diff.terms.values())
 
 
 def build_sparse_ci_operator(
