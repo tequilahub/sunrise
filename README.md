@@ -2,7 +2,7 @@
   <img src="https://raw.githubusercontent.com/tequilahub/sunrise/master/sunrise_logo.png" width="175"/>
 </p>
 
-[![License: MIT](https://img.shields.io/badge/License-MIT-lightgrey.svg)](LICENSE) [![PyPI version](https://badge.fury.io/py/project-sunrise.svg)](https://pypi.org/project/project-sunrise/) ![CI](https://github.com/tequilahub/sunrise/actions/workflows/ci_basic.yml/badge.svg)
+[![Documentation](https://img.shields.io/badge/docs-tequilahub.github.io-blue.svg)](https://tequilahub.github.io/sunrise/) [![License: MIT](https://img.shields.io/badge/License-MIT-lightgrey.svg)](LICENSE) [![PyPI version](https://badge.fury.io/py/project-sunrise.svg)](https://pypi.org/project/project-sunrise/) ![CI](https://github.com/tequilahub/sunrise/actions/workflows/ci_basic.yml/badge.svg)
 
 Sunrise is a package for all-around fermionic state preparation and simulation on quantum computers, built as a [tequila](https://github.com/tequilahub/tequila) chemistry extension.
 Its circuits are made of fermionic gates (orbital rotations, pair excitations, generic excitations): they hold no qubits, only the physical information, which makes them efficient to store and manipulate.

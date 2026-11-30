@@ -58,6 +58,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/tequilahub/sunrise"
+Documentation = "https://tequilahub.github.io/sunrise/"
 
 [tool.setuptools]
 include-package-data = true
