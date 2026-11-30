@@ -19,7 +19,9 @@ author = "Sunrise Developers"
 commit = (
     subprocess.check_output(["git", "rev-parse", "--short", "HEAD"]).decode().strip()
 )
-version = os.environ.get("DOCS_VERSION", f"git-{commit}")
+# DOCS_VERSION is set by the docs workflow for a release (e.g. "v0.3"), otherwise the docs are the devel version
+release_tag = os.environ.get("DOCS_VERSION")
+version = release_tag or f"git-{commit}"
 release = version
 
 # -- General configuration ---------------------------------------------------
@@ -117,10 +119,18 @@ language = "en"
 html_theme = "furo"
 html_title = "sunrise"
 html_logo = "../sunrise_logo.png"
-html_theme_options = {
-    "announcement": f"Development version (devel, commit {commit}): some features are not in the "
-    "PyPI release yet."
-}
+# the banner says which version this is and links to the other one (stable/ and devel/ next to each other)
+if release_tag:
+    _announcement = (
+        f"Documentation of the release {release_tag}. "
+        '<a href="https://tequilahub.github.io/sunrise/devel/">Development version</a>'
+    )
+else:
+    _announcement = (
+        f"Development version (devel, commit {commit}): some features are not in the PyPI "
+        'release yet. <a href="https://tequilahub.github.io/sunrise/stable/">Stable version</a>'
+    )
+html_theme_options = {"announcement": _announcement}
 pygments_style = "sphinx"
 pygments_dark_style = "github-dark"
 html_static_path = ["_static"]

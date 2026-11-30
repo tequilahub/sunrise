@@ -1,9 +1,16 @@
 name: Documentation
 
+# Builds two versions with the docs setup of devel: devel/ (from devel) and stable/ (from the latest release tag),
+# so nothing has to be added to master or to a release for its documentation.
 on:
   push:
     branches: [ devel ]
+    tags: [ 'v*' ]
   workflow_dispatch:
+
+concurrency:
+  group: pages
+  cancel-in-progress: false
 
 jobs:
   deploy:
@@ -15,27 +22,40 @@ jobs:
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
+    env:
+      # qiskit (pulled in by TenCirChem-NG) and the libgomp of pyscf both need static TLS, see ci_basic.yml
+      GLIBC_TUNABLES: glibc.rtld.optional_static_tls=4096
     steps:
       - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - name: Check out devel and the latest release
+        run: |
+          git worktree add ../devel origin/devel
+          TAG=$(git tag --sort=-v:refname | head -n 1)
+          echo "TAG=$TAG" >> "$GITHUB_ENV"
+          git worktree add ../stable "$TAG"
+          # the release is documented with the docs setup of devel
+          rm -rf ../stable/docs
+          cp -r ../devel/docs ../stable/docs
       - uses: actions/setup-python@v6
         with:
           python-version: '3.12'
       - name: Install LaTeX for the formulas (imgmath)
         run: sudo apt-get update && sudo apt-get install -y texlive-latex-base texlive-latex-extra dvisvgm
-      - name: Install sunrise and the documentation dependencies
+      - name: Install the dependencies (sunrise itself is imported from each checkout, see docs/conf.py)
         run: |
           python -m pip install --upgrade pip
-          pip install ".[docs]"
-          # the TCC backend subclasses tencirchem, which cannot be mocked (psi4, fqe, ffsim and MEAO are, see docs/conf.py)
+          pip install -r ../devel/requirements.txt "sphinx>=9,<10" furo "myst-parser>=5,<6"
+          # the TCC backend subclasses tencirchem, which cannot be mocked (psi4, fqe, ffsim and MEAO are)
           pip install git+https://github.com/davibinco/TenCirChem-NG.git
-      - name: Build the documentation
-        env:
-          # qiskit (pulled in by TenCirChem-NG) and the libgomp of pyscf both need static TLS, see ci_basic.yml
-          GLIBC_TUNABLES: glibc.rtld.optional_static_tls=4096
-        # the development docs live under devel/, so that a stable version can be added next to them
-        run: |
-          sphinx-build -W --keep-going -b html docs _site/devel
-          echo '<!DOCTYPE html><meta http-equiv="refresh" content="0; url=devel/index.html"><title>Redirecting...</title><a href="devel/index.html">Click here if you are not redirected.</a>' > _site/index.html
+      - name: Build the devel documentation
+        run: sphinx-build -W --keep-going -b html ../devel/docs _site/devel
+      - name: Build the stable documentation
+        # not strict: a release keeps the docstrings it was made with
+        run: DOCS_VERSION=$TAG sphinx-build -b html ../stable/docs _site/stable
+      - name: Redirect the site root to the stable documentation
+        run: echo '<!DOCTYPE html><meta http-equiv="refresh" content="0; url=stable/index.html"><title>Redirecting...</title><a href="stable/index.html">Click here if you are not redirected.</a>' > _site/index.html
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site

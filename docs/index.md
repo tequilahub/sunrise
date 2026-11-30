@@ -12,21 +12,9 @@ Each module has a short introduction with a code snippet and references.
 
 ```{toctree}
 :maxdepth: 1
+:glob:
 
-modules/molecules
-modules/fermionic_operations
-modules/expval
-modules/ADAPT
-modules/orbital_transformations
-modules/graph_selection
-modules/spafastprototype
-modules/MCVBT
-modules/excited_states
-modules/measurement
-modules/orbital_correlation
-modules/symmetry_adaptation
-modules/graphical
-modules/utils
+modules/*
 ```
 
 ## API reference
