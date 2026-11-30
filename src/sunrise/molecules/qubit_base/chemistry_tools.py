@@ -1309,6 +1309,37 @@ class NBodyTensor:
         """tuple of int : shape of the tensor."""
         return self.elems.shape
 
+    def __getitem__(self, key):
+        """Return ``elems[key]``, using numpy indexing in the current ordering.
+
+        Parameters
+        ----------
+        key : int, slice, tuple or numpy.ndarray
+            Any index accepted by a numpy array.
+
+        Returns
+        -------
+        numpy.ndarray or scalar
+            The selected elements (not an ``NBodyTensor``).
+        """
+        return self.elems[key]
+
+    def __setitem__(self, key, value):
+        """Set ``elems[key] = value``, using numpy indexing in the current ordering.
+
+        Writes go into ``self.elems`` in place, without a copy, so other references to that
+        array see the change. The ordering is not re-detected, so a partial write can
+        break the symmetries of the ordering until the update is finished.
+
+        Parameters
+        ----------
+        key : int, slice, tuple or numpy.ndarray
+            Any index accepted by a numpy array.
+        value : float or numpy.ndarray
+            The new elements, broadcast as by numpy.
+        """
+        self.elems[key] = value
+
     def sub_lists(self, idx_lists: list | None = None) -> numpy.ndarray:
         """Return the subtensor given by one list of indices per axis.
 
