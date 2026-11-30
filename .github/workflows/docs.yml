@@ -13,15 +13,8 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  build:
     runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-      contents: read
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
     env:
       # qiskit (pulled in by TenCirChem-NG) and the libgomp of pyscf both need static TLS, see ci_basic.yml
       GLIBC_TUNABLES: glibc.rtld.optional_static_tls=4096
@@ -59,5 +52,17 @@ jobs:
       - uses: actions/upload-pages-artifact@v5
         with:
           path: _site
+
+  # a separate job, as in GitHub's Pages template: deploying in the same job as the upload found no artifact
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
       - id: deployment
         uses: actions/deploy-pages@v5
