@@ -68,6 +68,24 @@ Because each bond becomes an orbital *pair*, CLPOs also give a natural graph of 
 
 The same is available as molecule methods for all natures: `mol.use_HAO_orbitals()`, `mol.use_HAO_orbitals_and_edges()`, `mol.use_CLPO_orbitals()`, `mol.use_CLPO_orbitals_and_edges()` and `mol.get_spa_edges()`.
 
+UHF references (e.g. a broken-symmetry `scf.UHF` passed as `pyscf_object`, or the Psi4 option `reference uhf`) need `spin_average=True`: the HAOs and CLPOs are then built from the spin-averaged density. Without it they raise `NotImplementedError`, since a sunrise molecule holds a single set of orbitals.
+
+```python
+from pyscf import scf
+
+# a sunrise molecule is closed shell: it gives the geometry and the atomic orbitals, PySCF runs the open-shell OH radical on them
+mol = sun.Molecule(
+    geometry="O 0 0 0\nH 0 0 0.97", basis_set="6-31g", backend="pyscf", charge=-1
+)
+pfmol = sun.MoleculeToPyscf(mol)
+pfmol.charge, pfmol.spin = 0, 1
+pfmol.build()
+uhf = scf.UHF(pfmol).run()
+mol, edges = generate_CLPO_molecule_edges(mol, pyscf_object=uhf, spin_average=True)
+```
+
+The singly occupied orbital sits at occupation 1 in the spin-averaged density, right at the lone pair limit, so JANPA warns about it and its edge should be taken with care.
+
 ```python
 from sunrise.orbital_transformations.CLPO import generate_CLPO_molecule_edges
 
@@ -100,4 +118,4 @@ mol = mol.use_MEAO_orbitals(minao="sto-3g")  # PySCF's "minao" has no p shell on
 sun.plot_MO(mol, filename="BeH2_MEAO")  # look at the orbitals
 ```
 
-**See also:** [CLPO example](../../../examples/CLPO_orbitals/clpo_example.py) · [HAO example](../../../examples/Hybrid_Atomic_Orbitals/HAO.py) · [tests](../../../tests/test_chemistry.py)
+**See also:** [CLPO example](../../../examples/CLPO_orbitals/clpo_example.py) · [UHF CLPO example](../../../examples/CLPO_orbitals/clpo_uhf_example.py) · [HAO example](../../../examples/Hybrid_Atomic_Orbitals/HAO.py) · [tests](../../../tests/test_chemistry.py)

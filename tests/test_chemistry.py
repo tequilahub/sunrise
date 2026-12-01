@@ -1790,6 +1790,59 @@ def test_hao_molecule_edges_pyscf():
     assert edges == [(0, 2), (1, 3)]
 
 
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
+def test_clpo_uhf_spin_average_pyscf():
+    # UHF on a closed shell has the RHF density, so the spin-averaged CLPOs are the RHF ones up to rotations among the
+    # O hybrids of equal occupancy (2.0), which numerical noise decides: compare the CLPO occupations, not the
+    # coefficients. Without spin_average UHF orbitals are refused
+    from pyscf import scf
+
+    mol = sun.Molecule(
+        geometry="O 0.0 0.0 0.0\nH 0.757 0.586 0.0\nH -0.757 0.586 0.0",
+        basis_set="sto-3g",
+        backend="pyscf",
+    )
+    pfmol = sun.MoleculeToPyscf(mol)
+    rhf = scf.RHF(pfmol).run(conv_tol=1.0e-12)
+    uhf = scf.UHF(pfmol).run(conv_tol=1.0e-12)
+    ref, ref_edges = sun.CLPO.generate_CLPO_molecule_edges(mol, pyscf_object=rhf)
+    clpo, edges = sun.CLPO.generate_CLPO_molecule_edges(
+        mol, pyscf_object=uhf, spin_average=True
+    )
+    assert edges == ref_edges
+    s = pfmol.intor("int1e_ovlp")
+    sds = s @ rhf.make_rdm1() @ s
+    c, c_ref = (m.integral_manager.orbital_coefficients for m in (clpo, ref))
+    assert numpy.allclose(c.T @ s @ c, numpy.eye(pfmol.nao), atol=1.0e-8)
+    assert numpy.allclose(
+        numpy.diag(c.T @ sds @ c), numpy.diag(c_ref.T @ sds @ c_ref), atol=1.0e-6
+    )
+    with pytest.raises(NotImplementedError, match="spin_average"):
+        sun.CLPO.generate_CLPO_molecule_edges(mol, pyscf_object=uhf)
+    with pytest.raises(NotImplementedError, match="spin_average"):
+        sun.CLPO.generate_HAO_molecule(mol, pyscf_object=uhf)
+
+    # broken-symmetry UHF of stretched H2: the spin-averaged density has ~1 electron on each H, so JANPA finds no bond.
+    # Whether each half-filled H orbital counts as a lone pair (occupancy 1 against the > 1 cut) is noise, not checked
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 2.5", basis_set="sto-3g", backend="pyscf"
+    )
+    pfmol = sun.MoleculeToPyscf(mol)
+    uhf = scf.UHF(pfmol)
+    dm_a, dm_b = uhf.get_init_guess()
+    dm_a[0, 0] += 0.5  # alpha on the first H, beta on the second
+    dm_b[1, 1] += 0.5
+    uhf.kernel((dm_a, dm_b))
+    assert abs(uhf.spin_square()[0]) > 0.1  # the symmetry is broken
+    clpo, edges = sun.CLPO.generate_CLPO_molecule_edges(
+        mol, pyscf_object=uhf, spin_average=True
+    )
+    c = clpo.integral_manager.orbital_coefficients
+    s = pfmol.intor("int1e_ovlp")
+    assert numpy.allclose(c.T @ s @ c, numpy.eye(pfmol.nao), atol=1.0e-8)
+    assert all(len(e) == 1 for e in edges)
+
+
 @pytest.mark.skipif(
     condition=not HAS_PSI4 or not HAS_PYSCF, reason="you don't have psi4 and pyscf"
 )
@@ -1805,6 +1858,38 @@ def test_clpo_psi4():
         _, energy = sun.SPAFP.spa_solve_graph(mol, edges)
         h.append(energy)
     assert numpy.allclose(h[0], h[1], atol=1.0e-5)
+
+
+@pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
+def test_clpo_uhf_spin_average_psi4():
+    # a UHF psi4 wavefunction on a closed shell has the RHF density: the same edges and CLPO occupations, up to
+    # rotations among the O hybrids of equal occupancy (compare occupations, not coefficients). Without spin_average
+    # it is refused. A sunrise psi4 molecule always runs the RHF itself, so the pipeline is called on the wavefunctions
+    import psi4
+
+    from sunrise.orbital_transformations.CLPO.psi4_janpa_interface import (
+        _run_janpa_pipeline,
+    )
+
+    out = {}
+    for reference in ["rhf", "uhf"]:
+        psi4.core.clean()
+        psi4.core.be_quiet()
+        psi4.set_options(
+            {"basis": "sto-3g", "reference": reference, "e_convergence": 1.0e-10}
+        )
+        pmol = psi4.geometry("O 0 0 0\nH 0.757 0.586 0\nH -0.757 0.586 0\nsymmetry c1")
+        _, wfn = psi4.energy("scf", molecule=pmol, return_wfn=True)
+        if reference == "uhf":
+            with pytest.raises(NotImplementedError, match="spin_average"):
+                _run_janpa_pipeline(wfn)
+        _, clpo, edges, _, _ = _run_janpa_pipeline(wfn, spin_average=True)
+        s = numpy.asarray(psi4.core.MintsHelper(wfn.basisset()).ao_overlap())
+        d = numpy.asarray(wfn.Da()) + numpy.asarray(wfn.Db())
+        assert numpy.allclose(clpo.T @ s @ clpo, numpy.eye(clpo.shape[1]), atol=1.0e-8)
+        out[reference] = (edges, numpy.diag(clpo.T @ s @ d @ s @ clpo))
+    assert out["uhf"][0] == out["rhf"][0]
+    assert numpy.allclose(out["uhf"][1], out["rhf"][1], atol=1.0e-6)
 
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
