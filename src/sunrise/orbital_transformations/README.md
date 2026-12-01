@@ -74,7 +74,9 @@ UHF references (e.g. a broken-symmetry `scf.UHF` passed as `pyscf_object`, or th
 from pyscf import scf
 
 # a sunrise molecule is closed shell: it gives the geometry and the atomic orbitals, PySCF runs the open-shell OH radical on them
-mol = sun.Molecule(geometry="O 0 0 0\nH 0 0 0.97", basis_set="6-31g", backend="pyscf", charge=-1)
+mol = sun.Molecule(
+    geometry="O 0 0 0\nH 0 0 0.97", basis_set="6-31g", backend="pyscf", charge=-1
+)
 pfmol = sun.MoleculeToPyscf(mol)
 pfmol.charge, pfmol.spin = 0, 1
 pfmol.build()
