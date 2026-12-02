@@ -34,6 +34,7 @@ dependencies = [
     "networkx",
     "janpa @ git+https://github.com/davibinco/janpa-py.git@main",
     "spex-tequila>=1.1.2",
+    "dill",
 ]
 
 classifiers = [
