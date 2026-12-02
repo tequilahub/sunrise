@@ -16,7 +16,7 @@ mol = sun.chemistry.Molecule(
 # The first graph correspond to: H-H H-H H-H ...
 edges = [(2 * i, 2 * i + 1) for i in range(mol.n_orbitals // 2)]
 
-# Step 2: The SPA fast prototype already contains an orbital optimizer which takes
+# Step 2: The fast SPA module already contains an orbital optimizer which takes
 # advantage of this decomposition to compute the 1-RDM and 2-RDM more efficiently:
 # Each RDM element is expanded in Pauli strings: <O>_U = sum_k c_k <P_k>_U
 # Since the circuit factorizes over clusters (defined by `grouping`, see below),

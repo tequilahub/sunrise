@@ -6,7 +6,7 @@ import numpy as np
 import tequila as tq
 
 import sunrise as sun
-from sunrise.spafastprototype import decompose
+from sunrise.valence_bond.fastspa import decompose
 
 ## Example of protocol presented on http://arxiv.org/abs/2606.26882, using many tools already presented on this package examples.
 

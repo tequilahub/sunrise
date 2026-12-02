@@ -132,7 +132,7 @@ def decompose(
 
     Examples
     --------
-    >>> from sunrise.spafastprototype import decompose
+    >>> from sunrise.valence_bond.fastspa import decompose
     >>> E = decompose(H=H, U=U, grouping=6)
     """
 

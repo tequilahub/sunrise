@@ -109,7 +109,7 @@ def _run_janpa_pipeline(
     custom_edges=None,
     avisar: bool = True,
 ):
-    """Run JANPA (NPA and CLPO) on PySCF orbitals through a temporary MOLDEN file and return the AHO and CLPO coefficients (n_ao, n_orb), the graph and the aviso list."""
+    """Run JANPA (NPA and CLPO) on PySCF orbitals through a temporary MOLDEN file and return the AHO and CLPO coefficients (n_ao, n_orb), the graph and the aviso list. UHF orbitals (alpha and beta stacked as in PySCF) give the CLPOs of the spin-averaged density."""
     with tempfile.TemporaryDirectory() as tmpdir, open(os.devnull, "w") as devnull:
         molden_in = os.path.join(tmpdir, "temp.molden")
         ctx = (
@@ -117,7 +117,16 @@ def _run_janpa_pipeline(
         )
 
         with ctx:
-            pyscf_molden.from_mo(pfmol, molden_in, mo_coeff, occ=mo_occ, ene=mo_energy)
+            # UHF orbitals are written as alpha then beta MOs; JANPA builds the CLPOs from their total density
+            spins = [(mo_coeff, mo_occ, mo_energy)]
+            if np.ndim(mo_coeff) == 3:
+                spins = zip(mo_coeff, mo_occ, mo_energy)
+            with open(molden_in, "w") as f:
+                pyscf_molden.header(pfmol, f)
+                for (coeff, occ, ene), label in zip(spins, ("Alpha", "Beta")):
+                    pyscf_molden.orbital_coeff(
+                        pfmol, f, coeff, spin=label, occ=occ, ene=ene
+                    )
             molden_file = MoldenFile.load(molden_in)
             molden_file.coords_to_au()
             molden_file.to_unnormalized_primitive_coefs()
@@ -168,6 +177,7 @@ def generate_CLPO_molecule_edges_pyscf(
     use_active: bool = True,
     return_aviso: bool = False,
     use_mp2: bool = False,
+    spin_average: bool = False,
     **kwargs,
 ) -> tuple[QuantumChemistryBase, list]:
     """Generate a molecule with CLPO orbitals and the corresponding graph edges via PySCF.
@@ -196,6 +206,10 @@ def generate_CLPO_molecule_edges_pyscf(
         (the same information as the emitted warnings).
     use_mp2 : bool
         If True, use the MP2 density to initialize JANPA, otherwise the Hartree-Fock one.
+    spin_average : bool
+        Only for UHF orbitals given with ``pyscf_object`` or ``mo_coeff`` (alpha and beta stacked
+        as in PySCF): if True, build one set of CLPOs from the spin-averaged density. Default is False,
+        which raises for UHF orbitals.
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         ``pyscf_object`` (a PySCF mean-field object) or the three of ``mo_coeff``, ``mo_occ``
@@ -218,6 +232,8 @@ def generate_CLPO_molecule_edges_pyscf(
     ------
     TypeError
         If both ``atom_edges`` and ``edges`` are given.
+    NotImplementedError
+        If the orbitals are UHF and ``spin_average`` is False.
 
     Notes
     -----
@@ -253,15 +269,22 @@ def generate_CLPO_molecule_edges_pyscf(
             mf = __custom_mf_conteiner(
                 mf.mo_coeff, fr + np.diag(rdm1).tolist(), mf.mo_energy
             )
+    unrestricted = np.ndim(mf.mo_coeff) == 3
+    if unrestricted and not spin_average:
+        raise NotImplementedError(
+            "UHF orbitals give separate alpha and beta CLPOs, which a sunrise molecule cannot hold; "
+            "pass spin_average=True to build the CLPOs from the spin-averaged density"
+        )
     # the CLPOs come in the AOs of pfmol. Other backends (e.g. psi4) order and orient their AOs differently, then the
     # molecule is built again on the pyscf AOs, keeping its active space
     s = mol.integral_manager.overlap_integrals
     if s.shape != (pfmol.nao, pfmol.nao) or not np.allclose(
         s, pfmol.intor("int1e_ovlp")
     ):
+        # UHF orbitals: the molecule keeps its own RHF orbitals, the CLPOs come from the UHF density
         mol = MoleculeFromPyscf(
             pfmol,
-            mo_coeff=mf.mo_coeff,
+            mo_coeff=None if unrestricted else mf.mo_coeff,
             transformation=mol.transformation,
             active_orbitals=[o.idx_total for o in mol.integral_manager.active_orbitals],
             nature="fermionic"
@@ -333,6 +356,7 @@ def generate_HAO_molecule_pyscf(
     ret2act: bool = False,
     use_mp2: bool = False,
     return_edges: bool = False,
+    spin_average: bool = False,
     **kwargs,
 ) -> QuantumChemistryBase:
     """Generate a molecule with HAO (hybrid atomic orbital) orbitals via PySCF.
@@ -359,6 +383,10 @@ def generate_HAO_molecule_pyscf(
         If True, also return the edges of the CLPO graph on the HAOs (SPA format): ``(hybrid, H)``
         for each bond and ``(hybrid,)`` for each lone pair. With ``use_active`` the indices are
         those of the active space, otherwise those of the full HAO list.
+    spin_average : bool
+        Only for UHF orbitals given with ``pyscf_object`` or ``mo_coeff`` (alpha and beta stacked
+        as in PySCF): if True, build one set of HAOs from the spin-averaged density. Default is False,
+        which raises for UHF orbitals.
     **kwargs
         ``pyscf_object`` (a PySCF mean-field object) or the three of ``mo_coeff``, ``mo_occ``
         and ``mo_energy`` replace the internal PySCF Hartree-Fock run. The result is then
@@ -374,6 +402,11 @@ def generate_HAO_molecule_pyscf(
         Only if ``ret2act`` and ``use_active`` are True.
     edges : list of tuple of int, optional
         Only if ``return_edges`` is True.
+
+    Raises
+    ------
+    NotImplementedError
+        If the orbitals are UHF and ``spin_average`` is False.
     """
 
     pfmol = MoleculeToPyscf(mol)
@@ -398,15 +431,22 @@ def generate_HAO_molecule_pyscf(
                 mo_occ=fr + np.diag(rdm1).tolist(),
                 mo_energy=mf.mo_energy,
             )
+    unrestricted = np.ndim(mf.mo_coeff) == 3
+    if unrestricted and not spin_average:
+        raise NotImplementedError(
+            "UHF orbitals give separate alpha and beta HAOs, which a sunrise molecule cannot hold; "
+            "pass spin_average=True to build the HAOs from the spin-averaged density"
+        )
     # the HAOs come in the AOs of pfmol. Other backends (e.g. psi4) order and orient their AOs differently, then the
     # molecule is built again on the pyscf AOs, keeping its active space
     s = mol.integral_manager.overlap_integrals
     if s.shape != (pfmol.nao, pfmol.nao) or not np.allclose(
         s, pfmol.intor("int1e_ovlp")
     ):
+        # UHF orbitals: the molecule keeps its own RHF orbitals, the CLPOs come from the UHF density
         mol = MoleculeFromPyscf(
             pfmol,
-            mo_coeff=mf.mo_coeff,
+            mo_coeff=None if unrestricted else mf.mo_coeff,
             transformation=mol.transformation,
             active_orbitals=[o.idx_total for o in mol.integral_manager.active_orbitals],
             nature="fermionic"
@@ -497,6 +537,7 @@ def generate_CLPO_molecule_pyscf(
     use_active: bool = True,
     return_aviso: bool = False,
     use_mp2: bool = False,
+    spin_average: bool = False,
     **kwargs,
 ) -> QuantumChemistryBase:
     """Generate a molecule with CLPO orbitals via PySCF.
@@ -524,6 +565,10 @@ def generate_CLPO_molecule_pyscf(
         (the same information as the emitted warnings).
     use_mp2 : bool
         If True, use the MP2 density to initialize JANPA, otherwise the Hartree-Fock one.
+    spin_average : bool
+        Only for UHF orbitals given with ``pyscf_object`` or ``mo_coeff`` (alpha and beta stacked
+        as in PySCF): if True, build one set of CLPOs from the spin-averaged density. Default is False,
+        which raises for UHF orbitals.
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         ``pyscf_object`` (a PySCF mean-field object) or the three of ``mo_coeff``, ``mo_occ``
@@ -543,6 +588,8 @@ def generate_CLPO_molecule_pyscf(
     ------
     TypeError
         If both ``atom_edges`` and ``edges`` are given.
+    NotImplementedError
+        If the orbitals are UHF and ``spin_average`` is False.
 
     Notes
     -----
@@ -555,12 +602,28 @@ def generate_CLPO_molecule_pyscf(
     """
     if return_aviso:
         mol_out, _, aviso = generate_CLPO_molecule_edges_pyscf(
-            mol, atom_edges, thres, silent, use_active, return_aviso, use_mp2, **kwargs
+            mol,
+            atom_edges,
+            thres,
+            silent,
+            use_active,
+            return_aviso,
+            use_mp2,
+            spin_average,
+            **kwargs,
         )
         return mol_out, aviso
     else:
         mol_out, _ = generate_CLPO_molecule_edges_pyscf(
-            mol, atom_edges, thres, silent, use_active, return_aviso, use_mp2, **kwargs
+            mol,
+            atom_edges,
+            thres,
+            silent,
+            use_active,
+            return_aviso,
+            use_mp2,
+            spin_average,
+            **kwargs,
         )
         return mol_out
 

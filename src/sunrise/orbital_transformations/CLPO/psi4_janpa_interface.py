@@ -110,8 +110,14 @@ def _run_janpa_pipeline(
     silent=True,
     custom_edges=None,
     avisar: bool = True,
+    spin_average: bool = False,
 ):
-    """Run JANPA (NPA and CLPO) on a Psi4 wavefunction through a MOLDEN file and return the AHO and CLPO coefficients (n_ao, n_orb) in the Psi4 AO order, the graph and the aviso list."""
+    """Run JANPA (NPA and CLPO) on a Psi4 wavefunction through a MOLDEN file and return the AHO and CLPO coefficients (n_ao, n_orb) in the Psi4 AO order, the graph and the aviso list. A UHF wavefunction needs ``spin_average=True`` and gives the orbitals of its spin-averaged density."""
+    if not wfn.same_a_b_orbs() and not spin_average:
+        raise NotImplementedError(
+            "UHF orbitals give separate alpha and beta orbitals, which a sunrise molecule cannot hold; "
+            "pass spin_average=True to build them from the spin-averaged density"
+        )
     bs = wfn.basisset()
     if not bs.has_puream() and bs.max_am() >= 2:
         raise ValueError(
@@ -183,6 +189,7 @@ def generate_CLPO_molecule_edges_psi4(
     use_active: bool = True,
     return_aviso: bool = False,
     use_mp2: bool = False,
+    spin_average: bool = False,
     **kwargs,
 ) -> tuple[QuantumChemistryBase, list]:
     """Generate a molecule with CLPO orbitals and the corresponding graph edges via Psi4.
@@ -211,6 +218,9 @@ def generate_CLPO_molecule_edges_psi4(
         (the same information as the emitted warnings).
     use_mp2 : bool
         If True, run MP2 to initialize JANPA, otherwise use the Hartree-Fock wavefunction.
+    spin_average : bool
+        Only for a UHF Psi4 wavefunction (Psi4 option ``reference uhf``): if True, build one set of CLPOs from the
+        spin-averaged density. Default is False, which raises for UHF orbitals.
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         ``wfn`` (custom Psi4 wavefunction) is currently not supported: it fails for Psi4 molecules and is ignored for others.
@@ -231,6 +241,8 @@ def generate_CLPO_molecule_edges_psi4(
     ------
     TypeError
         If both ``atom_edges`` and ``edges`` are given.
+    NotImplementedError
+        If the wavefunction is UHF and ``spin_average`` is False.
 
     Notes
     -----
@@ -276,6 +288,7 @@ def generate_CLPO_molecule_edges_psi4(
         silent=silent,
         custom_edges=custom_edges,
         avisar=not use_active,
+        spin_average=spin_average,
     )
 
     if use_active:
@@ -322,6 +335,7 @@ def generate_HAO_molecule_psi4(
     ret2act: bool = False,
     use_mp2: bool = False,
     return_edges: bool = False,
+    spin_average: bool = False,
     **kwargs,
 ) -> QuantumChemistryBase:
     """Generate a molecule with HAO (hybrid atomic orbital) orbitals via Psi4.
@@ -348,6 +362,9 @@ def generate_HAO_molecule_psi4(
         If True, also return the edges of the CLPO graph on the HAOs (SPA format): ``(hybrid, H)``
         for each bond and ``(hybrid,)`` for each lone pair. With ``use_active`` the indices are
         those of the active space, otherwise those of the full HAO list.
+    spin_average : bool
+        Only for a UHF Psi4 wavefunction (Psi4 option ``reference uhf``): if True, build one set of HAOs from the
+        spin-averaged density. Default is False, which raises for UHF orbitals.
     **kwargs
         ``wfn`` (custom Psi4 wavefunction) is currently not supported and is ignored.
         With ``use_active``, ``core`` and ``active`` (orbital indices in the full space) are passed
@@ -361,6 +378,11 @@ def generate_HAO_molecule_psi4(
         Only if ``ret2act`` and ``use_active`` are True.
     edges : list of tuple of int, optional
         Only if ``return_edges`` is True.
+
+    Raises
+    ------
+    NotImplementedError
+        If the wavefunction is UHF and ``spin_average`` is False.
     """
 
     # TODO: support a custom wfn (check kwargs.pop("wfn") first) and fix use_mp2 on psi4 molecules
@@ -384,6 +406,7 @@ def generate_HAO_molecule_psi4(
         thres=thres,
         silent=silent,
         avisar=True,
+        spin_average=spin_average,
     )
 
     if use_active:
@@ -455,6 +478,7 @@ def generate_CLPO_molecule_psi4(
     use_active: bool = True,
     return_aviso: bool = False,
     use_mp2: bool = False,
+    spin_average: bool = False,
     **kwargs,
 ) -> QuantumChemistryBase:
     """Generate a molecule with CLPO orbitals via Psi4.
@@ -482,6 +506,9 @@ def generate_CLPO_molecule_psi4(
         (the same information as the emitted warnings).
     use_mp2 : bool
         If True, run MP2 to initialize JANPA, otherwise use the Hartree-Fock wavefunction.
+    spin_average : bool
+        Only for a UHF Psi4 wavefunction (Psi4 option ``reference uhf``): if True, build one set of CLPOs from the
+        spin-averaged density. Default is False, which raises for UHF orbitals.
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         ``wfn`` (custom Psi4 wavefunction) is currently not supported: it fails for Psi4 molecules and is ignored for others.
@@ -499,6 +526,8 @@ def generate_CLPO_molecule_psi4(
     ------
     TypeError
         If both ``atom_edges`` and ``edges`` are given.
+    NotImplementedError
+        If the wavefunction is UHF and ``spin_average`` is False.
 
     Notes
     -----
@@ -511,12 +540,28 @@ def generate_CLPO_molecule_psi4(
     """
     if return_aviso:
         mol_out, _, aviso = generate_CLPO_molecule_edges_psi4(
-            mol, atom_edges, thres, silent, use_active, return_aviso, use_mp2, **kwargs
+            mol,
+            atom_edges,
+            thres,
+            silent,
+            use_active,
+            return_aviso,
+            use_mp2,
+            spin_average,
+            **kwargs,
         )
         return mol_out, aviso
     else:
         mol_out, _ = generate_CLPO_molecule_edges_psi4(
-            mol, atom_edges, thres, silent, use_active, return_aviso, use_mp2, **kwargs
+            mol,
+            atom_edges,
+            thres,
+            silent,
+            use_active,
+            return_aviso,
+            use_mp2,
+            spin_average,
+            **kwargs,
         )
         return mol_out
 

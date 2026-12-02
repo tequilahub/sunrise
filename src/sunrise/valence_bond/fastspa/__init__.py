@@ -1,4 +1,4 @@
-"""Prototype that decomposes (HCB) expectation values of SPA circuits into smaller ones to speed up simulation.
+"""Decompose (HCB) expectation values of SPA circuits into smaller ones to speed up simulation.
 
 References
 ----------

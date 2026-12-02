@@ -11,7 +11,7 @@ from tequila.optimizers.optimizer_base import OptimizerResults
 
 from sunrise import FCircuit, optimize_orbitals
 
-from ..expval.orbital_optimizer import OptimizeOrbitalsResult
+from ...expval.orbital_optimizer import OptimizeOrbitalsResult
 from .decompose import decompose, make_decomposed_clusters
 from .fast_qtensor import fast_qtensor
 from .fast_rdm import fast_rdm
