@@ -3,6 +3,7 @@ import tequila as tq
 from numpy import isclose
 
 import sunrise as sun
+from sunrise.valence_bond.fastspa.spa_classical_solver import spa_energy_for_graph
 
 
 @pytest.mark.parametrize(
@@ -66,3 +67,20 @@ def test_fast_spa_opt_orb(geom, nature):
     )
 
     assert isclose(tqopt.energy, snopt.energy)
+
+
+def test_run_spa_cholesky():
+    # with Cholesky vectors the orbitals are optimized without four-index tensors
+    geom = "H 0 0 0\nH 0 0 1.5\nH 0 0 3.0\nH 0 0 4.5\nH 0 0 6.0\nH 0 0 7.5"
+    edges = [(0, 1), (2, 3), (4, 5)]
+    exact = sun.Molecule(geometry=geom, basis_set="sto-3g", backend="pyscf")
+    mol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", backend="pyscf", cholesky_tolerance=1e-10
+    )
+    reference = sun.SPAFP.run_spa(mol=exact, edges=edges)
+    opt = sun.SPAFP.run_spa(mol=mol, edges=edges)
+    assert isclose(opt.energy, reference.energy, atol=1e-6)
+    # the returned molecule and angles give the returned energy
+    theta = list(opt.variables.values())
+    energy = spa_energy_for_graph(opt.molecule, edges, theta)
+    assert isclose(energy, opt.energy, atol=1e-8)

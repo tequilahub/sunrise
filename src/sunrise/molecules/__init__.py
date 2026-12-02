@@ -259,9 +259,10 @@ def load_molecule(
             if "backend_data" in f
             else None
         )
-    integrals["two_body_integrals"] = NBodyTensor(
-        elems=integrals["two_body_integrals"], ordering="chem"
-    )
+    if integrals["two_body_integrals"].ndim == 4:
+        integrals["two_body_integrals"] = NBodyTensor(
+            elems=integrals["two_body_integrals"], ordering="chem"
+        )
 
     backends = NATURE_BACKENDS[data["nature"]]
     backend = data["backend"]
