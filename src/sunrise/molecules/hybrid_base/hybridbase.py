@@ -184,6 +184,15 @@ class HybridBase(qc_base):
             self.transformation: EncodingBase = transformation
         self.update_select(select, n_orb=self.n_orbitals)
 
+    def _nature_settings(self) -> dict:
+        """See QuantumChemistryBase._nature_settings."""
+        return {
+            "select": "".join(self.select.values()),
+            "condense": self.condense,
+            "two_qubit": self.two_qubit,
+            "integral_tresh": self.integral_tresh,
+        }
+
     # Select Related Functions
     def update_select(
         self, select: str | dict | list | tuple, n_orb: int | None = None

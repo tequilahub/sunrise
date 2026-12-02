@@ -169,6 +169,12 @@ class FermionicBase(QuantumChemistryBase):
         # given with the point_group keyword, otherwise detected when it is first needed
         self.point_group = kwargs.get("point_group", None)
 
+    def _nature_settings(self) -> dict:
+        """See QuantumChemistryBase._nature_settings."""
+        if self.fermionic_backend is None:
+            return {}
+        return {"fermionic_backend": self.fermionic_backend}
+
     @classmethod
     def from_tequila(cls, molecule, *args, **kwargs):
         """Create a fermionic molecule from a qubit molecule, reusing its integrals and orbitals.

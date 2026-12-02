@@ -297,19 +297,6 @@ class QuantumChemistryBase:
                 TequilaWarning,
             )
 
-        # keyword arguments of the nature
-        if nature == "hybrid":
-            settings = {
-                "select": "".join(self.select.values()),
-                "condense": self.condense,
-                "two_qubit": self.two_qubit,
-                "integral_tresh": self.integral_tresh,
-            }
-        elif nature == "fermionic" and self.fermionic_backend is not None:
-            settings = {"fermionic_backend": self.fermionic_backend}
-        else:
-            settings = {}
-
         manager = self.integral_manager
         data = {
             "nature": nature,
@@ -326,7 +313,7 @@ class QuantumChemistryBase:
             if self._point_group is None
             else self._point_group.schoenflies_label,
             "transformation": transformation,
-            "settings": settings,
+            "settings": self._nature_settings(),
             "irreps": getattr(self, "irreps", None),
             "pyscf_molecule": self.pyscf_molecule.dumps()
             if hasattr(self, "pyscf_molecule")
@@ -344,6 +331,14 @@ class QuantumChemistryBase:
             ).elems
             f["overlap_integrals"] = manager.overlap_integrals
             f["orbital_coefficients"] = manager.orbital_coefficients
+
+    def _nature_settings(self) -> dict:
+        """Return the keyword arguments of the molecule nature (e.g. ``select`` of hybrid molecules).
+
+        ``save`` stores them and ``load_molecule`` gives them back to ``__init__``; backends that
+        rebuild the molecule (e.g. frayedends after an orbital refinement) pass them too.
+        """
+        return {}
 
     def _backend_data(self) -> dict | None:
         """Return the backend data that ``save`` stores, so ``load_molecule`` can rebuild the molecule in its backend.
