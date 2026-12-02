@@ -40,17 +40,6 @@ class QuantumChemistryFrayed(FrayedEndsMixin, HybridBase):
             **kwargs,
         )
 
-    def get_spa_edges(self, *args, **kwargs):
-        """Return the SPA edges from the PNO structure: each occupied orbital together with its
-        PNOs, as list of tuples of orbital indices.
-        """
-        return [
-            tuple(
-                [i.idx] + [a.idx for a in self.get_pair_orbitals(i=i, j=i, exclude=i)]
-            )
-            for i in self.reference_orbitals
-        ]
-
     def compute_energy(self, method, *args, **kwargs):
         """Compute the energy of a classical or quantum method.
 

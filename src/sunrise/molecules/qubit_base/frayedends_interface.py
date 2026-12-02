@@ -38,6 +38,8 @@ _WORLD_OPTIONS = [
     "n_threads",
 ]
 
+from ._frayed_worker import run_frayed
+
 # Examples how to initialize the madness backend
 # sun.Molecule(geometry="...") will initialize a molecule with n_qubits=n_electrons (n_electrons//2 HF orbitals + n_electrons//2 PNOs)
 # sun.Molecule(geometry="...", n_pno="read") will read in the molecule saved by a previous calculation (name is auto-generated from geometry)
@@ -76,7 +78,8 @@ class FrayedEndsMixin:
         datadir: str | None = None,
         **kwargs,
     ):
-        orbitals = None
+        # TODO ghost atoms
+        orbitals = kwargs.pop("orbitals", None)
         pno_file = None
         if "one_body_integrals" not in kwargs:
             world_kwargs = {k: kwargs.pop(k) for k in _WORLD_OPTIONS if k in kwargs}
@@ -90,8 +93,6 @@ class FrayedEndsMixin:
                 )
             else:
                 # the madness part runs in the frayedends worker, no madness object is created in this process
-                from ._frayed_worker import run_frayed
-
                 integral_kwargs = {
                     k: kwargs.pop(k)
                     for k in ("truncation_tol", "coulomb_lo", "coulomb_eps")
@@ -208,8 +209,6 @@ class FrayedEndsMixin:
                 None,
             )
         else:
-            from ._frayed_worker import run_frayed
-
             if parameters.multiplicity != 1:
                 raise SunriseFrayedEndsException(
                     f"MRA-PNOs only for closed shells, multiplicity={parameters.multiplicity}"
@@ -307,8 +306,6 @@ class FrayedEndsMixin:
         outdir: folder for the cube files
         kwargs: further arguments for MadWorld.cube_plot (zoom, datapoints, origin)
         """
-        from ._frayed_worker import run_frayed
-
         if self.mra_orbitals is None:
             raise SunriseFrayedEndsException("molecule has no MRA orbitals to plot")
         if filename is None:
@@ -383,8 +380,6 @@ class FrayedEndsMixin:
         -------
         New frayedends molecule with the transformed orbitals as its MRA orbitals
         """
-        from ._frayed_worker import run_frayed
-
         if self.mra_orbitals is None:
             raise SunriseFrayedEndsException(
                 "molecule has no MRA orbitals to transform"
@@ -392,9 +387,18 @@ class FrayedEndsMixin:
         if source is None:
             source = self
             C = self.integral_manager.orbital_coefficients
-        elif hasattr(source, "ref_wfn"):
+        elif (
+            hasattr(source, "ref_wfn")
+            or source.integral_manager._basis_convention == "psi4"
+        ):
             C = mo_coeff_from_psi4_base(source)
         else:
+            if source.integral_manager._basis_convention != "pyscf":
+                warnings.warn(
+                    f"basis convention {source.integral_manager._basis_convention} of the source, "
+                    "its orbital coefficients are taken in the pyscf AO order",
+                    SunriseFrayedEndWarning,
+                )
             C = mo_coeff_from_pyscf_base(source)
         if C.shape[0] != len(self.mra_orbitals):
             raise SunriseFrayedEndsException(
@@ -449,9 +453,8 @@ class FrayedEndsMixin:
         # new molecule from the orbital_{i} files and the integrals (h, mulliken g) of a frayedends worker task
         mra_orbitals = _read_orbitals(result["workdir"], n_orbitals)
         shutil.rmtree(result["workdir"])
-        if hasattr(self, "select"):
-            # hybrid molecules keep their encoding, the active space is the same
-            kwargs.setdefault("select", self.select)
+        # keep the settings of the nature (e.g. select, two_qubit of hybrid molecules), the active space is the same
+        kwargs = {**self._nature_settings(), **kwargs}
 
         # the new orbitals are the basis now: orthonormal, no coefficients
         return type(
@@ -498,8 +501,10 @@ class FrayedEndsMixin:
         -------
         Molecule with the refined orbitals
         """
-        from .frayed_solvers import get_solver
+        from .frayed_solvers import get_solver, spa
 
+        if self.mra_orbitals is None:
+            raise SunriseFrayedEndsException("molecule has no MRA orbitals to refine")
         solver = get_solver(solver)
         mol = self
         C = self.integral_manager.orbital_coefficients
@@ -508,10 +513,18 @@ class FrayedEndsMixin:
         ):
             # the MRA orbitals have to be the molecular orbitals (e.g. not the AOs of the projector)
             mol = self.transform_orbitals()
+        solver_kwargs = dict(solver_kwargs or {})
+        if (
+            solver is spa
+            and "edges" not in solver_kwargs
+            and any(o.pair is not None for o in mol.orbitals)
+        ):
+            # fixed for the whole refinement: the active space does not change, so the edges keep their meaning
+            solver_kwargs["edges"] = mol.get_spa_edges()
 
         energy = None
         for iteration in range(maxiter + 1):
-            new_energy, rdm1, rdm2 = solver(mol, **(solver_kwargs or {}))
+            new_energy, rdm1, rdm2 = solver(mol, **solver_kwargs)
             if not silent:
                 print(f"orbital refinement iteration {iteration} energy {new_energy}")
             if energy is not None and abs(new_energy - energy) < econv:
@@ -527,8 +540,6 @@ class FrayedEndsMixin:
 
     def _refine_step(self, rdm1, rdm2, refinement_kwargs: dict):
         # one frayedends OrbitalRefinement of the active orbitals with the rdms, the frozen core is kept (unless refine_core)
-        from ._frayed_worker import run_frayed
-
         space = self.integral_manager.active_space
         with tempfile.TemporaryDirectory() as tmp:
             _write_orbitals(tmp, self.mra_orbitals)
@@ -553,6 +564,11 @@ class FrayedEndsMixin:
             active_orbitals=list(space.active_orbitals),
             reference_orbitals=space.reference_orbitals,
             orbital_type="refined",
+            # the refinement keeps the order of the orbitals, so the PNO pair structure stays (occ only marks reference (2.0) vs PNO)
+            orbitals=[
+                OrbitalData(idx_total=o.idx_total, pair=o.pair, occ=o.occ)
+                for o in self.integral_manager.orbitals
+            ],
         )
 
     def state_average_refinement(
@@ -578,8 +594,8 @@ class FrayedEndsMixin:
         -------
         Molecule with the refined orbitals, energies of the roots in every iteration (n_iterations, n_roots)
         """
-        from ._frayed_worker import run_frayed
-
+        if self.mra_orbitals is None:
+            raise SunriseFrayedEndsException("molecule has no MRA orbitals to refine")
         mol = self
         C = self.integral_manager.orbital_coefficients
         if C.shape != (len(self.mra_orbitals),) * 2 or not numpy.allclose(
@@ -631,6 +647,11 @@ class FrayedEndsMixin:
             active_orbitals=list(space.active_orbitals),
             reference_orbitals=space.reference_orbitals,
             orbital_type="refined",
+            # the refinement keeps the order of the orbitals, so the PNO pair structure stays (occ only marks reference (2.0) vs PNO)
+            orbitals=[
+                OrbitalData(idx_total=o.idx_total, pair=o.pair, occ=o.occ)
+                for o in mol.integral_manager.orbitals
+            ],
         )
         return new, energies
 
@@ -654,6 +675,17 @@ class FrayedEndsMixin:
     def get_virtual_orbitals(self):
         return [x for x in self.orbitals if len(x.pair) == 1 and x.pair[0] < 0]
 
+    def get_spa_edges(self, *args, **kwargs):
+        """SPA edges from the PNO structure: each reference orbital with its PNOs (active indices), without PNOs as the base class"""
+        if not any(o.pair is not None for o in self.orbitals):
+            return super().get_spa_edges(*args, **kwargs)
+        return [
+            tuple(
+                [i.idx] + [a.idx for a in self.get_pair_orbitals(i=i, j=i, exclude=i)]
+            )
+            for i in self.reference_orbitals
+        ]
+
     # mol.save stores the PNO pair structure, sun.load_molecule gives it back to the qubit madness interface
     def _backend_data(self):
         # the mra orbitals themselves are too large for the json, save writes them as raw bytes
@@ -666,19 +698,25 @@ class FrayedEndsMixin:
                 for i, b in enumerate(self.mra_orbitals):
                     f[f"mra_orbitals/{i}"] = numpy.frombuffer(b, dtype=numpy.uint8)
 
-    def use_CLPO_orbitals_and_edges(self, *args, **kwargs):
+    def use_CLPO_orbitals_and_edges(
+        self, *args, **kwargs
+    ):  # TODO will be a shortcut of pyscf/psi4 if installed + CLPO + basis projection
         """
         Currently no janpa - frayedends interface is implemented. However it can be interfaced via pyscf. See `examples/VB_embedding/embeddings.py`
         """
         raise NotImplementedError
 
-    def use_CLPO_orbitals(self, *args, **kwargs):
+    def use_CLPO_orbitals(
+        self, *args, **kwargs
+    ):  # TODO will be a shortcut of pyscf/psi4 if installed + CLPO + basis projection
         """
         Currently no janpa - frayedends interface is implemented. However it can be interfaced via pyscf. See `examples/VB_embedding/embeddings.py`
         """
         raise NotImplementedError
 
-    def use_HAO_orbitals(self, *args, **kwargs):
+    def use_HAO_orbitals(
+        self, *args, **kwargs
+    ):  # TODO will be a shortcut of pyscf/psi4 if installed + CLPO + basis projection
         """
         Currently no janpa - frayedends interface is implemented. However it can be interfaced via pyscf. See `examples/VB_embedding/embeddings.py`
         """
@@ -850,6 +888,7 @@ class FrayedEndsMixin:
         """
         return cls.from_sunrise(other=other, name=name, **kwargs)
 
+
 class QuantumChemistryFrayed(FrayedEndsMixin, QuantumChemistryBase):
     def __init__(
         self,
@@ -927,6 +966,22 @@ class QuantumChemistryFrayed(FrayedEndsMixin, QuantumChemistryBase):
         -------
 
         """
+        if (
+            not any(o.pair is not None for o in self.orbitals)
+            and "SPA" not in name.upper()
+            and "PNO" not in name.upper()
+        ):
+            # no PNO structure (e.g. projected, CLPO or refined orbitals): the excitations of the base class
+            return super().make_upccgsd_ansatz(
+                name=name,
+                label=label,
+                order=order,
+                indices=indices,
+                include_reference=include_reference,
+                hcb_optimization=hcb_optimization,
+                neglect_z=bool(neglect_z),
+                **kwargs,
+            )
         # check if the used qubit encoding has a hcb transformation
         try:
             have_hcb_trafo = self.transformation.hcb_to_me() is not None
@@ -1152,6 +1207,9 @@ class QuantumChemistryFrayed(FrayedEndsMixin, QuantumChemistryBase):
         :return: All gates missing between PNO-UpCCD and UpCC(G)D
         """
 
+        if not any(o.pair is not None for o in self.orbitals):
+            # no PNO structure: the indices of the base class (it calls this method with key=name)
+            return super().make_upccgsd_indices(kwargs.pop("key", name), **kwargs)
         if exclude is None:
             exclude = []
         name = name.upper()
@@ -1358,9 +1416,14 @@ def mo_coeff_from_pyscf_base(mol: QuantumChemistryBase):
     mo_coeff_cart_pyscf_order = numpy.dot(
         c2s, mol.integral_manager.orbital_coefficients
     )
+    ## madness normalizes every cartesian AO to 1 (xx and xy separately, checked with H2O 6-31g** HF):
+    ## coefficient * sqrt(<chi|chi>) of the pyscf "sp" normalized cartesian functions
+    mol_cart = MoleculeToPyscf(mol, cart=True)
+    mo_coeff_cart_pyscf_order *= numpy.sqrt(
+        numpy.diag(mol_cart.intor("int1e_ovlp_cart"))
+    )[:, None]
     ## A further issue is the shell ordering, pyscf orders by angular momentum (l) (first all s orbs, then all p...)
     ## meanwhile madness does following natural filling: (...  3s 3p 3d (if populated) 4s 4p)
-    mol_cart = MoleculeToPyscf(mol, cart=True)
     pyscf_labels = mol_cart.ao_labels()
     indexed_labels = list(enumerate(pyscf_labels))
     sorted_labels = sorted(indexed_labels, key=get_madness_sort_key)
@@ -1382,10 +1445,24 @@ def mo_coeff_from_psi4_base(mol: QuantumChemistryBase):
 
         ## Madness works on cartesians, the coefficients are projected onto the cartesian version of the same basis:
         ## C_cart = S_cc^-1 S_cs C (exact, the spherical functions are linear combinations of the cartesian ones)
-        wfn = mol.ref_wfn
-        bs = wfn.basisset()
+        wfn = getattr(mol, "ref_wfn", None)
+        if wfn is None:
+            # e.g. a psi4 molecule loaded with the base backend: only the AO basis is needed, no HF
+            # built from the geometry with the default puream of the basis set (as the psi4 backend, unless set by hand)
+            psi4_mol = psi4.geometry(mol.parameters.get_geometry_string(ghost="psi4"))
+            bs = psi4.core.BasisSet.build(
+                psi4_mol, "ORBITAL", mol.parameters.basis_set, quiet=True
+            )
+            if bs.nbf() != mol.integral_manager.orbital_coefficients.shape[0]:
+                raise SunriseFrayedEndsException(
+                    f"psi4 basis {mol.parameters.basis_set} rebuilt with {bs.nbf()} AOs, the orbital coefficients "
+                    f"have {mol.integral_manager.orbital_coefficients.shape[0]} (other puream?), "
+                    "rebuild the molecule with the psi4 backend"
+                )
+        else:
+            psi4_mol, bs = wfn.molecule(), wfn.basisset()
         bs_cart = psi4.core.BasisSet.build(
-            wfn.molecule(), "ORBITAL", mol.parameters.basis_set, puream=0, quiet=True
+            psi4_mol, "ORBITAL", mol.parameters.basis_set, puream=0, quiet=True
         )
         mints = psi4.core.MintsHelper(bs_cart)
         s_cc = numpy.asarray(mints.ao_overlap())
@@ -1395,19 +1472,19 @@ def mo_coeff_from_psi4_base(mol: QuantumChemistryBase):
         )
         ## Same row order as mo_coeff_from_pyscf_base: (atom, n, l, component), n counts the shells of each l on an atom
         ## starting at l+1. Psi4 cartesian components are already ordered as madness (x, y, z / xx, xy, xz, yy, yz, zz, ...)
-        ## The l >= 2 rows are scaled to the pyscf normalization of the cartesian functions (cart2sph_coeff(normalized="sp"))
-        # TODO check which cartesian normalization madness expects: the scale reproduces mo_coeff_from_pyscf_base, if madness
-        #  wants the psi4 one (angular factor included) drop the scale
-        keys, scale, count = [], [], {}
+        keys, count = [], {}
         for sh in range(bs_cart.nshell()):
             shell = bs_cart.shell(sh)
             atom, l = shell.ncenter, shell.am
             k = count[(atom, l)] = count.get((atom, l), -1) + 1
             keys += [(atom, l + 1 + k, l, j) for j in range(shell.nfunction)]
-            scale += [
-                numpy.sqrt((2 * l + 1) / (4 * numpy.pi)) if l >= 2 else 1.0
-            ] * shell.nfunction
         madness_row_order = sorted(range(len(keys)), key=keys.__getitem__)
-        return (numpy.array(scale)[:, None] * mo_coeff_cart)[madness_row_order, :]
-    except ImportError:
-        warnings.warn("Failed to import Psi4 for FrayedEnds interface", TequilaWarning)
+        ## madness normalizes every cartesian AO to 1: coefficient * sqrt(<chi|chi>) of the psi4 cartesian functions
+        return (numpy.sqrt(numpy.diag(s_cc))[:, None] * mo_coeff_cart)[
+            madness_row_order, :
+        ]
+    except ImportError as e:
+        raise SunriseFrayedEndsException(
+            "orbital coefficients in the psi4 AO convention (e.g. a psi4 molecule loaded without psi4), "
+            "psi4 is needed to reorder them to the madness AOs"
+        ) from e
