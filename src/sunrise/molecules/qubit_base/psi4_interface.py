@@ -486,17 +486,10 @@ class Psi4Mixin:
             S = numpy.asarray(mints.ao_overlap())
             h = numpy.asarray(wfn.H())
             c = float(wfn.variables()["NUCLEAR REPULSION ENERGY"])
-            if (
-                cholesky_tolerance is None
-                and basisset.nbf() ** 4 * 8 > CHOLESKY_AUTO_BYTES
-            ):
+            exact_bytes = basisset.nbf() ** 4 * 8
+            auto = cholesky_tolerance is None and exact_bytes > CHOLESKY_AUTO_BYTES
+            if auto:
                 cholesky_tolerance = CHOLESKY_AUTO_TOLERANCE
-                warnings.warn(
-                    f"the two-body integrals would need {basisset.nbf() ** 4 * 8 / 1e9:.1f} GB, storing their "
-                    f"Cholesky vectors (cholesky_tolerance={cholesky_tolerance}); pass "
-                    "cholesky_tolerance=False for the exact integrals",
-                    TequilaWarning,
-                )
             if cholesky_tolerance:
                 offsets = [
                     basisset.shell_to_basis_function(i)
@@ -530,6 +523,13 @@ class Psi4Mixin:
                 g = cholesky_two_body_integrals(
                     diagonal, offsets, eri_block, tolerance=cholesky_tolerance
                 )
+                if auto:
+                    warnings.warn(
+                        f"stored Cholesky vectors ({g.nbytes / 1e9:.2f} GB, tolerance "
+                        f"{cholesky_tolerance:.0e}) instead of the exact two-body integrals "
+                        f"({exact_bytes / 1e9:.2f} GB); pass cholesky_tolerance=False to keep the exact ones",
+                        TequilaWarning,
+                    )
             else:
                 g = numpy.asarray(mints.ao_eri())
                 g = NBodyTensor(elems=numpy.asarray(g), ordering="chem")

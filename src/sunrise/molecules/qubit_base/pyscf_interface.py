@@ -123,17 +123,10 @@ class PySCFMixin:
             # solve restricted HF
             mf = pyscf.scf.RHF(mol)
             cholesky_tolerance = kwargs.pop("cholesky_tolerance", None)
-            if (
-                cholesky_tolerance is None
-                and mol.nao_nr() ** 4 * 8 > CHOLESKY_AUTO_BYTES
-            ):
+            exact_bytes = mol.nao_nr() ** 4 * 8
+            auto = cholesky_tolerance is None and exact_bytes > CHOLESKY_AUTO_BYTES
+            if auto:
                 cholesky_tolerance = CHOLESKY_AUTO_TOLERANCE
-                warnings.warn(
-                    f"the two-body integrals would need {mol.nao_nr() ** 4 * 8 / 1e9:.1f} GB, storing their "
-                    f"Cholesky vectors (cholesky_tolerance={cholesky_tolerance}); pass "
-                    "cholesky_tolerance=False for the exact integrals",
-                    TequilaWarning,
-                )
             if cholesky_tolerance:
                 ao = mol.ao_loc_nr()
                 nbas = mol.nbas
@@ -152,6 +145,13 @@ class PySCFMixin:
                     ),
                     tolerance=cholesky_tolerance,
                 )
+                if auto:
+                    warnings.warn(
+                        f"stored Cholesky vectors ({g_ao.nbytes / 1e9:.2f} GB, tolerance "
+                        f"{cholesky_tolerance:.0e}) instead of the exact two-body integrals "
+                        f"({exact_bytes / 1e9:.2f} GB); pass cholesky_tolerance=False to keep the exact ones",
+                        TequilaWarning,
+                    )
                 # HF with the same vectors, so it never builds the n**4 integrals either
                 mf = mf.density_fit()
                 mf.with_df._cderi = pyscf.lib.pack_tril(g_ao)
