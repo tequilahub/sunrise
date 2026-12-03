@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools", "wheel"]
+requires = ["setuptools>=77", "wheel"]  # >=77 for the SPDX license string
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,6 +7,7 @@ name = "project-sunrise"
 version = "0.2.1"
 description = "Sunrise is a package for all-around fermionic state preparation and simulation on quantum computers. It holds no qubits, but only physical information, making it efficient for storage and manipulation."
 readme = "README.md"
+license = "MIT"
 requires-python = ">=3.10"
 
 authors = [
@@ -54,7 +55,6 @@ classifiers = [
     "Operating System :: POSIX",
     "Operating System :: Unix",
     "Operating System :: MacOS",
-    "License :: OSI Approved :: MIT License",
 ]
 
 [project.urls]

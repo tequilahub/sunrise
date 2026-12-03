@@ -28,7 +28,7 @@ jobs:
       run: |
         ver=$(python -c"import sys; print(sys.version_info.minor)")
         fullver=$(echo "3.$ver")
-        wget https://repo.continuum.io/miniconda/Miniconda3-latest-Linux-x86_64.sh -O miniconda.sh;
+        wget https://repo.anaconda.com/miniconda/Miniconda3-latest-Linux-x86_64.sh -O miniconda.sh;
         export CONDABASE=$HOME/miniconda
         bash miniconda.sh -b -p $CONDABASE
         export PATH=$CONDABASE:$PATH

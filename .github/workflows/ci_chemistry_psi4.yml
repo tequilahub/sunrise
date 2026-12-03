@@ -21,7 +21,7 @@ jobs:
         uses: conda-incubator/setup-miniconda@v3
         with:
           miniconda-version: 'latest'
-          auto-activate-base: false
+          auto-activate: false
           python-version: '3.12' 
           
       - name: Initialize Conda for the shell
