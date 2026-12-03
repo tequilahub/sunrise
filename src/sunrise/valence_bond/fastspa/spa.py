@@ -263,13 +263,17 @@ class SPASolver:
                     variables=variables,
                     n_orbitals=molecule.n_orbitals,
                 )
-            rdm1, rdm2 = fast_rdm(
-                U=U,
-                mol=molecule,
-                clusters=self.grouping,
-                variables=variables,
-                backend=self.backend,
-            )
+            # the RDM operators depend only on the circuit: build them once per circuit
+            if self.rdm_qtensors is None or str(U) != self.rdm_qtensors[-1]:
+                rdms = fast_rdm(
+                    U=U,
+                    mol=molecule,
+                    clusters=self.grouping,
+                    backend=self.backend,
+                    evaluate=False,
+                )
+                self.rdm_qtensors = (rdms, str(U))
+            rdm1, rdm2 = self.rdm_qtensors[0](variables)
         else:
             if self.rdm_qtensors is None or str(U) != self.rdm_qtensors[-1]:
                 rdm1, rdm2 = molecule.compute_rdms(U=U, evaluate=False, use_hcb=use_hcb)
