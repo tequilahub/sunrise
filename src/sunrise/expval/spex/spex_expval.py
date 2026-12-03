@@ -7,9 +7,9 @@ up-then-down spin orbital ordering.
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Callable
 from hashlib import sha1
 from numbers import Number
-from typing import Callable
 
 import spex_tequila as spex
 from numpy import ceil, exp, real

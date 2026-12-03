@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from copy import deepcopy
 from math import pi, sqrt
-from typing import Any, Callable
+from typing import Any
 
 from openfermion.ops.operators.fermion_operator import FermionOperator
 from tequila import Objective, TequilaException, assign_variable
