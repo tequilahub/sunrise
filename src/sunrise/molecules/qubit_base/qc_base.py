@@ -911,7 +911,7 @@ class QuantumChemistryBase:
         ``one_body_integrals`` (matrix), ``two_body_integrals`` (NBodyTensor or
         numpy.ndarray with four indices, openfermion ordering) and optionally
         ``nuclear_repulsion`` (constant part of the Hamiltonian). With ``cholesky_tolerance``
-        (float, e.g. 1e-6) only the Cholesky vectors of the two-body integrals are kept,
+        (float, e.g. 1e-8) only the Cholesky vectors of the two-body integrals are kept,
         see ``cholesky_two_body_integrals``.
         """
 

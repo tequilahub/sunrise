@@ -92,8 +92,8 @@ class Psi4Mixin:
         in the format of ``wfn.to_file()``, from which the integrals are computed
         unless they are given as well. ``point_group`` selects the (Abelian) point group Psi4 computes in.
         ``cholesky_tolerance`` (float) stores the Cholesky vectors of the two-body integrals up to this
-        tolerance (e.g. 1e-6) instead of the exact integrals, False the exact ones; by default (None) the
-        Cholesky vectors with tolerance 1e-6 are stored only if the exact integrals would need more than
+        tolerance (e.g. 1e-8) instead of the exact integrals, False the exact ones; by default (None) the
+        Cholesky vectors with tolerance 1e-8 are stored only if the exact integrals would need more than
         2 GB. The Psi4 HF run is not changed.
     """
 

@@ -84,8 +84,8 @@ class PySCFMixin:
         is not given, PySCF computes all integrals. Additional keywords used here: ``point_group``
         (str, "c1" disables symmetry; default is to detect it), ``verbose`` (PySCF verbosity of the HF run)
         and ``cholesky_tolerance`` (float: store the Cholesky vectors of the two-body integrals up to this
-        tolerance, e.g. 1e-6, and use them in the HF run too; False: store the exact integrals; default
-        None: Cholesky vectors with tolerance 1e-6 only if the exact integrals would need more than 2 GB).
+        tolerance, e.g. 1e-8, and use them in the HF run too; False: store the exact integrals; default
+        None: Cholesky vectors with tolerance 1e-8 only if the exact integrals would need more than 2 GB).
     """
 
     def __init__(self, parameters: ParametersQC, *args, **kwargs):

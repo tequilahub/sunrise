@@ -1547,10 +1547,10 @@ class OrbitalData:
 # above this size of the four-index integrals (n**4 * 8 bytes) the PySCF and Psi4 backends
 # store Cholesky vectors with this tolerance, unless ``cholesky_tolerance`` is given
 CHOLESKY_AUTO_BYTES = 2.0e9
-CHOLESKY_AUTO_TOLERANCE = 1.0e-6
+CHOLESKY_AUTO_TOLERANCE = 1.0e-8
 
 
-def cholesky_two_body_integrals(diagonal, shell_offsets, eri_block, tolerance=1.0e-6):
+def cholesky_two_body_integrals(diagonal, shell_offsets, eri_block, tolerance=1.0e-8):
     """Return Cholesky vectors of the two-body integrals without building the four-index tensor.
 
     Pivoted (incomplete) Cholesky decomposition of the matrix (pq|rs) with rows pq and
@@ -1567,7 +1567,7 @@ def cholesky_two_body_integrals(diagonal, shell_offsets, eri_block, tolerance=1.
         ``eri_block(I, J)`` returns (pq|rs) for all p, q and r in shell I, s in shell J,
         shape (n, n, n_I, n_J).
     tolerance : float, optional
-        Largest diagonal element of the residual. Default is 1e-6.
+        Largest diagonal element of the residual. Default is 1e-8.
 
     Returns
     -------
