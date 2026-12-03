@@ -22,6 +22,10 @@ jobs:
         python --version
         python -m build
         twine check --strict dist/*
+    # qulacs and h5py have no wheels for the newest Python ('3.x' is 3.15), so install on a CI-tested one
+    - uses: actions/setup-python@v6
+      with:
+        python-version: '3.12'
     - name: Install the wheel and import sunrise
       run: |
         python -m venv /tmp/wheeltest
