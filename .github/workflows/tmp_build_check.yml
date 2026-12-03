@@ -1,0 +1,29 @@
+# TEMPORARY: runs the pypi.yml build without the upload; delete before merging.
+name: Release build check (temporary)
+
+on: pull_request
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v5
+    - name: Set up Python
+      uses: actions/setup-python@v6
+      with:
+        python-version: '3.x'
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install requests
+        pip install build twine
+    - name: Build (as pypi.yml, without twine upload)
+      run: |
+        python --version
+        python -m build
+        twine check --strict dist/*
+    - name: Install the wheel and import sunrise
+      run: |
+        python -m venv /tmp/wheeltest
+        /tmp/wheeltest/bin/pip install dist/*.whl
+        cd /tmp && /tmp/wheeltest/bin/python -c "import sunrise; print(sunrise.__file__)"
