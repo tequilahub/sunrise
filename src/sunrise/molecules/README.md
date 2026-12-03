@@ -14,6 +14,8 @@ Entry point of sunrise. `sun.Molecule(...)` returns a molecule holding the integ
 
 Integrals come from [PySCF](https://pyscf.org/), [Psi4](https://psicode.org/) or [MADNESS](https://github.com/m-a-d-n-e-s-s/madness) (PNO-based basis-set-free orbitals, [Kottmann et al., JPCL 2021](https://doi.org/10.1021/acs.jpclett.0c03410)).
 
+Large basis sets: the exact two-body integrals take N⁴ × 8 bytes (117 GB for C₆H₁₂/cc-pVTZ). Above 2 GB (about 126 basis functions), PySCF and Psi4 store pivoted Cholesky vectors with tolerance 1e-8 instead and warn (C₆H₁₂/cc-pVDZ: 0.34 instead of 3.4 GB, HF energy off by 1e-7 Ha). Set the accuracy with `cholesky_tolerance=1e-10`, or keep the exact integrals with `cholesky_tolerance=False`.
+
 Useful methods: `make_ansatz("SPA", edges=...)`, `make_hamiltonian()`, `compute_energy("fci")`, `use_native_orbitals()`, `use_CLPO_orbitals_and_edges()`, `save()`.
 
 ```python
