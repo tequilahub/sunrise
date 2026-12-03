@@ -32,7 +32,7 @@ dependencies = [
     "matplotlib",
     "pyscf",
     "networkx",
-    "janpa @ git+https://github.com/davibinco/janpa-py.git@main",
+    "janpa-py",
     "spex-tequila>=1.1.2",
 ]
 
