@@ -333,7 +333,7 @@ class PySCFMixin:
                     )
                 except AttributeError:
                     phase = (-1) ** sum(
-                        [bin(alpha_int & 2**i - 1).count("1") for i in set_bits_beta]
+                        [bin(alpha_int & 2**i - 1).count("1") for i in set_bits_beta]  # noqa: FURB161 (fallback for numpy ints without bit_count)
                     )
 
                 coeff = wfn[i]
