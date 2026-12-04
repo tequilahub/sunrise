@@ -19,7 +19,7 @@ from tequila import (
     Variable,
     assign_variable,
 )
-from tequila.circuit.gates import Phase, QubitExcitationImpl, X
+from tequila.circuit.gates import GeneralizedRotation, Phase, QubitExcitationImpl, X
 from tequila.utils.exceptions import TequilaException, TequilaWarning
 
 import sunrise
@@ -343,10 +343,10 @@ class FCircuit:
         return not (self.is_fully_parametrized() or self.is_fully_unparametrized())
 
     def extract_indices(self) -> list:
-        """Return the excitation indices of all gates as one flat list."""
+        """Return the excitation indices of all gates as one flat list (gates with a generic generator have none)."""
         l = []
         for gate in self.gates:
-            l.extend(gate.indices)
+            l.extend(gate.indices or [])
         return l
 
     def max_qubit(self):
@@ -828,6 +828,12 @@ class FCircuit:
                         angle=-0.5 * gate.variables,
                         # Ph(v) = exp(-i*v/2*n) while tq Phase(a) = exp(i*a*n)
                     )  # TODO: Control
+                elif gate.indices is None:
+                    # GenericFermionicOperation: one Trotter step is exact since the terms commute
+                    res += GeneralizedRotation(
+                        angle=gate.variables,
+                        generator=molecule.transformation(gate.generators[0]),
+                    )
                 else:
                     raise TequilaException(f"Gate {gate} not idenified")
             return res

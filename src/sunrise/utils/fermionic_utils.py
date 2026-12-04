@@ -1,7 +1,6 @@
 """Helpers to build fermionic Hamiltonians and excitation generators as OpenFermion operators."""
 
 import typing
-from collections import defaultdict
 from itertools import combinations
 
 import numpy
@@ -191,43 +190,6 @@ def make_excitation_generator_op(
     if number_op:
         op = openfermion.FermionOperator(tuple(ofi), 1)
     return op
-
-
-def create_fermionic_generators(instructions, angles, form: str = "fermionic") -> dict:
-    """Build the excitation generators for a list of excitations.
-
-    Parameters
-    ----------
-    instructions : list of list of tuple of int
-        Excitations, each a list of ``(i, a)`` pairs.
-    angles : list
-        Variable of each excitation.
-    form : str, optional
-        Form of the generators, see ``make_excitation_generator_op``.
-
-    Returns
-    -------
-    dict
-        Maps each variable of ``angles`` to the list of generators it multiplies.
-    """
-    generators = defaultdict(list)
-    new_instructions = []
-
-    for exct in instructions:
-        aux = []
-        for indicies in exct:
-            aux.append(indicies[0])
-            aux.append(indicies[1])
-        aux = [tuple(aux)]
-        new_instructions.append(aux)
-    instructions = new_instructions
-
-    for angle_idx, fermionic_circuit in enumerate(instructions):
-        generators[angles[angle_idx]].append(
-            make_excitation_generator_op(indices=fermionic_circuit[0], form=form)
-        )
-
-    return generators
 
 
 def generate_of_binary_dict(n_orb: int, n_e: int) -> dict:

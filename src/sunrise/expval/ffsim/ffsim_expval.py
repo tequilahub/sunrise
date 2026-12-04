@@ -31,7 +31,7 @@ from numpy import ceil, complex128, cos, exp, ndarray, real, sin, unique, vdot, 
 from openfermion import FermionOperator as OFFermionOperator
 from pyscf.gto import Mole
 from pyscf.scf import RHF
-from scipy.sparse.linalg import LinearOperator
+from scipy.sparse.linalg import LinearOperator, expm_multiply
 from tequila import (
     Objective,
     QubitHamiltonian,
@@ -560,19 +560,21 @@ def _build_generators(circuit: FCircuit, norb: int, nelec: tuple) -> list:
     """Return, per gate and per term of ``gate.indices``, ``(is_number_operator, generator)``.
 
     The generator is the ffsim linear operator of the excitation generator of the term.
+    A ``GenericFermionicOperation`` gives one ``(None, generator)`` with its own generator.
     """
     generators = []
     for gate in circuit.gates:
         terms = []
-        for term_pairs in gate.indices:
-            op = make_excitation_generator_op(term_pairs)
+        generic = gate.indices is None
+        for term_pairs in gate.generators if generic else gate.indices:
+            op = term_pairs if generic else make_excitation_generator_op(term_pairs)
             op = FermionOperator(
                 {
                     tuple((a == 1, p >= norb, p % norb) for p, a in t): w
                     for t, w in op.terms.items()
                 }
             )
-            is_number = all(p == q for p, q in term_pairs)
+            is_number = None if generic else all(p == q for p, q in term_pairs)
             terms.append((is_number, _linear_operator(op, norb, nelec)))
         generators.append(terms)
     return generators
@@ -588,7 +590,8 @@ def _apply_circuit_to_state(
     .. math::
         e^{i \frac{\theta}{2} G} = 1 + i \sin\frac{\theta}{2} G + \left(\cos\frac{\theta}{2} - 1\right) G^2,
 
-    and number operators (``Phase`` gates) as :math:`1 + (e^{-i \theta / 2} - 1) N`, as in spex.
+    number operators (``Phase`` gates) as :math:`1 + (e^{-i \theta / 2} - 1) N`, as in spex, and
+    generic generators as :math:`e^{-i \frac{\theta}{2} G}` with ``scipy.sparse.linalg.expm_multiply``.
     """
     result = state.astype(complex128)
     if circuit is None:
@@ -598,6 +601,10 @@ def _apply_circuit_to_state(
             continue
         theta = float(map_variables(gate.variables, dvariables))
         for is_number, G in terms:
+            if is_number is None:
+                # generic generator: no G^3 = G, exponentiate it
+                result = expm_multiply(-0.5j * theta * G, result, traceA=0.0)
+                continue
             if is_number:
                 # number operators (Phase gates) as spex: exp(-i*theta/2*N), N a projector
                 result = result + (exp(-0.5j * theta) - 1) * (G @ result)
