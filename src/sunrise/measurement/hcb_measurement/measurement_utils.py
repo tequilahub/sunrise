@@ -1,13 +1,34 @@
+"""Tools to measure a molecular Hamiltonian efficiently: rotate the orbitals, split off the hard-core boson (HCB) part, and estimate the number of measurements."""
+
+import copy
+
 import numpy as np
 import tequila as tq
 
-from sunrise.molecules.qubit_base import Molecule as QubitMolecule
+from sunrise.expval import ExpectationValue
+from sunrise.expval.minimize import simulate
+from sunrise.fermionic_operations.circuit import FCircuit
+from sunrise.molecules import Molecule
+from sunrise.molecules.fermionic_base.fer_base import FermionicBase
+from sunrise.molecules.hybrid_base.hybridbase import HybridBase
 
 
 class input_state:
-    """
-    Wrapper class to hold the input state to measure the molecule Hamiltonian
-    The input state can be a quantum circuit or a wavefunction
+    """Container for the state whose energy is measured: either a circuit or a wavefunction.
+
+    Parameters
+    ----------
+    circuit : tq.QCircuit or FCircuit, optional
+        Circuit preparing the state.
+    variables : dict, optional
+        Values of the circuit variables.
+    wavefunction : tq.QubitWaveFunction, optional
+        State given directly. Exactly one of ``circuit`` and ``wavefunction`` must be given.
+
+    Raises
+    ------
+    ValueError
+        If both or neither of ``circuit`` and ``wavefunction`` are given.
     """
 
     circuit = None
@@ -25,9 +46,7 @@ class input_state:
         self.wavefunction = wavefunction
 
     def get_circuit(self):
-        """
-        Get the circuit from the wavefunction or the circuit
-        """
+        """Return the circuit; for a wavefunction input return an empty (dummy) circuit on the same qubits."""
         if self.wavefunction is not None and self.circuit is None:
             self.circuit = tq.gates.Rz(
                 angle=0, target=range(self.wavefunction.n_qubits)
@@ -35,9 +54,7 @@ class input_state:
         return self.circuit
 
     def get_wavefunction(self, variables=None):
-        """
-        Get the wavefunction from the circuit or the wavefunction
-        """
+        """Return the wavefunction; for a circuit input simulate it with ``variables`` (default: the stored ones)."""
         if self.circuit is not None and self.wavefunction is None:
             if variables is None:
                 variables = self.variables
@@ -48,27 +65,51 @@ class input_state:
 def gates_to_orb_rot(
     rotation_circuit: tq.QCircuit, dim: int, isReordered: bool = False, core: int = 0
 ) -> np.array:
+    """Return the orbital rotation matrix represented by a circuit of ``UR`` gates.
+
+    Parameters
+    ----------
+    rotation_circuit : tq.QCircuit or FCircuit
+        Circuit containing only ``UR`` gates. In a ``tq.QCircuit`` each ``UR`` is a pair of gates (spin up and
+        down) and only one of the pair is used; in an ``FCircuit`` it is a single gate on both spins.
+    dim : int
+        Number of spatial orbitals, including core orbitals.
+    isReordered : bool, optional
+        True if the circuit uses up-then-down qubit ordering. Default is False. Ignored for an ``FCircuit``,
+        whose indices are always (up, down, up, down, ...).
+    core : int, optional
+        Number of core orbitals; they are counted in ``dim`` but not in the circuit qubits. Default is 0.
+
+    Returns
+    -------
+    numpy.ndarray
+        Matrix of shape ``(dim, dim)`` transforming the orbital coefficients.
+
+    Examples
+    --------
+    >>> rot = sun.measurement.gates_to_orb_rot(UR, mol.n_orbitals)
     """
-    rotation_circuit: a circuit with ONLY UR gates
-    dim: the dimension of the spatial orbital space, i.e., the number of orbitals
-    core: number of core orbitals, already counted on dim. This is bcs these core orbitals are not included on the UR qubit count
-    Output: a matrix that rotates the orbital coefficients
-    """
+
+    # an FCircuit UR is one gate on both spins, indexed (up, down, up, down, ...) like in rotate_molecule
+    is_fcircuit = isinstance(rotation_circuit, FCircuit)
+    if is_fcircuit:
+        isReordered = False
 
     # Extract parameters and indices from gates
     params = []
     indices = []
     for gate in reversed(rotation_circuit.gates):
-        params.append(gate.parameter)
+        params.append(gate.variables if is_fcircuit else gate.parameter)
         g = []
-        for idx in gate.indices:
+        for idx in gate.indices[0] if is_fcircuit else gate.indices:
             g.append(tuple([i + core + core * (not isReordered) for i in idx]))
         indices.append(g)
 
     # Select only odd values
     # Because UR gates rotate molecular orbitals
-    params = params[1::2]
-    indices = indices[1::2]
+    if not is_fcircuit:
+        params = params[1::2]
+        indices = indices[1::2]
 
     # Refactor as a list
     tmp = []
@@ -102,8 +143,26 @@ def gates_to_orb_rot(
 
 
 def fold_rotators(mol, UR, *args, **kwargs):
-    """
-    Rotate the one- and two-body integrals of a molecule using the UR gates
+    """Return a new molecule whose integrals are rotated by the orbital rotation of the ``UR`` circuit.
+
+    Parameters
+    ----------
+    mol : QuantumChemistryBase
+        Qubit, fermionic or hybrid molecule to rotate. It is not modified.
+    UR : tq.QCircuit or FCircuit
+        Circuit with only ``UR`` gates.
+    *args, **kwargs
+        Passed to ``gates_to_orb_rot`` (e.g. ``isReordered``, ``core``).
+
+    Returns
+    -------
+    QuantumChemistryBase
+        Molecule of the same nature as ``mol`` (and the same ``select`` for a hybrid molecule) with
+        transformed one- and two-body integrals.
+
+    Examples
+    --------
+    >>> rotated_mol = sun.measurement.fold_rotators(mol, rotators[0])  # integrals in the rotated basis
     """
     # Get the transformation matrix from the circuit
     UR_matrix = gates_to_orb_rot(UR, mol.n_orbitals, *args, **kwargs)
@@ -121,22 +180,48 @@ def fold_rotators(mol, UR, *args, **kwargs):
     tg = np.einsum("ixkl, jx -> ijkl", tg, UR_matrix, optimize="greedy")
     tg = np.einsum("xjkl, ix -> ijkl", tg, UR_matrix, optimize="greedy")
 
-    tmol = QubitMolecule(
-        parameters=mol.parameters,
+    # rebuild a molecule of the same nature (and select, for hybrid molecules)
+    nature = {"nature": "qubit"}
+    if isinstance(mol, FermionicBase):
+        nature = {"nature": "fermionic"}
+    elif isinstance(mol, HybridBase):
+        nature = {"nature": "hybrid", "select": mol.select}
+    tmol = Molecule(
+        parameters=copy.deepcopy(mol.parameters),
         transformation=mol.transformation,
         n_electrons=mol.n_electrons,
         nuclear_repulsion=c,
         one_body_integrals=th,
         two_body_integrals=tg,
         ordering="openfermion",
+        **nature,
     )
 
     return tmol
 
 
 def get_hcb_part(mol):
-    """
-    Extract the hcb part and the residual part of a molecule
+    """Split a molecule into its hard-core boson (HCB) part and the remainder.
+
+    The HCB part keeps the diagonal one-body terms and the two-body integrals of type
+    ``(ii|kk)``, ``(ik|ki)`` and ``(ij|ij)``-like index patterns (``i==j and k==l``,
+    ``i==l and j==k``, ``i==k and j==l``). Everything else is the residual.
+
+    Parameters
+    ----------
+    mol : QuantumChemistryBase
+        Qubit, fermionic or hybrid molecule to split. It is not modified.
+
+    Returns
+    -------
+    hcb_mol : QuantumChemistryBase
+        Molecule of the same nature as ``mol`` with the HCB integrals (includes the nuclear repulsion).
+    res_mol : QuantumChemistryBase
+        Molecule of the same nature as ``mol`` with the remaining integrals (zero nuclear repulsion).
+
+    Examples
+    --------
+    >>> hcb_mol, res_mol = sun.measurement.get_hcb_part(mol)
     """
     c, h, g = mol.get_integrals()
 
@@ -166,24 +251,32 @@ def get_hcb_part(mol):
                     else:
                         res_g[i][j][k][l] = g.elems[i][j][k][l]
 
+    # rebuild a molecule of the same nature (and select, for hybrid molecules)
+    nature = {"nature": "qubit"}
+    if isinstance(mol, FermionicBase):
+        nature = {"nature": "fermionic"}
+    elif isinstance(mol, HybridBase):
+        nature = {"nature": "hybrid", "select": mol.select}
     # Create the HCB and residual molecule
-    hcb_mol = QubitMolecule(
-        parameters=mol.parameters,
+    hcb_mol = Molecule(
+        parameters=copy.deepcopy(mol.parameters),
         transformation=mol.transformation,
         n_electrons=mol.n_electrons,
         nuclear_repulsion=c,
         one_body_integrals=hcb_h,
         two_body_integrals=hcb_g,
         ordering="openfermion",
+        **nature,
     )
-    res_mol = QubitMolecule(
-        parameters=mol.parameters,
+    res_mol = Molecule(
+        parameters=copy.deepcopy(mol.parameters),
         transformation=mol.transformation,
         n_electrons=mol.n_electrons,
         nuclear_repulsion=0,
         one_body_integrals=res_h,
         two_body_integrals=res_g,
         ordering="openfermion",
+        **nature,
     )
 
     return hcb_mol, res_mol
@@ -200,21 +293,59 @@ def rotate_and_hcb(
     *args,
     **kwargs,
 ):
-    """
-    Rotate the molecule using the UR gates and extract the hcb part and the residual part of the transformed molecule.
-    Iterate for all the elements of the rotators list.
+    """Iteratively rotate the orbitals and extract the HCB part of the Hamiltonian at each step.
 
-    molecule: the molecule that holds the Hamiltonian to be processed
-    rotators: the UR gates to be applied
+    For each rotator the current residual molecule is rotated, its HCB part is stored and the
+    remainder is passed on to the next rotator. Measuring each HCB molecule on the state
+    followed by the corresponding rotator, plus the residual on the state itself, reconstructs
+    the energy.
 
-    circuit: the quantum circuit to be measured
-    variables: the parameters of the circuit
-    initial_state: if you want to use a wavefunction without a quantum circuit
+    Parameters
+    ----------
+    molecule : QuantumChemistryBase
+        Qubit, fermionic or hybrid molecule holding the Hamiltonian.
+    rotators : list of tq.QCircuit or list of FCircuit
+        Circuits of ``UR`` gates, one per step.
+    circuit : tq.QCircuit or FCircuit, optional
+        Circuit preparing the state.
+    variables : dict, optional
+        Variables of the circuit.
+    initial_state : tq.QubitWaveFunction, optional
+        State given as a wavefunction instead of a circuit.
+    target : float, optional
+        Reference energy; only used to print the error when ``silent`` is False.
+    silent : bool, optional
+        If False, print the running approximation of the energy at each step (requires
+        ``target``). Default is True.
+    *args, **kwargs
+        Passed to ``fold_rotators`` and, when not silent, to ``simulate``.
 
-    approx: the initial approximation of the energy
-    target: the target energy
+    Returns
+    -------
+    hcb_mols : list of QuantumChemistryBase
+        One HCB molecule per rotator, of the same nature as ``molecule``, in the orbitals rotated
+        by that rotator.
+    res_mol : QuantumChemistryBase
+        Residual molecule after the last rotator, rotated back to the orbitals of ``molecule``, so
+        it is measured with ``circuit``.
+    circuits : list of tq.QCircuit or list of FCircuit
+        ``circuit + rotators[i]``, the circuit to measure ``hcb_mols[i]`` with. With
+        ``initial_state`` they start from an empty circuit and are simulated from that state.
 
-    Return a list of HCB molecules and the last residual molecule
+    Raises
+    ------
+    ValueError
+        If neither ``circuit`` nor ``initial_state`` is given.
+
+    References
+    ----------
+    D. Bincoletto and J. S. Kottmann, Digital Discovery (2026), doi:10.1039/D5DD00251F.
+
+    Examples
+    --------
+    >>> hcb_mols, res_mol, circuits = sun.measurement.rotate_and_hcb(
+    ...     molecule=mol, rotators=rotators, circuit=U, variables=variables
+    ... )
     """
 
     # Initialize the input state in a wrapper class
@@ -229,8 +360,9 @@ def rotate_and_hcb(
 
     # General procedure, loop over the list of rotators
     hcb_mols = []
+    circuits = []
     approx = 0.0
-    old_UR = tq.QCircuit()
+    old_UR = FCircuit() if isinstance(rotators[0], FCircuit) else tq.QCircuit()
     for i, UR in enumerate(rotators):
         # Rotate the two body part
         tmol = fold_rotators(molecule, old_UR.dagger() + UR, *args, **kwargs)
@@ -241,8 +373,8 @@ def rotate_and_hcb(
 
         if not silent:
             # Compute expectation values and error
-            EX = tq.ExpectationValue(U=tcircuit, H=hcb_mol.make_hamiltonian())
-            incr = tq.simulate(
+            EX = ExpectationValue(U=tcircuit, mol=hcb_mol)
+            incr = simulate(
                 EX,
                 *args,
                 variables=variables,
@@ -260,10 +392,11 @@ def rotate_and_hcb(
 
         # Update values
         hcb_mols.append(hcb_mol)
+        circuits.append(tcircuit)
         molecule = res_mol
         old_UR = UR
-
-    return hcb_mols, res_mol
+    res_mol = fold_rotators(molecule, old_UR.dagger(), *args, **kwargs)
+    return hcb_mols, res_mol, circuits
 
 
 def compute_num_meas(
@@ -276,18 +409,46 @@ def compute_num_meas(
     transformations=None,
     eps=1e-3,
 ):
-    """
-    Compute the number of measurements needed to estimate the expectation value of a Hamiltonian.
+    """Estimate the number of measurements needed to reach error ``eps`` on an expectation value.
 
-    circuit: the quantum circuit to be measured
-    variables: the parameters of the circuit
-    initial_state: if you want to use a wavefunction without a quantum circuit
+    For each measurement group the Pauli strings are measured after the group's diagonalizing
+    transformation; the number of shots for a string is ``(|c| * std / eps)**2`` and the group
+    needs the largest of these (at least 1). The group counts are summed.
 
-    is_hcb: if True, we measure the HCB Hamiltonian exploiting the three measurement groups
-    hcb_mol: the molecule that holds the HCB Hamiltonian
-    meas_groups: the measurement groups, in case the operator is not the HCB Hamiltonian
-    transformations: the transformations to be applied to the circuit, in case the operator is not the HCB Hamiltonian
-    eps: the error tolerance
+    Parameters
+    ----------
+    circuit : tq.QCircuit, optional
+        Circuit preparing the state.
+    variables : dict, optional
+        Variables of the circuit.
+    initial_state : tq.QubitWaveFunction, optional
+        State given as a wavefunction instead of a circuit.
+    is_hcb : bool, optional
+        If True, ``hcb_mol`` is split into its three measurement groups
+        (diagonal, XX/YY, and the rest); groups without terms are skipped. Default is False.
+    hcb_mol : QuantumChemistryBase, optional
+        Qubit or hybrid molecule with the HCB Hamiltonian (used if ``is_hcb``).
+    meas_groups : list of tq.QubitHamiltonian, optional
+        Measurement groups of commuting terms (used if not ``is_hcb``).
+    transformations : list of tq.QCircuit, optional
+        Circuit diagonalizing each group (used if not ``is_hcb``).
+    eps : float, optional
+        Target statistical error. Default is 1e-3.
+
+    Returns
+    -------
+    float
+        Total number of measurements.
+
+    Raises
+    ------
+    ValueError
+        If neither ``circuit`` nor ``initial_state`` is given.
+
+    Notes
+    -----
+    The counts are for Pauli strings measured on qubits, so ``hcb_mol`` needs a qubit Hamiltonian:
+    fermionic molecules are not supported.
     """
 
     # Initialize the input state in a wrapper class
@@ -316,7 +477,8 @@ def compute_num_meas(
                     H2 += tq.QubitHamiltonian().from_paulistrings(p)
                 else:
                     H3 += tq.QubitHamiltonian().from_paulistrings(p)
-        meas_groups = [H1, H2, H3]
+        # skip groups without qubits, e.g. hard-core boson qubits have no H3 terms
+        meas_groups = [H for H in [H1, H2, H3] if H.qubits]
 
     # Compute group number of measurements
     M_tot = 0

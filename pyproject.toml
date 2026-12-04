@@ -29,9 +29,10 @@ dependencies = [
     "pytest",
     "setuptools",
     "qpic",
+    "matplotlib",
     "pyscf",
     "networkx",
-    "janpa @ git+https://github.com/davibinco/janpa-py.git@main",
+    "janpa-py",
     "spex-tequila>=1.1.2",
 ]
 
@@ -57,12 +58,14 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/tequilahub/sunrise"
+Documentation = "https://tequilahub.github.io/sunrise/"
 
 [tool.setuptools]
 include-package-data = true
 
 [project.optional-dependencies]
 test = ["pytest"]
+docs = ["sphinx>=9,<10", "furo", "myst-parser>=5,<6"]
 
 [tool.ruff.lint.isort]
 known-first-party = ["sunrise"]
