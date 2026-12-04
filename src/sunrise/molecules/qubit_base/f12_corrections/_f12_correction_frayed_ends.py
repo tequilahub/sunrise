@@ -8,7 +8,7 @@ from tequila import TequilaException
 from ._f12_correction_base import ExplicitCorrelationCorrection
 
 
-class ExplicitCorrelationCorrectionMadness(ExplicitCorrelationCorrection):
+class ExplicitCorrelationCorrectionFrayedends(ExplicitCorrelationCorrection):
     """Explicitly correlated correction using PNO orbitals and integrals from MADNESS.
 
     Parameters
@@ -74,8 +74,10 @@ class ExplicitCorrelationCorrectionMadness(ExplicitCorrelationCorrection):
             **kwargs,
         )
 
-    def setup_tensors_madness(self):
-        """Set up the tensors from the MADNESS integrals.
+    def setup_tensors_Frayedends(self):
+        """
+        Setup tensors with integrals provided externally
+        Pretty much equivalent to super().setup_tensors_external
 
         Like ``setup_tensors_external``, but the f12 integrals <rs|f_12|pq> in the file are
         assumed to be in Mulliken ("chem") ordering and to use f_12 = exp(-gamma*r_12);
@@ -94,16 +96,20 @@ class ExplicitCorrelationCorrectionMadness(ExplicitCorrelationCorrection):
         return h, g, r
 
     def compute(self) -> float:
-        """Compute the correction using the MADNESS tensors read from the external file.
+        """
+        Computes universal explicitly correlated correction based on parameters of class instance
+        Uses Frayedends-tensors read from an external file
 
         Returns
         -------
         float
             The explicitly correlated correction.
         """
-        print("Set up universal f12-correction using external integrals from madness.")
+        print(
+            "Set up universal f12-correction using external integrals from Frayedends."
+        )
         # Prepare tensors
-        h, g, r = self.setup_tensors_madness()
+        h, g, r = self.setup_tensors_Frayedends()
         fock = super().build_fock_operator(h=h, g=g)
 
         # Compute correction using base class method
