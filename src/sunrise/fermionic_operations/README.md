@@ -7,6 +7,10 @@ Circuits written directly in terms of **fermionic gates** on spatial/spin orbita
 - `UR(i, j)` – orbital rotation between spatial orbitals *i, j* (a Givens rotation)
 - `UC(i, j)` – pair (electron-pair) excitation between *i, j*
 - `UX`, `Givens`, `Phase`
+- `FSwap(i, j)`, `PairFSwap(i, j)` – fermionic SWAP of two spin orbitals, or of two spatial orbitals with both spins
+- `GenericFermionicOperation(G, theta)` – $e^{-i\frac{\theta}{2} G}$ for a custom openfermion `FermionOperator` $G$ (interleaved spin orbitals: even up, odd down).
+  $G$ must be Hermitian, conserve the up and down electrons, and its terms (each with its Hermitian conjugate) must commute.
+  Not on `tcc`, and no gradients of $\theta$.
 - `FCircuit` – container; `FCircuit.from_edges(n_orb, edges)` builds an SPA-type circuit.
 
 An `FCircuit` has an `initial_state` (a tequila `QubitWaveFunction`, checked to conserve the particle number) and its gates.

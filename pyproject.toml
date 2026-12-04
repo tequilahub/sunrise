@@ -33,7 +33,7 @@ dependencies = [
     "pyscf",
     "networkx",
     "janpa-py",
-    "spex-tequila>=1.1.2",
+    "spex-tequila>=1.1.3",
 ]
 
 classifiers = [

@@ -285,6 +285,10 @@ def _grad_FermBraket(objective: FermBraketImpl, variable: Variable = None) -> Ob
         for i, gate in enumerate(U.gates):
             if variable not in gate.extract_variables():
                 continue
+            if gate.indices is None:
+                raise TequilaException(
+                    f"No shift rule for the gradient of {gate.name}, its generator is generic"
+                )
             inner = _grad_phase(gate.variables, variable)
             for shift, w in _SHIFTS:
                 Us = deepcopy(U)

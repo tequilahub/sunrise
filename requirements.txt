@@ -11,4 +11,4 @@ pyscf
 networkx
 # h5py <= 3.1
 janpa-py
-spex-tequila>=1.1.2
+spex-tequila>=1.1.3
