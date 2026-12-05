@@ -6,10 +6,9 @@ fermionic backends, falling back to tequila for everything else.
 
 from __future__ import annotations
 
-from collections.abc import Hashable
+from collections.abc import Callable, Hashable
 from numbers import Number
 from numbers import Real as RealNumber
-from typing import Callable
 
 from numpy.random import binomial
 from tequila import SUPPORTED_BACKENDS, QCircuit, QubitWaveFunction, TequilaException

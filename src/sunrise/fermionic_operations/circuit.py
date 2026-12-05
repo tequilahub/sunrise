@@ -6,9 +6,8 @@ import copy
 import numbers
 import warnings
 from collections import defaultdict
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from copy import deepcopy
-from typing import Callable
 
 from numpy import argwhere, eye, isclose, kron, ndarray, pi
 from tequila import (

@@ -8,9 +8,9 @@ conventions (TCC angles are ``-theta/2`` of the tequila values).
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from copy import deepcopy
 from numbers import Number
-from typing import Callable
 
 import numpy as np
 import tencirchem as tcc
