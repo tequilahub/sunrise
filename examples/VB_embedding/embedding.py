@@ -1,5 +1,4 @@
 import re
-import sys
 from copy import deepcopy
 
 import numpy as np
@@ -10,7 +9,6 @@ from sunrise.valence_bond.fastspa import decompose
 
 ## Example of protocol presented on http://arxiv.org/abs/2606.26882, using many tools already presented on this package examples.
 
-sys.setrecursionlimit(100000)
 geometry = """
 C	0.1153180	0.7340720	0.5637030
 C	-0.1153180	-0.7340720	0.5637030
