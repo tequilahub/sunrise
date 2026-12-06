@@ -76,6 +76,10 @@ def Molecule(
         Passed to the molecule class, e.g. ``charge``, ``frozen_core``, ``active_orbitals``, ``transformation``,
         ``n_pno``, or the integrals for the base backend. ``units`` defaults to ``"angstrom"``.
         For ``nature="hybrid"`` ``select`` sets the encoding of the orbitals.
+        ``cholesky_tolerance`` (float) stores Cholesky vectors of the two-body integrals up to this
+        tolerance instead of the N**4 tensor; ``False`` keeps the exact integrals. By default PySCF
+        and Psi4 switch to tolerance 1e-8 (with a warning) when the exact integrals would take more
+        than 2 GB, i.e. more than about 126 basis functions.
 
     Returns
     -------
@@ -259,9 +263,10 @@ def load_molecule(
             if "backend_data" in f
             else None
         )
-    integrals["two_body_integrals"] = NBodyTensor(
-        elems=integrals["two_body_integrals"], ordering="chem"
-    )
+    if integrals["two_body_integrals"].ndim == 4:
+        integrals["two_body_integrals"] = NBodyTensor(
+            elems=integrals["two_body_integrals"], ordering="chem"
+        )
 
     backends = NATURE_BACKENDS[data["nature"]]
     backend = data["backend"]

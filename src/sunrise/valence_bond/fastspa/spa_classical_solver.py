@@ -99,6 +99,9 @@ def hcb_model(mol: QuantumChemistryBase):
         U[p, q]   = 2 (2 g[p, q, q, p] - g[p, q, p, q])
         hop[p, q] = g[p, p, q, q]
 
+    If the molecule stores Cholesky vectors (``cholesky_tolerance``), the four-index
+    integrals are never built.
+
     Parameters
     ----------
     mol : QuantumChemistryBase
@@ -115,11 +118,21 @@ def hcb_model(mol: QuantumChemistryBase):
     c : float
         Constant (nuclear repulsion) term.
     """
-    c, h, g = mol.get_integrals(ordering="openfermion")
-    g = g.elems
-    eps = np.einsum("iiii->i", g) + 2.0 * np.diag(h)
-    U = 2.0 * (2.0 * np.einsum("ijji->ij", g) - np.einsum("ijij->ij", g))
-    hop = np.einsum("iijj->ij", g)
+    if isinstance(mol.integral_manager.two_body_integrals, np.ndarray):
+        # Cholesky vectors: only J = (pp|qq) and K = (pq|qp) are formed, O(n_vectors n^2)
+        c, h, L = mol.integral_manager.get_cholesky_integrals()
+        d = np.einsum("Ppp->Pp", L)
+        J = d.T @ d
+        K = np.einsum("Ppq, Ppq -> pq", L, L)
+        eps = np.diag(J) + 2.0 * np.diag(h)
+        U = 2.0 * (2.0 * J - K)
+        hop = K.copy()
+    else:
+        c, h, g = mol.get_integrals(ordering="openfermion")
+        g = g.elems
+        eps = np.einsum("iiii->i", g) + 2.0 * np.diag(h)
+        U = 2.0 * (2.0 * np.einsum("ijji->ij", g) - np.einsum("ijij->ij", g))
+        hop = np.einsum("iijj->ij", g)
     np.fill_diagonal(U, 0.0)
     np.fill_diagonal(hop, 0.0)
 

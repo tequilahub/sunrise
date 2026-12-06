@@ -2166,3 +2166,65 @@ def test_nbody_tensor_getitem_setitem():
     g[1] = 0.0
     assert numpy.allclose(g.elems[1], 0.0)
     assert numpy.allclose(g.elems[0, 1, 2, 3], 5.0)
+
+
+@pytest.mark.parametrize("backend", ["pyscf", "psi4", "base"])
+def test_cholesky_integrals(backend, tmp_path, monkeypatch):
+    geometry = "O 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59"
+    kwargs = {
+        "geometry": geometry,
+        "basis_set": "6-31g",
+        "active_orbitals": [1, 2, 3, 4, 5, 6],
+    }
+    if backend == "base":
+        # dense integrals given directly are decomposed
+        skip_if_not_installed("pyscf")
+        c, h, g = sun.Molecule(**kwargs, backend="pyscf").get_integrals(
+            ignore_active_space=True
+        )
+        kwargs.update(one_body_integrals=h, two_body_integrals=g, nuclear_repulsion=c)
+    skip_if_not_installed(backend)
+    exact = sun.Molecule(**kwargs, backend=backend)
+    mol = sun.Molecule(**kwargs, backend=backend, cholesky_tolerance=1e-8)
+    # three-index vectors are stored, not the four-index tensor
+    assert mol.integral_manager.two_body_integrals.ndim == 3
+    c, h, g = mol.get_integrals()
+    c0, h0, g0 = exact.get_integrals()
+    assert numpy.isclose(c, c0, atol=1e-6)
+    assert numpy.allclose(h, h0, atol=1e-6)
+    assert numpy.allclose(g.elems, g0.elems, atol=1e-6)
+    # same integrals without the four-index tensor
+    c1, h1, L = mol.integral_manager.get_cholesky_integrals()
+    assert numpy.isclose(c1, c)
+    assert numpy.allclose(h1, h)
+    g = mol.get_integrals(ordering="chem")[2].elems
+    assert numpy.allclose(numpy.einsum("Ppq, Prs -> pqrs", L, L), g)
+    H = mol.make_hardcore_boson_hamiltonian() - exact.make_hardcore_boson_hamiltonian()
+    assert all(abs(x) < 1e-6 for x in H.simplify(0.0).values())
+    if backend == "pyscf":
+        for method in ["hf", "mp2", "cisd", "ccsd"]:
+            assert numpy.isclose(
+                mol.compute_energy(method), exact.compute_energy(method), atol=1e-6
+            )
+    loaded = save_and_load(mol, tmp_path, monkeypatch)
+    assert numpy.allclose(loaded.get_integrals(ordering="chem")[2].elems, g)
+
+
+@pytest.mark.parametrize("backend", ["pyscf", "psi4"])
+def test_cholesky_automatic(backend, monkeypatch):
+    skip_if_not_installed(backend)
+    module = qc.INSTALLED_QCHEMISTRY_BACKENDS[backend].__module__
+    kwargs = {
+        "geometry": "H 0 0 0\nH 0 0 0.74",
+        "basis_set": "sto-3g",
+        "backend": backend,
+    }
+    # small molecules keep the exact integrals
+    assert len(sun.Molecule(**kwargs).integral_manager.two_body_integrals.shape) == 4
+    # above the threshold the Cholesky vectors are stored, unless switched off
+    monkeypatch.setattr(f"{module}.CHOLESKY_AUTO_BYTES", 0.0)
+    with pytest.warns(tq.TequilaWarning, match="Cholesky"):
+        mol = sun.Molecule(**kwargs)
+    assert mol.integral_manager.two_body_integrals.ndim == 3
+    exact = sun.Molecule(**kwargs, cholesky_tolerance=False)
+    assert len(exact.integral_manager.two_body_integrals.shape) == 4
