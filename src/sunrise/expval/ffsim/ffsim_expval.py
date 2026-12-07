@@ -22,8 +22,8 @@ Limits compared to spex, which keeps only the determinants it reaches:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from numbers import Number
-from typing import Callable
 
 import ffsim
 from ffsim import FermionOperator
@@ -464,8 +464,8 @@ class FFS_EXPVAL:
                     k: a
                     for k, a in _qwvf_to_civect(wvf, 2 * norb).items()
                     if (
-                        bin(k & ((1 << norb) - 1)).count("1"),
-                        bin(k >> norb).count("1"),
+                        (k & ((1 << norb) - 1)).bit_count(),
+                        (k >> norb).bit_count(),
                     )
                     == nelec
                 }
@@ -501,7 +501,7 @@ def _qwvf_to_ffsim(wvf: QubitWaveFunction, norb: int, nelec: tuple) -> ndarray:
     """
     state = _qwvf_to_civect(wvf, 2 * norb)
     for k in state:
-        if (bin(k & ((1 << norb) - 1)).count("1"), bin(k >> norb).count("1")) != nelec:
+        if ((k & ((1 << norb) - 1)).bit_count(), (k >> norb).bit_count()) != nelec:
             raise TequilaException(
                 f"FFSim BraKet: state outside the (n_alpha, n_beta) = {nelec} sector"
             )
@@ -658,7 +658,7 @@ def ffsim_circuit_simulator(
         return QubitWaveFunction(n_qubits=n_qubits)
     # the CI sector (n_alpha, n_beta) is read off the initial state
     key = next(iter(_qwvf_to_civect(initial_state, n_qubits)))
-    nelec = (bin(key & ((1 << n_orb) - 1)).count("1"), bin(key >> n_orb).count("1"))
+    nelec = ((key & ((1 << n_orb) - 1)).bit_count(), (key >> n_orb).bit_count())
     state = _qwvf_to_ffsim(initial_state, n_orb, nelec)
 
     U = U.to_upthendown(n_orb)

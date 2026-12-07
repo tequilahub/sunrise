@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools", "wheel"]
+requires = ["setuptools>=77", "wheel"]  # >=77 for the SPDX license string
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -7,7 +7,8 @@ name = "project-sunrise"
 version = "0.2.1"
 description = "Sunrise is a package for all-around fermionic state preparation and simulation on quantum computers. It holds no qubits, but only physical information, making it efficient for storage and manipulation."
 readme = "README.md"
-requires-python = ">=3.9"
+license = "MIT"
+requires-python = ">=3.10"
 
 authors = [
     { name = "Jakob S. Kottmann", email = "jakob.kottmann@uni-a.de" },
@@ -24,14 +25,15 @@ dependencies = [
     "tequila-basic",
     "numpy",
     "autograd",
-    "openfermion>=1.0",
+    "openfermion~=1.0",
     "qulacs",
     "pytest",
     "setuptools",
     "qpic",
     "matplotlib",
-    "pyscf",
+    "pyscf!=2.15.1",  # 2.15.1 has no macOS arm64 wheel and a broken sdist
     "networkx",
+    "h5py",
     "janpa-py",
     "spex-tequila>=1.1.3",
 ]
@@ -42,10 +44,10 @@ classifiers = [
     "Intended Audience :: Developers",
     "Programming Language :: Python",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
     "Programming Language :: Python :: Implementation :: CPython",
     "Topic :: Software Development",
     "Topic :: Scientific/Engineering",
@@ -53,7 +55,6 @@ classifiers = [
     "Operating System :: POSIX",
     "Operating System :: Unix",
     "Operating System :: MacOS",
-    "License :: OSI Approved :: MIT License",
 ]
 
 [project.urls]
