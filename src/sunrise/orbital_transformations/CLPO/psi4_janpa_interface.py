@@ -224,7 +224,7 @@ def generate_CLPO_molecule_edges_psi4(
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         ``wfn`` (custom Psi4 wavefunction) is currently not supported: it fails for Psi4 molecules and is ignored for others.
-        With ``use_active``, ``core`` and ``active`` (orbital indices in the full space) are passed
+        With ``use_active``, ``core`` and ``active`` (indices in the active space) are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
     Returns
@@ -367,7 +367,7 @@ def generate_HAO_molecule_psi4(
         spin-averaged density. Default is False, which raises for UHF orbitals.
     **kwargs
         ``wfn`` (custom Psi4 wavefunction) is currently not supported and is ignored.
-        With ``use_active``, ``core`` and ``active`` (orbital indices in the full space) are passed
+        With ``use_active``, ``core`` and ``active`` (indices in the active space) are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
     Returns
@@ -512,7 +512,7 @@ def generate_CLPO_molecule_psi4(
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         ``wfn`` (custom Psi4 wavefunction) is currently not supported: it fails for Psi4 molecules and is ignored for others.
-        With ``use_active``, ``core`` and ``active`` (orbital indices in the full space) are passed
+        With ``use_active``, ``core`` and ``active`` (indices in the active space) are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
     Returns

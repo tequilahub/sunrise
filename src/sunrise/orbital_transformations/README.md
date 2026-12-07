@@ -47,6 +47,19 @@ mol = sun.Molecule(geometry="H 0 0 0\nHe 0 0 1.5\nH 0 0 3.0", basis_set="sto-3g"
 mol = mol.use_native_orbitals(core=[0])  # active: the 1s orbitals of the two H
 ```
 
+`core` and `active` are indices in the active space, so a frozen core needs no extra molecule: `core` freezes active
+orbitals of `mol` too, `active` picks orbitals of the default `mol.use_native_orbitals()` (look at them with
+`print_basis_info` or a plot). The same holds for `use_CLPO_orbitals` and `use_HAO_orbitals`.
+
+```python
+mol = sun.Molecule(
+    geometry="H 0 0 0\nBe 0 0 1.3\nH 0 0 2.6", basis_set="sto-3g"
+)  # Be 1s frozen
+mol.use_native_orbitals().print_basis_info()  # pick the active orbitals from here
+# Be 1s and one more orbital frozen
+mol = mol.use_native_orbitals(active=[0, 1, 2, 3, 4])
+```
+
 ## CLPO – localized orbitals of bonds and lone pairs
 
 Localized orbital bases that look like the chemist's picture of bonds and lone pairs:

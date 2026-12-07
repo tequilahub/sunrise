@@ -80,14 +80,19 @@ def generate_loewdin_molecule(
     inplace : bool, optional
         Update ``mol`` instead of returning a new one. Default is False.
     core : list of int, optional
-        Core orbitals (frozen, doubly occupied), given in the currently used orbitals of the molecule
-        (see ``print_basis_info``). Default is inherited from the active space of the integral manager.
-        If given, the active native orbitals are chosen by their smallest overlap with the core orbitals.
+        Core orbitals (frozen, doubly occupied) on top of the frozen orbitals of the molecule, given
+        as indices in its active space (see ``print_basis_info``). Default is the frozen orbitals of
+        the molecule. If given, the active native orbitals are chosen by their smallest overlap with
+        the core orbitals.
     active : list of int, optional
-        Keyword argument. Active orbitals in the native orbital basis. Default is all orbitals, or the
-        ``N-len(core)`` orbitals with smallest overlap with ``core`` if ``core`` is given. For H, He, H,
-        ``active=[0, 1, 2]`` selects the three atomic 1s orbitals; with ``core=[0]`` and no ``active``,
-        ``active=[0, 2]`` is selected, since the He 1s orbital overlaps most with the lowest HF orbital.
+        Keyword argument. Active orbitals, given as indices in the active space of the default
+        native molecule (``use_native_orbitals()`` without ``core`` and ``active``), so they can be
+        picked from its ``print_basis_info`` or orbital plots. Default is all of them, or the
+        orbitals with smallest overlap with ``core`` if ``core`` is given; with only ``active`` the
+        core is chosen among all orbitals. Without a frozen core these are the indices of the full
+        native basis: for H, He, H, ``active=[0, 1, 2]`` selects the three atomic 1s orbitals; with
+        ``core=[0]`` and no ``active``, ``active=[0, 2]`` is selected, since the He 1s orbital
+        overlaps most with the lowest HF orbital.
     reference_orbitals : list of int, optional
         Keyword argument. Doubly occupied orbitals, ``N//2`` entries (N = total number of electrons).
         Sets the number of electrons in the active space.
@@ -113,32 +118,28 @@ def generate_loewdin_molecule(
     s = mol.integral_manager.overlap_integrals.copy()
     d = get_native_coefficients(mol.integral_manager)
 
-    active = None
-    if not mol.integral_manager.active_space_is_trivial() and core is None:
-        core = [i.idx_total for i in mol.integral_manager.orbitals if i.idx is None]
+    frozen = [i.idx_total for i in mol.integral_manager.orbitals if i.idx is None]
+    act_tot = [i.idx_total for i in mol.integral_manager.orbitals if i.idx is not None]
+    # core: active-space indices of mol, on top of its frozen orbitals
+    if core is not None:
+        if isinstance(core, int):
+            core = [core]
+        core = frozen + [act_tot[i] for i in core]
     if "active" in kwargs:
-        active = kwargs["active"]
-        kwargs.pop("active")
+        # active-space indices of the default native molecule (core and active not given)
+        default_active = get_active(c, d, s, act_tot)
+        active = [default_active[i] for i in kwargs.pop("active")]
         if core is None:
             core = get_core(c, d, s, active)
     else:
-        if active is None:
-            if core is None:
-                core = []
-                active = [i for i in range(len(mol.integral_manager.orbitals))]
-            else:
-                if isinstance(core, int):
-                    core = [core]
-                active = get_active(
-                    c,
-                    d,
-                    s,
-                    [
-                        i
-                        for i in range(len(mol.integral_manager.orbitals))
-                        if i not in core
-                    ],
-                )
+        if core is None:
+            core = frozen
+        active = get_active(
+            c,
+            d,
+            s,
+            [i for i in range(len(mol.integral_manager.orbitals)) if i not in core],
+        )
     assert len(active) + len(core) == len(mol.integral_manager.orbitals)
     reference_orbitals = [i.idx_total for i in mol.integral_manager.reference_orbitals]
     if "reference_orbitals" in kwargs:

@@ -382,16 +382,20 @@ class HybridBase(qc_base):
         inplace : bool, optional
             Update the current molecule instead of returning a new one. Default is False.
         core : list of int, optional
-            Core orbitals (frozen, doubly occupied), given in the currently used orbitals
-            of the molecule (see ``print_basis_info``). Default is inherited from the
-            active space of the integral manager. If given, the active native orbitals
-            are chosen by their smallest overlap with the core orbitals.
+            Core orbitals (frozen, doubly occupied) on top of the frozen orbitals of the
+            molecule, given as indices in its active space (see ``print_basis_info``).
+            Default is the frozen orbitals of the molecule. If given, the active native
+            orbitals are chosen by their smallest overlap with the core orbitals.
         active : list of int, optional
-            Keyword argument. Active orbitals in the native orbital basis. Default is all
-            orbitals, or the ``N-len(core)`` orbitals with smallest overlap with ``core``
-            if ``core`` is given. For H, He, H, ``active=[0, 1, 2]`` selects the three
-            atomic 1s orbitals; with ``core=[0]`` and no ``active``, ``active=[0, 2]`` is
-            selected, since the He 1s orbital overlaps most with the lowest HF orbital.
+            Keyword argument. Active orbitals, given as indices in the active space of the
+            default native molecule (``use_native_orbitals()`` without ``core`` and
+            ``active``), so they can be picked from its ``print_basis_info`` or orbital
+            plots. Default is all of them, or the orbitals with smallest overlap with
+            ``core`` if ``core`` is given; with only ``active`` the core is chosen among all
+            orbitals. Without a frozen core these are the indices of the full native basis:
+            for H, He, H, ``active=[0, 1, 2]`` selects the three atomic 1s orbitals; with
+            ``core=[0]`` and no ``active``, ``active=[0, 2]`` is selected, since the He 1s
+            orbital overlaps most with the lowest HF orbital.
         reference_orbitals : list of int, optional
             Keyword argument. Doubly occupied orbitals, ``N//2`` entries (N = total
             number of electrons). Sets the number of electrons in the active space.

@@ -209,11 +209,15 @@ def transform(
     orbital_type : str, optional
         Label shown when printing the molecule.
     **kwargs
-        ``core`` and ``active`` (list of int, indices in the full orbital space, not the active
-        one) override the automatic choice. Default: the core is the frozen orbitals of
-        ``original``. With only ``core``, the active orbitals of ``modified`` are matched to the
-        other orbitals of ``original`` (``get_active``); with only ``active`` (indices in
-        ``modified``), the core is chosen from ``original`` (``get_core``).
+        ``core`` and ``active`` (list of int, indices in the active space, see
+        ``print_basis_info``) override the automatic choice. Default: the core is the frozen
+        orbitals of ``original`` and the active orbitals of ``modified`` are those matching the
+        active space of ``original`` (``get_active``). ``core`` holds active orbitals of
+        ``original`` to freeze too; the other active orbitals are matched in ``modified``.
+        ``active`` holds active orbitals of the default result, i.e. of this function called
+        without ``core`` and ``active``; with only ``active``, the core is chosen from
+        ``original`` (``get_core``). Without a frozen core the active space is the full space,
+        so the indices are those of the full orbital list.
 
     Returns
     -------
@@ -231,20 +235,20 @@ def transform(
     n_basis = c_orig.shape[0]
     active = kwargs.pop("active", None)
     core = kwargs.pop("core", None)
+    frozen = [i.idx_total for i in original.integral_manager.orbitals if i.idx is None]
+    act_tot = [
+        i.idx_total for i in original.integral_manager.orbitals if i.idx is not None
+    ]
+    # core: active-space indices of original, on top of its frozen orbitals;
+    # active: active-space indices of the default result (core and active not given)
+    if core is not None:
+        core = frozen + [act_tot[i] for i in core]
+    if active is not None:
+        default_active = get_active(c_orig, d_orig, s, act_tot)
+        active = [default_active[i] for i in active]
     if active is None and core is None:
-        core = [
-            i.idx_total for i in original.integral_manager.orbitals if i.idx is None
-        ]
-        active = get_active(
-            c_orig,
-            d_orig,
-            s,
-            [
-                i.idx_total
-                for i in original.integral_manager.orbitals
-                if i.idx is not None
-            ],
-        )
+        core = frozen
+        active = get_active(c_orig, d_orig, s, act_tot)
     elif active is None and core is not None:
         # core given: match in modified the complement of core in original
         active = get_active(

@@ -1262,6 +1262,43 @@ def test_native_active_space(system, core):
     assert numpy.allclose(eival, eival1)
 
 
+@pytest.mark.skipif(
+    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
+)
+def test_native_active_space_frozen_core():
+    # core and active are indices in the active space: no frozen_core=False molecule needed
+    geometry = "H 0.0 0.0 0.0\nBe 0.0 0.0 1.3\nH 0.0 0.0 2.6"
+    fc = sun.Molecule(geometry=geometry, units="angstrom", basis_set="sto-3g")
+    full = sun.Molecule(
+        geometry=geometry, units="angstrom", basis_set="sto-3g", frozen_core=False
+    )
+    im = fc.integral_manager
+    act_tot = [o.idx_total for o in im.orbitals if o.idx is not None]
+    assert act_tot == [1, 2, 3, 4, 5, 6]
+    default = sun.orbital_transformations.get_active(
+        im.orbital_coefficients,
+        sun.orbital_transformations.loewdin.get_native_coefficients(im),
+        im.overlap_integrals,
+        act_tot,
+    )
+    pairs = [
+        (fc.use_native_orbitals(core=[1]), full.use_native_orbitals(core=[0, 2])),
+        (
+            fc.use_native_orbitals(active=[0, 1, 2, 3, 4]),
+            full.use_native_orbitals(active=default[:5]),
+        ),
+    ]
+    for new, old in pairs:
+        assert numpy.allclose(
+            new.integral_manager.orbital_coefficients,
+            old.integral_manager.orbital_coefficients,
+        )
+        assert numpy.allclose(
+            numpy.linalg.eigvalsh(new.make_hamiltonian().to_matrix()),
+            numpy.linalg.eigvalsh(old.make_hamiltonian().to_matrix()),
+        )
+
+
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
 def test_crosscheck_mp2():
