@@ -1133,27 +1133,6 @@ class FCircuit:
         with open(filename, "wb") as f:
             dill.dump(self, f)
 
-    @classmethod
-    def load(cls, filename: str) -> FCircuit:
-        """Load a circuit saved with ``FCircuit.save``.
-
-        Parameters
-        ----------
-        filename : str
-            File written by ``FCircuit.save``.
-
-        Returns
-        -------
-        FCircuit
-        """
-        import dill
-
-        with open(filename, "rb") as f:
-            circuit = dill.load(f)
-        if not isinstance(circuit, cls):
-            raise TequilaException(f"{filename} does not contain a {cls.__name__}")
-        return circuit
-
 
 if __name__ == "__main__":
     import tequila as tq
