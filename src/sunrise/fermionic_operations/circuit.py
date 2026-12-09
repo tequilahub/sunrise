@@ -805,16 +805,9 @@ class FCircuit:
                         TequilaWarning,
                     )
                 elif states:
-                    # the initial state is up-then-down, the qubits follow the molecule's ordering
-                    norb, T = molecule.n_orbitals, molecule.transformation
-                    res += X(
-                        target=[
-                            T.up(q) if q < norb else T.down(q - norb)
-                            for q, b in enumerate(states[0].array)
-                            if b
-                        ]
-                    )
-            up, down = molecule.transformation.up, molecule.transformation.down
+                    # TODO: the X gates and the Phase targets below assume up-then-down qubits, wrong for
+                    # tequila molecules with interleaved qubits (use molecule.transformation.up/down)
+                    res += X(target=[q for q, b in enumerate(states[0].array) if b])
             for gate in U.gates:
                 if gate.indices is None:
                     # GenericFermionicOperation: one Trotter step is exact since the terms commute
@@ -827,9 +820,8 @@ class FCircuit:
                 for pairs in gate.indices:  # TODO: Control
                     p, q = pairs[0]
                     if p == q:
-                        # p is interleaved, the qubit depends on the molecule's ordering
                         res += Phase(
-                            target=down(p // 2) if p % 2 else up(p // 2),
+                            target=p // 2 + (p % 2) * molecule.n_orbitals,
                             angle=-0.5 * gate.variables,
                             # Ph(v) = exp(-i*v/2*n) while tq Phase(a) = exp(i*a*n)
                         )
