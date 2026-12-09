@@ -805,8 +805,6 @@ class FCircuit:
                         TequilaWarning,
                     )
                 elif states:
-                    # TODO: X gates only prepare the state in Jordan-Wigner, not in other encodings such as
-                    # Bravyi-Kitaev: use molecule.prepare_reference(state=occupations) instead
                     res += X(target=[q for q, b in enumerate(states[0].array) if b])
             for gate in U.gates:
                 if gate.indices is None:
