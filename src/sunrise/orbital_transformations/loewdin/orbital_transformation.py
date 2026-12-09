@@ -93,6 +93,10 @@ def generate_loewdin_molecule(
         native basis: for H, He, H, ``active=[0, 1, 2]`` selects the three atomic 1s orbitals; with
         ``core=[0]`` and no ``active``, ``active=[0, 2]`` is selected, since the He 1s orbital
         overlaps most with the lowest HF orbital.
+    unfreeze : list of int, optional
+        Keyword argument. Frozen orbitals of the molecule, given by their index in the full orbital
+        list, that join its active space before ``core`` and ``active`` are applied, so the active-
+        space indices count them too. Default is none.
     reference_orbitals : list of int, optional
         Keyword argument. Doubly occupied orbitals, ``N//2`` entries (N = total number of electrons).
         Sets the number of electrons in the active space.
@@ -118,8 +122,14 @@ def generate_loewdin_molecule(
     s = mol.integral_manager.overlap_integrals.copy()
     d = get_native_coefficients(mol.integral_manager)
 
+    # unfreeze: total indices of frozen orbitals of mol that join its active space
+    unfreeze = kwargs.pop("unfreeze", [])
     frozen = [i.idx_total for i in mol.integral_manager.orbitals if i.idx is None]
-    act_tot = [i.idx_total for i in mol.integral_manager.orbitals if i.idx is not None]
+    assert all(i in frozen for i in unfreeze), f"unfreeze {unfreeze} not in {frozen}"
+    frozen = [i for i in frozen if i not in unfreeze]
+    act_tot = [
+        i.idx_total for i in mol.integral_manager.orbitals if i.idx_total not in frozen
+    ]
     # core: active-space indices of mol, on top of its frozen orbitals
     if core is not None:
         if isinstance(core, int):
@@ -152,7 +162,8 @@ def generate_loewdin_molecule(
             reference_orbitals = given
     to_active = [i for i in range(len(mol.integral_manager.orbitals)) if i not in core]
     to_active = {active[i]: to_active[i] for i in range(len(active))}
-    if len(core):
+    # with unfreeze the active space changes even without core, so it is rebuilt here
+    if len(core) or unfreeze:
         # keep the core orbitals at their own indices (`core` is passed as
         # frozen_idx below) and only replace the active columns
         c_combined = c.copy()

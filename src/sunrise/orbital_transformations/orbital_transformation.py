@@ -217,7 +217,9 @@ def transform(
         ``active`` holds active orbitals of the default result, i.e. of this function called
         without ``core`` and ``active``; with only ``active``, the core is chosen from
         ``original`` (``get_core``). Without a frozen core the active space is the full space,
-        so the indices are those of the full orbital list.
+        so the indices are those of the full orbital list. ``unfreeze`` (list of int, indices in
+        the full orbital list) moves frozen orbitals of ``original`` into its active space first,
+        so the frozen core can also shrink.
 
     Returns
     -------
@@ -235,9 +237,15 @@ def transform(
     n_basis = c_orig.shape[0]
     active = kwargs.pop("active", None)
     core = kwargs.pop("core", None)
+    # unfreeze: total indices of frozen orbitals of original that join its active space
+    unfreeze = kwargs.pop("unfreeze", [])
     frozen = [i.idx_total for i in original.integral_manager.orbitals if i.idx is None]
+    assert all(i in frozen for i in unfreeze), f"unfreeze {unfreeze} not in {frozen}"
+    frozen = [i for i in frozen if i not in unfreeze]
     act_tot = [
-        i.idx_total for i in original.integral_manager.orbitals if i.idx is not None
+        i.idx_total
+        for i in original.integral_manager.orbitals
+        if i.idx_total not in frozen
     ]
     # core: active-space indices of original, on top of its frozen orbitals;
     # active: active-space indices of the default result (core and active not given)

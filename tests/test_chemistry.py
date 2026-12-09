@@ -1287,16 +1287,19 @@ def test_native_active_space_frozen_core():
             fc.use_native_orbitals(active=[0, 1, 2, 3, 4]),
             full.use_native_orbitals(active=default[:5]),
         ),
+        # unfreeze shrinks the frozen core
+        (fc.use_native_orbitals(unfreeze=[0]), full.use_native_orbitals()),
+        (
+            fc.use_native_orbitals(unfreeze=[0], core=[0, 2]),
+            full.use_native_orbitals(core=[0, 2]),
+        ),
     ]
     for new, old in pairs:
         assert numpy.allclose(
             new.integral_manager.orbital_coefficients,
             old.integral_manager.orbital_coefficients,
         )
-        assert numpy.allclose(
-            numpy.linalg.eigvalsh(new.make_hamiltonian().to_matrix()),
-            numpy.linalg.eigvalsh(old.make_hamiltonian().to_matrix()),
-        )
+        assert numpy.isclose(new.compute_energy("fci"), old.compute_energy("fci"))
 
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")

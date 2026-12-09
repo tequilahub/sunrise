@@ -602,6 +602,10 @@ class FermionicBase(QuantumChemistryBase):
             for H, He, H, ``active=[0, 1, 2]`` selects the three atomic 1s orbitals; with
             ``core=[0]`` and no ``active``, ``active=[0, 2]`` is selected, since the He 1s
             orbital overlaps most with the lowest HF orbital.
+        unfreeze : list of int, optional
+            Keyword argument. Frozen orbitals of the molecule, given by their index in the
+            full orbital list, that join its active space before ``core`` and ``active`` are
+            applied, so the active-space indices count them too. Default is none.
         reference_orbitals : list of int, optional
             Keyword argument. Doubly occupied orbitals, ``N//2`` entries (N = total
             number of electrons). Sets the number of electrons in the active space.
