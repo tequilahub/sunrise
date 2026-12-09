@@ -33,12 +33,12 @@ from sunrise.symmetry_adaptation.point_group_representation import (
 from .chemistry_tools import (
     ActiveSpaceData,
     Amplitudes,
+    CholeskyTensor,
     ClosedShellAmplitudes,
     FermionicGateImpl,
     IntegralManager,
     NBodyTensor,
     ParametersQC,
-    cholesky_two_body_integrals,
     to_json_data,
 )
 from .encodings import EncodingBase, known_encodings
@@ -344,9 +344,12 @@ class QuantumChemistryBase:
                 f["backend_data"] = json.dumps(to_json_data(backend_data))
             f["one_body_integrals"] = manager.one_body_integrals
             g = manager.two_body_integrals
-            f["two_body_integrals"] = (
-                g if isinstance(g, numpy.ndarray) else g.reorder(to="chem").elems
-            )
+            if isinstance(g, CholeskyTensor):
+                f["two_body_integrals"] = g.vectors
+                if g.tolerance is not None:
+                    f["two_body_integrals"].attrs["cholesky_tolerance"] = g.tolerance
+            else:
+                f["two_body_integrals"] = g.reorder(to="chem").elems
             f["overlap_integrals"] = manager.overlap_integrals
             f["orbital_coefficients"] = manager.orbital_coefficients
 
@@ -912,7 +915,7 @@ class QuantumChemistryBase:
         numpy.ndarray with four indices, openfermion ordering) and optionally
         ``nuclear_repulsion`` (constant part of the Hamiltonian). With ``cholesky_tolerance``
         (float, e.g. 1e-8) only the Cholesky vectors of the two-body integrals are kept,
-        see ``cholesky_two_body_integrals``.
+        see ``CholeskyTensor``; a ``CholeskyTensor`` given as ``two_body_integrals`` is kept as it is.
         """
 
         n_electrons = self.parameters.total_n_electrons
@@ -926,8 +929,7 @@ class QuantumChemistryBase:
         two_body_integrals = kwargs["two_body_integrals"]
         kwargs.pop("two_body_integrals")
 
-        # three indices: Cholesky vectors, kept as they are
-        if len(two_body_integrals.shape) == 4:
+        if not isinstance(two_body_integrals, CholeskyTensor):
             if not isinstance(two_body_integrals, NBodyTensor):
                 # assuming two_body_integrals are given in openfermion ordering
                 ordering = None  # will be auto-detected
@@ -943,13 +945,8 @@ class QuantumChemistryBase:
             two_body_integrals = two_body_integrals.reorder(to="chem")
             cholesky_tolerance = kwargs.pop("cholesky_tolerance", None)
             if cholesky_tolerance:
-                g = two_body_integrals.elems
-                n = g.shape[0]
-                two_body_integrals = cholesky_two_body_integrals(
-                    numpy.einsum("pqpq -> pq", g),
-                    range(n + 1),
-                    lambda i, j: g[:, :, i : i + 1, j : j + 1],
-                    tolerance=cholesky_tolerance,
+                two_body_integrals = CholeskyTensor.from_dense(
+                    two_body_integrals.elems, tolerance=cholesky_tolerance
                 )
 
         constant_part = 0.0
@@ -2040,11 +2037,9 @@ class QuantumChemistryBase:
         # integrate with QubitEncoding at some point
         n_orbitals = self.n_orbitals
         # only J = (pp|qq) and K = (pq|qp) enter
-        if isinstance(self.integral_manager.two_body_integrals, numpy.ndarray):
+        if isinstance(self.integral_manager.two_body_integrals, CholeskyTensor):
             c, obt, L = self.integral_manager.get_cholesky_integrals()
-            d = numpy.einsum("Ppp -> Pp", L)
-            J = d.T @ d
-            K = numpy.einsum("Ppq, Ppq -> pq", L, L)
+            J, K = L.pair_integrals()
         else:
             c, obt, tbt = self.get_integrals()
             J = numpy.einsum("pqqp -> pq", tbt.elems)

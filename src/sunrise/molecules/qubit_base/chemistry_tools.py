@@ -1545,72 +1545,160 @@ class OrbitalData:
 
 
 # above this size of the four-index integrals (n**4 * 8 bytes) the PySCF and Psi4 backends
-# store Cholesky vectors with this tolerance, unless ``cholesky_tolerance`` is given
+# store a CholeskyTensor with this tolerance, unless ``cholesky_tolerance`` is given
 CHOLESKY_AUTO_BYTES = 2.0e9
 CHOLESKY_AUTO_TOLERANCE = 1.0e-8
 
 
-def cholesky_two_body_integrals(diagonal, shell_offsets, eri_block, tolerance=1.0e-8):
-    """Return Cholesky vectors of the two-body integrals without building the four-index tensor.
+class CholeskyTensor:
+    """Two-body integrals stored as Cholesky vectors, (pq|rs) = sum_P L_Ppq L_Prs (chem ordering).
 
-    Pivoted (incomplete) Cholesky decomposition of the matrix (pq|rs) with rows pq and
-    columns rs. Columns are requested one shell pair at a time, so the memory is
-    n_vectors * n**2 instead of n**4.
+    Stands in for the four-index ``NBodyTensor`` of large molecules: the memory is
+    n_vectors * n**2 instead of n**4. It has no ``elems``, so code that needs the full tensor
+    must ask for it with ``to_dense``.
 
     Parameters
     ----------
-    diagonal : numpy.ndarray
-        Diagonal elements (pq|pq), shape (n, n).
-    shell_offsets : sequence of int
-        First basis function of every shell, followed by n.
-    eri_block : callable
-        ``eri_block(I, J)`` returns (pq|rs) for all p, q and r in shell I, s in shell J,
-        shape (n, n, n_I, n_J).
+    vectors : numpy.ndarray
+        Cholesky vectors L[P, p, q], shape (n_vectors, n, n).
     tolerance : float, optional
-        Largest diagonal element of the residual. Default is 1e-8.
+        Tolerance of the decomposition, see ``from_blocks``.
 
-    Returns
-    -------
-    numpy.ndarray
-        Vectors L[P, p, q] with (pq|rs) = sum_P L_Ppq L_Prs (chem ordering) up to ``tolerance``.
+    See Also
+    --------
+    IntegralManager.get_cholesky_integrals : Active-space integrals from the vectors.
 
     Examples
     --------
-    >>> g = mol.integral_manager.two_body_integrals.elems
-    >>> n = g.shape[0]
-    >>> L = cholesky_two_body_integrals(
-    ...     numpy.einsum("pqpq -> pq", g), range(n + 1), lambda I, J: g[:, :, I : I + 1, J : J + 1]
-    ... )
+    >>> mol = sun.Molecule(geometry=geometry, basis_set="6-31g", cholesky_tolerance=1e-8)
+    >>> L = mol.integral_manager.two_body_integrals  # CholeskyTensor
     """
-    n = diagonal.shape[0]
-    shell_offsets = numpy.asarray(shell_offsets)
-    shell_of = numpy.repeat(
-        numpy.arange(len(shell_offsets) - 1), numpy.diff(shell_offsets)
-    )
-    d = diagonal.ravel().copy()
-    L = numpy.empty((n, n * n))
-    k = 0
-    while d.max() > tolerance:
-        pq = int(d.argmax())
-        I, J = shell_of[pq // n], shell_of[pq % n]
-        r = numpy.arange(shell_offsets[I], shell_offsets[I + 1])
-        s = numpy.arange(shell_offsets[J], shell_offsets[J + 1])
-        cols = (r[:, None] * n + s[None, :]).ravel()
-        # residual columns of this shell pair
-        block = eri_block(I, J).reshape(n * n, len(cols)) - L[:k].T @ L[:k, cols]
-        while True:
-            j = int(d[cols].argmax())
-            if d[cols[j]] <= tolerance:
-                break
-            v = block[:, j] / numpy.sqrt(d[cols[j]])
-            if k == len(L):
-                L.resize((k + n, n * n), refcheck=False)  # in place, no second copy
-            L[k] = v
-            k += 1
-            d -= v * v
-            block -= numpy.outer(v, v[cols])
-    L.resize((k, n * n), refcheck=False)
-    return L.reshape(k, n, n)
+
+    def __init__(self, vectors, tolerance=None):
+        """See the class docstring."""
+        self.vectors = vectors
+        self.tolerance = tolerance
+
+    @property
+    def shape(self):
+        """tuple : shape of the vectors, (n_vectors, n, n)."""
+        return self.vectors.shape
+
+    @classmethod
+    def from_blocks(cls, diagonal, shell_offsets, eri_block, tolerance=1.0e-8):
+        """Decompose the two-body integrals without building the four-index tensor.
+
+        Pivoted (incomplete) Cholesky decomposition of the matrix (pq|rs) with rows pq and
+        columns rs. Columns are requested one shell pair at a time, and it stops when the
+        largest diagonal element of the residual is below ``tolerance``, which bounds the
+        error of every integral.
+
+        Parameters
+        ----------
+        diagonal : numpy.ndarray
+            Diagonal elements (pq|pq), shape (n, n).
+        shell_offsets : sequence of int
+            First basis function of every shell, followed by n.
+        eri_block : callable
+            ``eri_block(I, J)`` returns (pq|rs) for all p, q and r in shell I, s in shell J,
+            shape (n, n, n_I, n_J).
+        tolerance : float, optional
+            Largest diagonal element of the residual. Default is 1e-8.
+
+        Returns
+        -------
+        CholeskyTensor
+        """
+        n = diagonal.shape[0]
+        shell_offsets = numpy.asarray(shell_offsets)
+        shell_of = numpy.repeat(
+            numpy.arange(len(shell_offsets) - 1), numpy.diff(shell_offsets)
+        )
+        d = diagonal.ravel().copy()
+        L = numpy.empty((n, n * n))
+        k = 0
+        while d.max() > tolerance:
+            pq = int(d.argmax())
+            I, J = shell_of[pq // n], shell_of[pq % n]
+            r = numpy.arange(shell_offsets[I], shell_offsets[I + 1])
+            s = numpy.arange(shell_offsets[J], shell_offsets[J + 1])
+            cols = (r[:, None] * n + s[None, :]).ravel()
+            # residual columns of this shell pair
+            block = eri_block(I, J).reshape(n * n, len(cols)) - L[:k].T @ L[:k, cols]
+            while True:
+                j = int(d[cols].argmax())
+                if d[cols[j]] <= tolerance:
+                    break
+                v = block[:, j] / numpy.sqrt(d[cols[j]])
+                if k == len(L):
+                    L.resize((k + n, n * n), refcheck=False)  # in place, no second copy
+                L[k] = v
+                k += 1
+                d -= v * v
+                block -= numpy.outer(v, v[cols])
+        L.resize((k, n * n), refcheck=False)
+        return cls(L.reshape(k, n, n), tolerance=tolerance)
+
+    @classmethod
+    def from_dense(cls, g, tolerance=1.0e-8):
+        """Decompose dense two-body integrals.
+
+        Parameters
+        ----------
+        g : numpy.ndarray
+            Integrals (pq|rs) in chem ordering, shape (n, n, n, n).
+        tolerance : float, optional
+            See ``from_blocks``. Default is 1e-8.
+
+        Returns
+        -------
+        CholeskyTensor
+        """
+        n = g.shape[0]
+        return cls.from_blocks(
+            numpy.einsum("pqpq -> pq", g),
+            range(n + 1),
+            lambda i, j: g[:, :, i : i + 1, j : j + 1],
+            tolerance=tolerance,
+        )
+
+    def transform(self, C):
+        """Return the vectors in the orbitals C[basis function, orbital], L_P -> C^T L_P C.
+
+        Done in blocks of vectors with two large matrix products each (L_P is symmetric,
+        so C^T L_P C = (L_P C)^T C), so there is no half-transformed copy of all of them.
+
+        Returns
+        -------
+        CholeskyTensor
+        """
+        L = self.vectors
+        n, m = C.shape
+        La = numpy.empty((len(L), m, m))
+        for b in range(0, len(L), 128):
+            Y = (L[b : b + 128].reshape(-1, n) @ C).reshape(-1, n, m)
+            La[b : b + 128] = (Y.transpose(0, 2, 1).reshape(-1, n) @ C).reshape(
+                -1, m, m
+            )
+        return CholeskyTensor(La, tolerance=self.tolerance)
+
+    def pair_integrals(self):
+        """Return J[p, q] = (pp|qq) and K[p, q] = (pq|qp), the integrals pair states need.
+
+        Returns
+        -------
+        tuple of numpy.ndarray
+            ``(J, K)``, both of shape (n, n).
+        """
+        d = numpy.einsum("Ppp -> Pp", self.vectors)
+        return d.T @ d, numpy.einsum("Ppq, Ppq -> pq", self.vectors, self.vectors)
+
+    def to_dense(self):
+        """Return the four-index integrals (n**4 memory) as ``NBodyTensor`` in chem ordering."""
+        g = numpy.einsum(
+            "Pij, Pkl -> ijkl", self.vectors, self.vectors, optimize="greedy"
+        )
+        return NBodyTensor(elems=g, ordering="chem")
 
 
 class IntegralManager:
@@ -1623,10 +1711,9 @@ class IntegralManager:
     ----------
     one_body_integrals : numpy.ndarray
         One-body integrals in the basis, shape (n, n).
-    two_body_integrals : NBodyTensor or numpy.ndarray
-        Two-body integrals in the basis, shape (n, n, n, n), or Cholesky vectors
-        L[P, p, q] of shape (n_vectors, n, n) with g_pqrs = sum_P L_Ppq L_Prs (chem ordering),
-        which take n_vectors * n**2 instead of n**4 memory (see ``cholesky_two_body_integrals``).
+    two_body_integrals : NBodyTensor or CholeskyTensor
+        Two-body integrals in the basis, shape (n, n, n, n), or their Cholesky vectors,
+        which take n_vectors * n**2 instead of n**4 memory.
     basis_name : str, optional
         Name of the basis.
     orbital_type : str, optional
@@ -1694,9 +1781,7 @@ class IntegralManager:
         self._basis_convention = basis_convention
 
         assert len(self._one_body_integrals.shape) == 2
-        if isinstance(two_body_integrals, numpy.ndarray):
-            # density-fitting factors L[P, p, q]
-            assert two_body_integrals.ndim == 3
+        if isinstance(two_body_integrals, CholeskyTensor):
             assert two_body_integrals.shape[1:] == self._one_body_integrals.shape
         else:
             assert len(self._two_body_integrals.shape) == 4
@@ -1739,7 +1824,7 @@ class IntegralManager:
 
     def __deepcopy__(self, memo):
         """Return a deep copy that shares the Cholesky vectors (never changed in place, can be GBs)."""
-        if isinstance(self._two_body_integrals, numpy.ndarray):
+        if isinstance(self._two_body_integrals, CholeskyTensor):
             memo[id(self._two_body_integrals)] = self._two_body_integrals
         result = object.__new__(type(self))
         memo[id(self)] = result
@@ -1934,7 +2019,7 @@ class IntegralManager:
         -------
         tuple
             ``(c, h, L)``: constant term (float), one-body integrals of the active orbitals
-            (numpy.ndarray) and their Cholesky vectors L[P, p, q] with (pq|rs) = sum_P L_Ppq L_Prs.
+            (numpy.ndarray) and their two-body integrals (CholeskyTensor).
 
         Raises
         ------
@@ -1942,7 +2027,7 @@ class IntegralManager:
             If the two-body integrals are not stored as Cholesky vectors (``cholesky_tolerance``).
         """
         L = self.two_body_integrals
-        if not isinstance(L, numpy.ndarray):
+        if not isinstance(L, CholeskyTensor):
             raise TequilaException(
                 "get_cholesky_integrals: the two-body integrals are not stored as Cholesky vectors"
             )
@@ -1954,6 +2039,7 @@ class IntegralManager:
             active = list(self._active_space.active_orbitals)
         Cf = orbital_coefficients[:, frozen]
         Ca = orbital_coefficients[:, active]
+        L = L.vectors
         # Fock operator of the frozen orbitals: h + 2 J - K (matrix products, einsum would copy L)
         X = L @ Cf
         Xt = X.transpose(1, 0, 2).reshape(len(Cf), -1)
@@ -1964,16 +2050,7 @@ class IntegralManager:
         c = self.constant_term + float(
             numpy.einsum("xc, xy, yc ->", Cf, self.one_body_integrals + F, Cf)
         )
-        # in blocks of vectors, so there is no half-transformed copy of all of them;
-        # L_P is symmetric, so C^T L_P C = (L_P C)^T C: two large matrix products per block
-        n, na = L.shape[1], len(active)
-        La = numpy.empty((len(L), na, na))
-        for b in range(0, len(L), 128):
-            Y = (L[b : b + 128].reshape(-1, n) @ Ca).reshape(-1, n, na)
-            La[b : b + 128] = (Y.transpose(0, 2, 1).reshape(-1, n) @ Ca).reshape(
-                -1, na, na
-            )
-        return c, Ca.T @ F @ Ca, La
+        return c, Ca.T @ F @ Ca, self.two_body_integrals.transform(Ca)
 
     def _get_transformed_one_body_integrals(
         self, orbital_coefficients=None, verify=True
@@ -2001,15 +2078,9 @@ class IntegralManager:
             )
 
         g = self.two_body_integrals
-        if isinstance(g, numpy.ndarray):
-            # density fitting: g_ijkl = sum_P L_Pij L_Pkl, only the orbital tensor is four-index
-            L = numpy.einsum(
-                "Pxy, xi -> Piy", g, orbital_coefficients, optimize="greedy"
-            )
-            L = numpy.einsum(
-                "Piy, yj -> Pij", L, orbital_coefficients, optimize="greedy"
-            )
-            g = numpy.einsum("Pij, Pkl -> ijkl", L, L, optimize="greedy")
+        if isinstance(g, CholeskyTensor):
+            # only the tensor of the requested orbitals is four-index
+            g = g.transform(orbital_coefficients).to_dense().elems
         else:
             g = g.reorder("chem").elems
             g = numpy.einsum(

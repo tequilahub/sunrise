@@ -15,10 +15,10 @@ from tequila import BitNumbering, QubitWaveFunction, TequilaException, TequilaWa
 from .chemistry_tools import (
     CHOLESKY_AUTO_BYTES,
     CHOLESKY_AUTO_TOLERANCE,
+    CholeskyTensor,
     NBodyTensor,
     OrbitalData,
     ParametersQC,
-    cholesky_two_body_integrals,
 )
 from .qc_base import QuantumChemistryBase
 
@@ -137,7 +137,7 @@ class PySCFMixin:
                         diagonal[ao[i] : ao[i + 1], ao[j] : ao[j + 1]] = numpy.einsum(
                             "pqpq -> pq", b
                         )
-                g_ao = cholesky_two_body_integrals(
+                g_ao = CholeskyTensor.from_blocks(
                     diagonal,
                     ao,
                     lambda i, j: mol.intor(
@@ -147,14 +147,14 @@ class PySCFMixin:
                 )
                 if auto:
                     warnings.warn(
-                        f"stored Cholesky vectors ({g_ao.nbytes / 1e9:.2f} GB, tolerance "
+                        f"stored Cholesky vectors ({g_ao.vectors.nbytes / 1e9:.2f} GB, tolerance "
                         f"{cholesky_tolerance:.0e}) instead of the exact two-body integrals "
                         f"({exact_bytes / 1e9:.2f} GB); pass cholesky_tolerance=False to keep the exact ones",
                         TequilaWarning,
                     )
                 # HF with the same vectors, so it never builds the n**4 integrals either
                 mf = mf.density_fit()
-                mf.with_df._cderi = pyscf.lib.pack_tril(g_ao)
+                mf.with_df._cderi = pyscf.lib.pack_tril(g_ao.vectors)
             mf.verbose = False
             if "verbose" in kwargs:
                 mf.verbose = kwargs["verbose"]
@@ -433,7 +433,7 @@ class PySCFMixin:
 
         With Cholesky vectors (``cholesky_tolerance``) it is a density-fitted RHF object that uses them.
         """
-        cholesky = isinstance(self.integral_manager.two_body_integrals, numpy.ndarray)
+        cholesky = isinstance(self.integral_manager.two_body_integrals, CholeskyTensor)
         if cholesky:
             c, h1, L = self.integral_manager.get_cholesky_integrals()
         else:
@@ -456,7 +456,7 @@ class PySCFMixin:
         if cholesky:
             # the vectors go in as density-fitting tensor, no n**4 integrals
             hf = hf.density_fit()
-            hf.with_df._cderi = pyscf.lib.pack_tril(L)
+            hf.with_df._cderi = pyscf.lib.pack_tril(L.vectors)
         else:
             hf._eri = pyscf.ao2mo.restore(8, h2.elems, norb)
 

@@ -16,6 +16,7 @@ from tequila import TequilaException, TequilaWarning
 from sunrise.molecules import fermionic_base, hybrid_base, qubit_base
 from sunrise.molecules.qubit_base import Molecule as QubitMolecule
 from sunrise.molecules.qubit_base.chemistry_tools import (
+    CholeskyTensor,
     NBodyTensor,
     OrbitalData,
     ParametersQC,
@@ -263,7 +264,13 @@ def load_molecule(
             if "backend_data" in f
             else None
         )
-    if integrals["two_body_integrals"].ndim == 4:
+        tolerance = f["two_body_integrals"].attrs.get("cholesky_tolerance")
+    if integrals["two_body_integrals"].ndim == 3:
+        integrals["two_body_integrals"] = CholeskyTensor(
+            integrals["two_body_integrals"],
+            tolerance=None if tolerance is None else float(tolerance),
+        )
+    else:
         integrals["two_body_integrals"] = NBodyTensor(
             elems=integrals["two_body_integrals"], ordering="chem"
         )

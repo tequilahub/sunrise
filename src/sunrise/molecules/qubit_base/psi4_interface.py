@@ -21,11 +21,11 @@ from .chemistry_tools import (
     CHOLESKY_AUTO_TOLERANCE,
     ActiveSpaceData,
     Amplitudes,
+    CholeskyTensor,
     ClosedShellAmplitudes,
     NBodyTensor,
     OrbitalData,
     ParametersQC,
-    cholesky_two_body_integrals,
 )
 from .qc_base import QuantumChemistryBase
 
@@ -520,12 +520,12 @@ class Psi4Mixin:
                             ] = numpy.asarray(mints.ao_eri_shell(m, n, i, j))
                     return block
 
-                g = cholesky_two_body_integrals(
+                g = CholeskyTensor.from_blocks(
                     diagonal, offsets, eri_block, tolerance=cholesky_tolerance
                 )
                 if auto:
                     warnings.warn(
-                        f"stored Cholesky vectors ({g.nbytes / 1e9:.2f} GB, tolerance "
+                        f"stored Cholesky vectors ({g.vectors.nbytes / 1e9:.2f} GB, tolerance "
                         f"{cholesky_tolerance:.0e}) instead of the exact two-body integrals "
                         f"({exact_bytes / 1e9:.2f} GB); pass cholesky_tolerance=False to keep the exact ones",
                         TequilaWarning,

@@ -87,6 +87,7 @@ import numpy as np
 from tequila import Variable
 from tequila.objective.objective import Variables
 
+from ...molecules.qubit_base.chemistry_tools import CholeskyTensor
 from ...molecules.qubit_base.qc_base import QuantumChemistryBase
 
 
@@ -118,12 +119,10 @@ def hcb_model(mol: QuantumChemistryBase):
     c : float
         Constant (nuclear repulsion) term.
     """
-    if isinstance(mol.integral_manager.two_body_integrals, np.ndarray):
+    if isinstance(mol.integral_manager.two_body_integrals, CholeskyTensor):
         # Cholesky vectors: only J = (pp|qq) and K = (pq|qp) are formed, O(n_vectors n^2)
         c, h, L = mol.integral_manager.get_cholesky_integrals()
-        d = np.einsum("Ppp->Pp", L)
-        J = d.T @ d
-        K = np.einsum("Ppq, Ppq -> pq", L, L)
+        J, K = L.pair_integrals()
         eps = np.diag(J) + 2.0 * np.diag(h)
         U = 2.0 * (2.0 * J - K)
         hop = K.copy()

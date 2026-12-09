@@ -12,6 +12,7 @@ from tequila.optimizers.optimizer_base import OptimizerResults
 from sunrise import FCircuit, optimize_orbitals
 
 from ...expval.orbital_optimizer import OptimizeOrbitalsResult
+from ...molecules.qubit_base.chemistry_tools import CholeskyTensor
 from .decompose import decompose, make_decomposed_clusters
 from .fast_qtensor import fast_qtensor
 from .fast_rdm import fast_rdm
@@ -86,7 +87,7 @@ def run_spa(
         else:
             initial_guess = None
     if (
-        isinstance(mol.integral_manager.two_body_integrals, numpy.ndarray)
+        isinstance(mol.integral_manager.two_body_integrals, CholeskyTensor)
         and isinstance(edges, (list, tuple))
         and all(len(e) in (1, 2) for e in edges)
     ):
@@ -366,9 +367,9 @@ def _optimize_spa_orbitals(
         C = manager.orbital_coefficients.copy()
         C[:, active] = C[:, active] @ U
         c, h, L = manager.get_cholesky_integrals(orbital_coefficients=C)
+        J, Kx = L.pair_integrals()
+        L = L.vectors
         d = numpy.einsum("Ppp->Pp", L)
-        J = d.T @ d
-        Kx = numpy.einsum("Ppq, Ppq -> pq", L, L)
         eps = numpy.diag(J) + 2.0 * numpy.diag(h)
         Uhcb = 2.0 * (2.0 * J - Kx)
         numpy.fill_diagonal(Uhcb, 0.0)
