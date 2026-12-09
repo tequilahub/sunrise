@@ -307,6 +307,45 @@ def test_to_qcircuit_initial_state():
 
 
 @pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+@pytest.mark.parametrize(
+    "transformation",
+    [
+        "JordanWigner",
+        "ReorderedJordanWigner",
+        "BravyiKitaev",
+        "ReorderedBravyiKitaev",
+        "BravyiKitaevTree",
+        "ReorderedBravyiKitaevTree",
+    ],
+)
+def test_to_qcircuit_gates(transformation):
+    # every gate type gives the energy of a fermionic backend, for every qubit encoding
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    fmol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    hop = FermionOperator("2^ 4") + FermionOperator("4^ 2")
+    excitation = sun.gates.FermionicExcitation([(3, 5)], "a")
+    gates = [
+        sun.gates.UR(1, 2, "r"),
+        sun.gates.UC(1, 2, "c"),
+        excitation + sun.gates.Phase(3, 0.7),
+        excitation + sun.gates.FSwap(2, 4),
+        excitation + sun.gates.PairFSwap(1, 2),
+        excitation + sun.gates.GenericFermionicOperation(hop, "g"),
+    ]
+    variables = {"a": 0.4, "r": 0.3, "c": 0.5, "g": 0.6}
+    for U in gates:
+        expected = sun.simulate(Braket(ket=U, mol=fmol), variables, backend="spex")
+        mol = sun.Molecule(
+            geometry=geom, basis_set="sto-3g", nature="q", transformation=transformation
+        )
+        Uq = U.to_qcircuit(mol)
+        # without an initial state the fermionic backends start from Hartree-Fock
+        Uq = mol.prepare_reference() + Uq
+        E = tq.ExpectationValue(H=mol.make_hamiltonian(), U=Uq)
+        assert isclose(tq.simulate(E, variables), expected), U
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
 def test_givens_circuit_signed_permutation():
     # swapping orbitals 0 and 3 needs rotations by pi/2 and a phase of pi on orbital 3
     geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"

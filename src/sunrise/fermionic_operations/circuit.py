@@ -805,8 +805,8 @@ class FCircuit:
                         TequilaWarning,
                     )
                 elif states:
-                    # TODO: the X gates and the Phase targets below assume up-then-down qubits, wrong for
-                    # tequila molecules with interleaved qubits (use molecule.transformation.up/down)
+                    # TODO: X gates only prepare the state in Jordan-Wigner, not in other encodings such as
+                    # Bravyi-Kitaev: use molecule.prepare_reference(state=occupations) instead
                     res += X(target=[q for q, b in enumerate(states[0].array) if b])
             for gate in U.gates:
                 if gate.indices is None:
