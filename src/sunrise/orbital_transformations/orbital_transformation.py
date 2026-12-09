@@ -209,17 +209,20 @@ def transform(
     orbital_type : str, optional
         Label shown when printing the molecule.
     **kwargs
-        ``core`` and ``active`` (list of int, indices in the active space, see
-        ``print_basis_info``) override the automatic choice. Default: the core is the frozen
-        orbitals of ``original`` and the active orbitals of ``modified`` are those matching the
-        active space of ``original`` (``get_active``). ``core`` holds active orbitals of
-        ``original`` to freeze too; the other active orbitals are matched in ``modified``.
-        ``active`` holds active orbitals of the default result, i.e. of this function called
-        without ``core`` and ``active``; with only ``active``, the core is chosen from
-        ``original`` (``get_core``). Without a frozen core the active space is the full space,
-        so the indices are those of the full orbital list. ``unfreeze`` (list of int, indices in
-        the full orbital list) moves frozen orbitals of ``original`` into its active space first,
-        so the frozen core can also shrink.
+        ``frozen``, ``core`` and ``active`` (list of int, indices in the active space, see
+        ``print_basis_info``) override the automatic choice. Default: the frozen orbitals of
+        ``original`` stay frozen and the active orbitals of ``modified`` are those matching
+        the active space of ``original`` (``get_active``). ``frozen`` and ``core`` hold
+        active orbitals of ``original`` to take out too; the other active orbitals are
+        matched in ``modified``. ``core`` orbitals are doubly occupied (one that is empty in
+        Hartree-Fock takes the electrons of the highest occupied active orbital), ``frozen``
+        ones are occupied as in Hartree-Fock (virtual ones are dropped). ``active`` holds
+        active orbitals of the default result, i.e. of this function called without
+        ``frozen``, ``core`` and ``active``; with only ``active``, the orbitals taken out
+        are chosen from ``original`` (``get_core``). Without a frozen core the active space
+        is the full space, so the indices are those of the full orbital list. ``unfreeze``
+        (list of int, indices in the full orbital list) moves frozen orbitals of
+        ``original`` into its active space first, so the frozen core can also shrink.
 
     Returns
     -------
@@ -239,23 +242,28 @@ def transform(
     core = kwargs.pop("core", None)
     # unfreeze: total indices of frozen orbitals of original that join its active space
     unfreeze = kwargs.pop("unfreeze", [])
-    frozen = [i.idx_total for i in original.integral_manager.orbitals if i.idx is None]
-    assert all(i in frozen for i in unfreeze), f"unfreeze {unfreeze} not in {frozen}"
-    frozen = [i for i in frozen if i not in unfreeze]
+    fixed = [i.idx_total for i in original.integral_manager.orbitals if i.idx is None]
+    assert all(i in fixed for i in unfreeze), f"unfreeze {unfreeze} not in {fixed}"
+    fixed = [i for i in fixed if i not in unfreeze]
     act_tot = [
         i.idx_total
         for i in original.integral_manager.orbitals
-        if i.idx_total not in frozen
+        if i.idx_total not in fixed
     ]
-    # core: active-space indices of original, on top of its frozen orbitals;
-    # active: active-space indices of the default result (core and active not given)
-    if core is not None:
-        core = frozen + [act_tot[i] for i in core]
+    # frozen and core: active-space indices of original taken out of the active space, on
+    # top of its frozen orbitals; core ones are doubly occupied, frozen ones as in Hartree-Fock.
+    # From here on `core` holds all orbitals taken out, `occupied` the core ones.
+    # active: active-space indices of the default result (no frozen, core and active given)
+    frozen = kwargs.pop("frozen", None)
+    occupied = []
+    if core is not None or frozen is not None:
+        occupied = [act_tot[i] for i in core or []]
+        core = fixed + [act_tot[i] for i in frozen or []] + occupied
     if active is not None:
         default_active = get_active(c_orig, d_orig, s, act_tot)
         active = [default_active[i] for i in active]
     if active is None and core is None:
-        core = frozen
+        core = fixed
         active = get_active(c_orig, d_orig, s, act_tot)
     elif active is None and core is not None:
         # core given: match in modified the complement of core in original
@@ -287,6 +295,13 @@ def transform(
     occ = [i.idx_total for i in original.integral_manager.reference_orbitals]
     ref = [i for i in core if i in occ]
     ref.extend([i for i in range(n_basis) if i not in core][: len(occ) - len(ref)])
+    if occupied:
+        # core orbitals empty in Hartree-Fock take their electrons from the highest active ones
+        ref = sorted(set(ref) | set(occupied))
+        extra = len(ref) - len(occ)
+        drop = [i for i in ref if i not in core][::-1][:extra]
+        ref = [i for i in ref if i not in drop]
+        assert len(drop) == extra, "more core orbitals than electron pairs"
     integral_manager = modified.initialize_integral_manager(
         one_body_integrals=original.integral_manager.one_body_integrals,
         two_body_integrals=original.integral_manager.two_body_integrals,

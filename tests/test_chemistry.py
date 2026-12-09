@@ -1266,7 +1266,7 @@ def test_native_active_space(system, core):
     condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
 )
 def test_native_active_space_frozen_core():
-    # core and active are indices in the active space: no frozen_core=False molecule needed
+    # frozen, core and active are indices in the active space: no frozen_core=False molecule needed
     geometry = "H 0.0 0.0 0.0\nBe 0.0 0.0 1.3\nH 0.0 0.0 2.6"
     fc = sun.Molecule(geometry=geometry, units="angstrom", basis_set="sto-3g")
     full = sun.Molecule(
@@ -1300,6 +1300,16 @@ def test_native_active_space_frozen_core():
             old.integral_manager.orbital_coefficients,
         )
         assert numpy.isclose(new.compute_energy("fci"), old.compute_energy("fci"))
+    # orbital 3 of the active space (4 in total) is virtual in Hartree-Fock:
+    # frozen drops it, core keeps it doubly occupied and takes two active electrons
+    dropped = fc.use_native_orbitals(frozen=[3])
+    occupied = fc.use_native_orbitals(core=[3])
+    for mol in (dropped, occupied):
+        frozen = [o.idx_total for o in mol.integral_manager.orbitals if o.idx is None]
+        assert frozen == [0, 4]
+    assert dropped.n_electrons == 4
+    assert occupied.n_electrons == 2
+    assert 4 in [o.idx_total for o in occupied.integral_manager.reference_orbitals]
 
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")

@@ -86,7 +86,7 @@ def generate_CLPO_molecule_edges(
         supported.
         ``spin_average``: True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff`` (PySCF), or of
         a UHF Psi4 wavefunction, from the spin-averaged density; False (default) raises for UHF orbitals.
-        With ``use_active``, ``core``, ``active`` (indices in the active space) and ``unfreeze`` are passed
+        With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
     Returns
@@ -191,7 +191,7 @@ def generate_HAO_molecule(
         supported.
         ``spin_average``: True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff`` (PySCF), or of
         a UHF Psi4 wavefunction, from the spin-averaged density; False (default) raises for UHF orbitals.
-        With ``use_active``, ``core``, ``active`` (indices in the active space) and ``unfreeze`` are passed
+        With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
     Returns
@@ -362,7 +362,7 @@ def generate_CLPO_molecule(
         supported.
         ``spin_average``: True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff`` (PySCF), or of
         a UHF Psi4 wavefunction, from the spin-averaged density; False (default) raises for UHF orbitals.
-        With ``use_active``, ``core``, ``active`` (indices in the active space) and ``unfreeze`` are passed
+        With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
     Returns

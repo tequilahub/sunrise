@@ -38,7 +38,7 @@ The **native orbitals** are the atomic basis functions, symmetrically (Löwdin) 
 
 | Function | Returns |
 |---|---|
-| `generate_loewdin_molecule(mol, core=None, active=None)` | molecule in native basis, of the same nature as `mol` |
+| `generate_loewdin_molecule(mol, core=None, frozen=None, active=None)` | molecule in native basis, of the same nature as `mol` |
 | `get_native_coefficients(integral_manager)` | coefficients of the native orbitals, $S^{-1/2}$ |
 | `transform_to_native_orbitals(integral_manager)` | nothing, puts the native orbitals into the integral manager (no core or active space) |
 
@@ -47,10 +47,11 @@ mol = sun.Molecule(geometry="H 0 0 0\nHe 0 0 1.5\nH 0 0 3.0", basis_set="sto-3g"
 mol = mol.use_native_orbitals(core=[0])  # active: the 1s orbitals of the two H
 ```
 
-`core` and `active` are indices in the active space, so a frozen core needs no extra molecule: `core` freezes active
-orbitals of `mol` too, `active` picks orbitals of the default `mol.use_native_orbitals()` (look at them with
-`print_basis_info` or a plot). `unfreeze` takes frozen orbitals (index in the full list) back into the active space
-first. The same holds for `use_CLPO_orbitals` and `use_HAO_orbitals`.
+`frozen`, `core` and `active` are indices in the active space, so a frozen core needs no extra molecule: `frozen`
+and `core` take active orbitals of `mol` out too (`core` ones doubly occupied, `frozen` ones occupied as in
+Hartree-Fock, so virtual ones are dropped), `active` picks orbitals of the default `mol.use_native_orbitals()`
+(look at them with `print_basis_info` or a plot). `unfreeze` takes frozen orbitals (index in the full list) back
+into the active space first. The same holds for `use_CLPO_orbitals` and `use_HAO_orbitals`.
 
 ```python
 mol = sun.Molecule(
