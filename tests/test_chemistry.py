@@ -1783,10 +1783,11 @@ def test_hao_molecule_edges_pyscf():
     hao, edges = sun.CLPO.generate_HAO_molecule_edges(mol)
     assert edges == [(0, 2), (1, 3)]
     ref = sun.CLPO.generate_HAO_molecule(mol)
-    assert numpy.allclose(
-        hao.integral_manager.orbital_coefficients,
-        ref.integral_manager.orbital_coefficients,
-    )
+    # same orbitals up to order and sign: the two Be hybrids are equivalent, and two HF runs
+    # (multithreaded BLAS) can swap them, so each orbital must match one of the other set
+    c, c_ref = (m.integral_manager.orbital_coefficients for m in (hao, ref))
+    overlap = abs(c.T @ mol.integral_manager.overlap_integrals @ c_ref)
+    assert numpy.allclose(overlap.max(axis=1), 1.0, atol=1.0e-4)
     _, edges = mol.use_HAO_orbitals_and_edges()
     assert edges == [(0, 2), (1, 3)]
 
