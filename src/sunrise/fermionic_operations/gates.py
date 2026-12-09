@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import numbers
 import typing
-from math import pi
 
 from numpy import ndarray
 from tequila.objective.objective import FixedVariable, Variable
@@ -182,9 +181,9 @@ def FSwap(i: int, j: int, reordered: bool = False) -> FCircuit:
     r"""Create a fermionic SWAP of the spin orbitals ``i`` and ``j``.
 
     It applies :math:`1 + a^\dagger_i a_j + a^\dagger_j a_i - n_i - n_j`: the occupations of
-    ``i`` and ``j`` are exchanged, with a sign -1 if both are occupied. It is built as
+    ``i`` and ``j`` are exchanged, with a sign -1 if both are occupied. It acts as
     ``FermionicExcitation([(i, j)], pi)``, a rotation of the two orbitals by 90 degrees, followed
-    by ``Phase(i, 2 * pi)``, which fixes the sign.
+    by ``Phase(i, 2 * pi)``, which fixes the sign. It is drawn as a cross in the spin triangle (up or down) of both ends.
 
     Parameters
     ----------
@@ -213,7 +212,7 @@ def FSwap(i: int, j: int, reordered: bool = False) -> FCircuit:
     """
     if i == j:
         return FCircuit()
-    return FermionicExcitation([(i, j)], pi, reordered) + Phase(i, 2 * pi, reordered)
+    return FCircuit.wrap_gate(FSwapImpl(i, j, reordered))
 
 
 def PairFSwap(i: int, j: int) -> FCircuit:

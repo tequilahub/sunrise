@@ -306,6 +306,27 @@ def test_to_qcircuit_initial_state():
         assert wfn.isclose(tq.QubitWaveFunction.from_string(f"1.0|{occupied}>"))
 
 
+def test_to_qcircuit_tequila_molecule():
+    # a tequila molecule keeps its qubit ordering: the initial state and the phases follow it
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    U = sun.FCircuit(initial_state="1.0|10101100>")  # not Hartree-Fock
+    U += sun.gates.FermionicExcitation([(0, 6)], "a") + sun.gates.Phase(6, 0.7)
+    U += sun.gates.FSwap(2, 6) + sun.gates.GenericFermionicOperation(
+        FermionOperator("3^ 5") + FermionOperator("5^ 3"), "g"
+    )
+    variables = {"a": 0.4, "g": 0.3}
+    energies = []
+    for transformation in ["JordanWigner", "ReorderedJordanWigner"]:
+        mol = tq.Molecule(
+            geometry=geom, basis_set="sto-3g", transformation=transformation
+        )
+        H = mol.make_hamiltonian()
+        energies.append(
+            tq.simulate(tq.ExpectationValue(H=H, U=U.to_qcircuit(mol)), variables)
+        )
+    assert isclose(*energies)
+
+
 @pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
 def test_givens_circuit_signed_permutation():
     # swapping orbitals 0 and 3 needs rotations by pi/2 and a phase of pi on orbital 3

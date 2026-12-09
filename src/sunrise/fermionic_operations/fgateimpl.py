@@ -566,6 +566,48 @@ class PhaseImpl(FGateImpl):
         return result
 
 
+class FSwapImpl(FGateImpl):
+    r"""Fermionic SWAP of the spin orbitals ``i`` and ``j``, see ``FSwap``.
+
+    It is the excitation ``(i, j)`` at angle :math:`\pi` followed by :math:`e^{-i \pi n_i}`,
+    stored as two :math:`e^{-i \frac{\pi}{2} n_i}` so that all three terms share the angle :math:`\pi`.
+
+    Parameters
+    ----------
+    i, j : int
+        Spin-orbital indices.
+    reordered : bool, optional
+        True if ``i`` and ``j`` use up-then-down ordering. Default is False.
+    """
+
+    def __init__(self, i: int, j: int, reordered: bool = False):
+        super().__init__([[(i, j)], [(i, i)], [(i, i)]], pi, reordered)
+        self._name = "FSwap"
+
+    def verify(self):
+        """Nothing to check, the indices are built by ``__init__``."""
+
+    def __str__(self):
+        return f"{self.name}(targets = {self.indices[0][0]})"
+
+    def _render(self, state, style, show_spatial_orbitals=True):
+        norb = state.n_orbitals
+
+        def spatial_of(q):
+            if not show_spatial_orbitals:
+                return q
+            return (q if q < norb else q - norb) if self.reordered else (q // 2)
+
+        def spin_of(q):
+            return (0 if q < norb else 1) if self.reordered else (q % 2)
+
+        # a cross in the spin triangle of each end, as the excitations mark their spins
+        return "".join(
+            f" a{spatial_of(q)} P:fill=white:shape={SPIN_SHAPES[spin_of(q)]} $\\times$ "
+            for q in self._indices[0][0]
+        )
+
+
 class GenericFermionicOperationImpl(FGateImpl):
     r"""Gate :math:`e^{-i \frac{\theta}{2} G}` with a custom fermionic generator :math:`G`.
 
@@ -611,6 +653,20 @@ class GenericFermionicOperationImpl(FGateImpl):
     def generators(self) -> list[FermionOperator]:
         """list of openfermion.FermionOperator : the generator, as one-element list."""
         return [self._generator]
+
+    def _render(self, state, style, show_spatial_orbitals=True):
+        norb = state.n_orbitals
+
+        def spatial_of(q):
+            if not show_spatial_orbitals:
+                return q
+            return (q if q < norb else q - norb) if self.reordered else (q // 2)
+
+        gcol, tcol = self.render_angle(
+            style, style.primary.gate_color, style.primary.text_color
+        )
+        wires = "".join(f" a{w} " for w in sorted({spatial_of(q) for q in self.qubits}))
+        return wires + f" G:fill={gcol} \\textcolor{{{tcol.name}}}{{$\\mathcal{{F}}$}} "
 
     def verify(self):
         """Check that the generator is Hermitian, conserves the spin and its terms commute."""
