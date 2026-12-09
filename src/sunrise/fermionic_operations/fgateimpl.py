@@ -613,8 +613,11 @@ class GenericFermionicOperationImpl(FGateImpl):
 
     Parameters
     ----------
-    generator : openfermion.FermionOperator
+    generator : openfermion.FermionOperator or list
         Generator :math:`G` on spin orbitals, interleaved (even up, odd down) unless ``reordered``.
+        A list ``[[c, [p_1, .., p_k, q_1, .., q_k]], ...]`` stands for the sum of the terms
+        :math:`c\, a^\dagger_{p_1} \cdots a^\dagger_{p_k} a_{q_1} \cdots a_{q_k}`; a term can
+        also be an openfermion string such as ``"2^ 0"``.
     variables : str or float or tq.Variable, optional
         Angle :math:`\theta`.
     reordered : bool, optional
@@ -630,8 +633,8 @@ class GenericFermionicOperationImpl(FGateImpl):
     :math:`G` must be Hermitian, conserve the number of up and of down electrons, and its terms,
     each paired with its Hermitian conjugate, must commute with each other. The gate is then the
     product of the exponentials of the terms, which is how the backends apply it. tcc does not
-    run the gate. Gradients of the angle are not supported, the shift rule of the excitations
-    does not hold for a generic :math:`G`.
+    run the gate. Gradients take the shift rule of the excitations for each term with its
+    conjugate, :math:`c T + c^* T^\dagger`, whose eigenvalues are :math:`0, \pm |c|`.
     """
 
     def __init__(
@@ -644,6 +647,20 @@ class GenericFermionicOperationImpl(FGateImpl):
         | None = None,
         reordered: bool = False,
     ):
+        if not isinstance(generator, FermionOperator):
+            # the first half of the modes are created, the second half annihilated
+            generator = sum(
+                (
+                    FermionOperator(
+                        m
+                        if isinstance(m, str)
+                        else tuple((p, int(n < len(m) // 2)) for n, p in enumerate(m)),
+                        c,
+                    )
+                    for c, m in generator
+                ),
+                FermionOperator(),
+            )
         self._generator = normal_ordered(generator)
         self._generator.compress()
         super().__init__(None, variables, reordered)

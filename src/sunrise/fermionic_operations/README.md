@@ -39,6 +39,8 @@ from openfermion import FermionOperator
 
 G = FermionOperator("0^ 2") + FermionOperator("2^ 0")
 U += gates.GenericFermionicOperation(G, "f")  # exp(-i f/2 G)
+# the same without openfermion: [coefficient, [created modes, annihilated modes]]
+U += gates.GenericFermionicOperation([[1.0, [0, 2]], [1.0, [2, 0]]], "f")
 ```
 
 Orbital rotations can be compiled into Givens-rotation networks (`givens_rotations.py`), following [Kivlichan et al., PRL 2018](https://doi.org/10.1103/PhysRevLett.120.110501).

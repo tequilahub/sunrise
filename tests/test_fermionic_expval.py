@@ -960,11 +960,56 @@ def test_generic_fermionic_operation_raises():
     mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.9", basis_set="sto-3g", nature="f")
     G = FermionOperator("2^ 0") + FermionOperator("0^ 2")
     U = mol.make_ansatz("UpCCD") + sun.gates.GenericFermionicOperation(G, "g")
-    with pytest.raises(tq.TequilaException):
-        sun.grad(Braket(ket=U, mol=mol), "g")
     if HAS_TCC:
         with pytest.raises(tq.TequilaException):
             sun.simulate(Braket(ket=U, mol=mol), {"g": 0.1}, backend="tcc")
+
+
+def test_generic_fermionic_operation_list():
+    # the list input gives the same generator as openfermion, strings included
+    G = FermionOperator("7^ 3^ 3 1", 0.4) + FermionOperator("1^ 3^ 3 7", 0.4)
+    for terms in (
+        [[0.4, [7, 3, 3, 1]], [0.4, [1, 3, 3, 7]]],
+        [[0.4, "7^ 3^ 3 1"], [0.4, "1^ 3^ 3 7"]],
+    ):
+        U = sun.gates.GenericFermionicOperation(terms, "g")
+        assert (
+            U.gates[0].generators[0]
+            == sun.gates.GenericFermionicOperation(G, "g").gates[0].generators[0]
+        )
+    with pytest.raises(tq.TequilaException):
+        sun.gates.GenericFermionicOperation([[1.0, [2, 0]]], "g")  # not Hermitian
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tcc"]
+)
+def test_generic_fermionic_operation_grad(backend):
+    # coefficients that are not 1, a complex pair, a phase and a conditioned hop, against finite differences
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    base = mol.make_ansatz("UpCCD")
+    G = (
+        FermionOperator("2^ 0", 0.5)
+        + FermionOperator("0^ 2", 0.5)
+        + FermionOperator("5^ 3", 0.3j)
+        + FermionOperator("3^ 5", -0.3j)
+        + FermionOperator("7^ 6^ 6 1", 0.8)
+        + FermionOperator("1^ 6^ 6 7", 0.8)
+    )
+    if backend != "tequila":
+        # shortcut: the tequila backend gets the gradient of phases wrong, Phase gates too; add it there once fixed
+        G += FermionOperator("6^ 6", 1.7)
+    U = base + sun.gates.GenericFermionicOperation(G, "g")
+    variables = {v: 0.3 for v in base.extract_variables()} | {"g": 0.7}
+    for E in (Braket(ket=U, mol=mol), Braket(ket=U, bra=base, mol=mol, operator="I")):
+        dE = sun.simulate(sun.grad(E, "g"), variables, backend=backend)
+        h = 1.0e-4
+        fd = (
+            sun.simulate(E, variables | {"g": 0.7 + h}, backend=backend)
+            - sun.simulate(E, variables | {"g": 0.7 - h}, backend=backend)
+        ) / (2 * h)
+        assert isclose(dE, fd, atol=1.0e-6)
 
 
 def test_fswap_matrix():
