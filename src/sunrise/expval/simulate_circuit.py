@@ -67,7 +67,8 @@ def simulate_fcircuit(
         Passed on to the simulator. For tequila backends, one of ``mol``,
         ``molecule``, ``transformation`` or ``n_orb`` is needed to map the circuit
         to qubits; if none is given, the number of orbitals is guessed.
-        ``samples`` and ``noise`` are used to pick the backend if none is given.
+        ``samples``, ``noise`` and ``device`` are used to pick the backend if none is given;
+        noise and devices need a tequila backend.
         With ``samples`` the measured counts are returned instead of the wavefunction,
         and ``initial_state`` replaces the stored initial state of ``U`` for this call.
 
@@ -79,7 +80,8 @@ def simulate_fcircuit(
     Raises
     ------
     TequilaException
-        If variables are missing, or the backend is unknown or not installed.
+        If variables are missing, the backend is unknown or not installed, or a
+        fermionic backend is given noise or a device.
     """
     if variables is None:
         variables = {}
@@ -101,11 +103,22 @@ def simulate_fcircuit(
             f"You called simulate for a parametrized type but forgot to pass down the variables: {U.extract_variables()}"
         )
     if backend is None:
-        backend = pick_backend(samples=kwargs.get("samples"), noise=kwargs.get("noise"))
+        backend = pick_backend(
+            samples=kwargs.get("samples"),
+            noise=kwargs.get("noise"),
+            device=kwargs.get("device"),
+        )
     backend = backend.strip().lower()
     # the fermionic simulators first: tequila also has a (qubit) backend named spex, reachable as tequila-spex
     if backend in SUPPORTED_FERMIONIC_CIRCUIT_SIMULATOR:
         if backend in INSTALLED_FERMIONIC_CIRCUIT_SIMULATOR:
+            if (
+                kwargs.pop("noise", None) is not None
+                or kwargs.pop("device", None) is not None
+            ):
+                raise TequilaException(
+                    f"Fermionic backend {backend} does not support noise or devices, use the tequila backend"
+                )
             simulator = INSTALLED_FERMIONIC_CIRCUIT_SIMULATOR[backend]
             samples = kwargs.pop("samples", None)
             if backend == "ffsim":

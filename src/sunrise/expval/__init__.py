@@ -13,6 +13,7 @@ from tequila import ExpectationValue as tq_ExpectationValue
 from tequila import Fidelity as tq_Fidelity
 from tequila import Objective, QCircuit, QTensor, TequilaException
 from tequila.objective.objective import identity
+from tequila.simulators.simulator_api import INSTALLED_NOISE_SAMPLERS
 
 from sunrise.fermionic_operations.circuit import FCircuit
 from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
@@ -22,6 +23,8 @@ from .fermionic_braket import FermBraketImpl
 # in order of preference when no backend is chosen: spex is sunrise's own simulator
 SUPPORTED_FERMIONIC_BACKENDS = ["spex", "tcc", "fqe", "ffsim", "tequila"]
 INSTALLED_FERMIONIC_BACKENDS = {}
+# tequila qubit simulators that apply noise, in order of preference (qulacs > 0.5 drops it)
+NOISE_SIMULATORS = ["qiskit", "cirq", "pyquil", "qibo"]
 
 try:
     from .tcc.tcc_expval import TCCBraket
@@ -95,7 +98,15 @@ def pick_backend(
     ------
     TequilaException
         If no backend is installed, the requested one is unknown, not installed,
-        or cannot handle noise or devices.
+        or cannot handle noise or devices, or if noise is given and no tequila
+        simulator in ``NOISE_SIMULATORS`` is installed.
+
+    Notes
+    -----
+    Noise models and devices act on qubit gates, while the fermionic backends apply
+    whole fermionic excitations. Noisy and device simulations therefore map the
+    FCircuit to a qubit circuit and run on a tequila simulator from ``NOISE_SIMULATORS``
+    (qiskit with qiskit-aer first); tequila drops the noise for qulacs newer than 0.5.
 
     Examples
     --------
@@ -105,9 +116,15 @@ def pick_backend(
     if len(INSTALLED_FERMIONIC_BACKENDS) == 0:
         raise TequilaException("No fermionic backends installed on your system")
 
-    # noise models and devices act on qubit gates
-    # TODO: noise and devices for the fermionic backends, they apply whole fermionic excitations
+    # noise models and devices act on qubit gates, the fermionic backends apply whole excitations
     needs_tequila = noise is not None or device is not None
+    if noise is not None and not any(
+        b in INSTALLED_NOISE_SAMPLERS for b in NOISE_SIMULATORS
+    ):
+        raise TequilaException(
+            "Noise needs a tequila simulator that supports it: pip install qiskit-aer "
+            f"(or one of {NOISE_SIMULATORS}, see tq.show_available_simulators())"
+        )
 
     if backend is None:
         if needs_tequila:

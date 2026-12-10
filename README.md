@@ -49,6 +49,9 @@ pip install -e .
 
 `sun.show_available_modules()` lists the installed ones.
 
+Noisy and device simulations are optional too: they need a tequila qubit simulator with noise, e.g.
+`pip install qiskit-aer`, see [expval](src/sunrise/expval).
+
 ## MEAO orbitals
 `use_MEAO_orbitals` needs the [MEAO](https://github.com/schilling-group/MEAO) package, which is not installed with sunrise:
 ```bash
