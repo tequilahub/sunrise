@@ -80,14 +80,30 @@ def generate_loewdin_molecule(
     inplace : bool, optional
         Update ``mol`` instead of returning a new one. Default is False.
     core : list of int, optional
-        Core orbitals (frozen, doubly occupied), given in the currently used orbitals of the molecule
-        (see ``print_basis_info``). Default is inherited from the active space of the integral manager.
-        If given, the active native orbitals are chosen by their smallest overlap with the core orbitals.
+        Core orbitals, taken out of the active space and doubly occupied, on top of the frozen
+        orbitals of the molecule. Given as indices in its active space (see ``print_basis_info``).
+        The electron count is kept: a core orbital that is empty in Hartree-Fock takes the electrons
+        of the highest occupied active orbital. Default is the frozen orbitals of the molecule.
+    frozen : list of int, optional
+        Keyword argument. Orbitals taken out of the active space, like ``core``, but occupied as in
+        Hartree-Fock: occupied ones stay doubly occupied, virtual ones stay frozen but empty. If
+        ``frozen`` or ``core`` is given, the active native orbitals are chosen by their smallest
+        overlap with the orbitals taken out. An orbital given in both ``frozen`` and ``core`` is
+        core.
     active : list of int, optional
-        Keyword argument. Active orbitals in the native orbital basis. Default is all orbitals, or the
-        ``N-len(core)`` orbitals with smallest overlap with ``core`` if ``core`` is given. For H, He, H,
-        ``active=[0, 1, 2]`` selects the three atomic 1s orbitals; with ``core=[0]`` and no ``active``,
-        ``active=[0, 2]`` is selected, since the He 1s orbital overlaps most with the lowest HF orbital.
+        Keyword argument. Active orbitals, given as indices in the active space of the default
+        native molecule (``use_native_orbitals()`` without ``frozen``, ``core`` and ``active``), so
+        they can be picked from its ``print_basis_info`` or orbital plots. Default is all of them,
+        or the orbitals with smallest overlap with ``frozen`` and ``core`` if given; with only
+        ``active`` the orbitals taken out are chosen among all orbitals and occupied as in Hartree-
+        Fock. Without a frozen core these are the indices of the full native basis: for H, He, H,
+        ``active=[0, 1, 2]`` selects the three atomic 1s orbitals; with ``core=[0]`` and no
+        ``active``, ``active=[0, 2]`` is selected, since the He 1s orbital overlaps most with the
+        lowest HF orbital.
+    unfreeze : list of int, optional
+        Keyword argument. Frozen orbitals of the molecule, given by their index in the full orbital
+        list, that join its active space before ``frozen``, ``core`` and ``active`` are applied, so
+        the active- space indices count them too. Default is none.
     reference_orbitals : list of int, optional
         Keyword argument. Doubly occupied orbitals, ``N//2`` entries (N = total number of electrons).
         Sets the number of electrons in the active space.
@@ -113,45 +129,61 @@ def generate_loewdin_molecule(
     s = mol.integral_manager.overlap_integrals.copy()
     d = get_native_coefficients(mol.integral_manager)
 
-    active = None
-    if not mol.integral_manager.active_space_is_trivial() and core is None:
-        core = [i.idx_total for i in mol.integral_manager.orbitals if i.idx is None]
+    # unfreeze: total indices of frozen orbitals of mol that join its active space
+    unfreeze = kwargs.pop("unfreeze", [])
+    fixed = [i.idx_total for i in mol.integral_manager.orbitals if i.idx is None]
+    assert all(i in fixed for i in unfreeze), f"unfreeze {unfreeze} not in {fixed}"
+    fixed = [i for i in fixed if i not in unfreeze]
+    act_tot = [
+        i.idx_total for i in mol.integral_manager.orbitals if i.idx_total not in fixed
+    ]
+    # frozen and core: active-space indices of mol taken out of the active space, on top
+    # of its frozen orbitals; core ones are doubly occupied, frozen ones as in Hartree-Fock.
+    # From here on `core` holds all orbitals taken out, `occupied` the core ones.
+    frozen = kwargs.pop("frozen", None)
+    occupied = []
+    if core is not None or frozen is not None:
+        if isinstance(core, int):
+            core = [core]
+        # any order, repeats removed; an orbital in both frozen and core is core
+        core = sorted(set(core or []))
+        frozen = sorted(set(frozen or []) - set(core))
+        occupied = [act_tot[i] for i in core]
+        core = sorted(fixed + [act_tot[i] for i in frozen] + occupied)
     if "active" in kwargs:
-        active = kwargs["active"]
-        kwargs.pop("active")
+        # active-space indices of the default native molecule (core and active not given)
+        default_active = get_active(c, d, s, act_tot)
+        active = [default_active[i] for i in sorted(set(kwargs.pop("active")))]
         if core is None:
             core = get_core(c, d, s, active)
     else:
-        if active is None:
-            if core is None:
-                core = []
-                active = [i for i in range(len(mol.integral_manager.orbitals))]
-            else:
-                if isinstance(core, int):
-                    core = [core]
-                active = get_active(
-                    c,
-                    d,
-                    s,
-                    [
-                        i
-                        for i in range(len(mol.integral_manager.orbitals))
-                        if i not in core
-                    ],
-                )
+        if core is None:
+            core = fixed
+        active = get_active(
+            c,
+            d,
+            s,
+            [i for i in range(len(mol.integral_manager.orbitals)) if i not in core],
+        )
     assert len(active) + len(core) == len(mol.integral_manager.orbitals)
     reference_orbitals = [i.idx_total for i in mol.integral_manager.reference_orbitals]
+    if occupied:
+        # core orbitals empty in Hartree-Fock take their electrons from the highest active ones
+        reference_orbitals = sorted(set(reference_orbitals) | set(occupied))
+        extra = len(reference_orbitals) - mol.parameters.total_n_electrons // 2
+        drop = [i for i in reference_orbitals if i not in core][::-1][:extra]
+        reference_orbitals = [i for i in reference_orbitals if i not in drop]
+        assert len(drop) == extra, "more core orbitals than electron pairs"
     if "reference_orbitals" in kwargs:
         given = kwargs.pop("reference_orbitals")
         assert len(given) == mol.parameters.total_n_electrons // 2, (
             f"Number of  provided reference_orbitals incorrect. Expected {mol.parameters.total_n_electrons // 2}, received {len(given)}"
         )
-        # kept from FermionicBase.use_native_orbitals, which ignored it for a new molecule with core orbitals
-        if inplace or not is_fermionic:
-            reference_orbitals = given
+        reference_orbitals = given
     to_active = [i for i in range(len(mol.integral_manager.orbitals)) if i not in core]
     to_active = {active[i]: to_active[i] for i in range(len(active))}
-    if len(core):
+    # with unfreeze the active space changes even without core, so it is rebuilt here
+    if len(core) or unfreeze:
         # keep the core orbitals at their own indices (`core` is passed as
         # frozen_idx below) and only replace the active columns
         c_combined = c.copy()
@@ -205,6 +237,7 @@ def generate_loewdin_molecule(
             return FermionicBase(
                 parameters=parameters,
                 integral_manager=integral_manager,
+                fermionic_backend=mol.fermionic_backend,
                 active_orbitals=[*to_active.values()],
             )
         return QuantumChemistryBase(
