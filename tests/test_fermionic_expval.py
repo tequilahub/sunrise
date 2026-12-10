@@ -945,6 +945,18 @@ def test_generic_fermionic_operation(backend):
         sun.simulate(E, variables, backend=backend),
         sun.simulate(E, variables, backend="tequila"),
     )
+    # two commuting three-body pairs: fqe's time_evolve of their sum was off by 5e-5
+    G = (
+        FermionOperator("6^ 3^ 2^ 2 3 0", 0.6)
+        + FermionOperator("0^ 3^ 2^ 2 3 6", 0.6)
+        + FermionOperator("7^ 5^ 4^ 4 5 1", 0.4)
+        + FermionOperator("1^ 5^ 4^ 4 5 7", 0.4)
+    )
+    E = Braket(ket=base + sun.gates.GenericFermionicOperation(G, "g"), mol=mol)
+    assert isclose(
+        sun.simulate(E, variables, backend=backend),
+        sun.simulate(E, variables, backend="tequila"),
+    )
 
 
 def test_generic_fermionic_operation_raises():

@@ -12,6 +12,7 @@ import tequila as tq
 from fqe.hamiltonians.diagonal_coulomb import DiagonalCoulomb
 from fqe.hamiltonians.sparse_hamiltonian import SparseHamiltonian
 from numpy import ndarray
+from openfermion import hermitian_conjugated
 from tequila import BitNumbering, QubitHamiltonian, QubitWaveFunction, TequilaException
 from tequila.hamiltonian.paulis import from_string
 
@@ -213,10 +214,15 @@ class FQEBraKet:
         internal_variables = tq.format_variable_dictionary(internal_variables)
 
         # each gate is prod_k exp(-i*theta/2*G_k), fqe's time_evolve(t, G) applies exp(-i*t*G)
+        # fqe evolves a sum of three-body terms wrongly, so each term T of G_k (they commute) is
+        # applied as exp(-i*theta/4*(T + T^dagger)): twice for a pair T, T^dagger, once for T = T^dagger
         ket_t = deepcopy(self.ket_wfn)
         for angle, generators in self.ket_generator:
             for G in generators:
-                ket_t = ket_t.time_evolve(0.5 * angle(internal_variables), G)
+                for T in G.get_operators():
+                    ket_t = ket_t.time_evolve(
+                        0.25 * angle(internal_variables), T + hermitian_conjugated(T)
+                    )
 
         if self.is_diagonal:
             bra_t = None
@@ -224,7 +230,11 @@ class FQEBraKet:
             bra_t = deepcopy(self.bra_wfn)
             for angle, generators in self.bra_generator:
                 for G in generators:
-                    bra_t = bra_t.time_evolve(0.5 * angle(internal_variables), G)
+                    for T in G.get_operators():
+                        bra_t = bra_t.time_evolve(
+                            0.25 * angle(internal_variables),
+                            T + hermitian_conjugated(T),
+                        )
 
         self.ket_time_evolved = ket_t
         self.bra_time_evolved = bra_t
