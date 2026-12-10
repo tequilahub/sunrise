@@ -813,7 +813,8 @@ class FCircuit:
                 # as the fermionic backends
                 res += molecule.prepare_reference()
             else:
-                states = [k for k, v in self.initial_state.items() if abs(v) > 1.0e-6]
+                # items() already skips amplitudes below 1e-6
+                states = [k for k, _ in self.initial_state.items()]
                 if len(states) > 1:
                     warnings.warn(
                         "Don't now how to prepare the circuit initial state, skyped for safety",
