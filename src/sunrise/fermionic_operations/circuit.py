@@ -10,6 +10,7 @@ from collections.abc import Callable, Iterable
 from copy import deepcopy
 
 from numpy import argwhere, eye, isclose, kron, ndarray, pi
+from openfermion import FermionOperator
 from tequila import (
     BitNumbering,
     BitStringLSB,
@@ -18,7 +19,7 @@ from tequila import (
     Variable,
     assign_variable,
 )
-from tequila.circuit.gates import GeneralizedRotation, Phase, QubitExcitationImpl, X
+from tequila.circuit.gates import GeneralizedRotation, GlobalPhase, QubitExcitationImpl
 from tequila.utils.exceptions import TequilaException, TequilaWarning
 
 import sunrise
@@ -745,7 +746,8 @@ class FCircuit:
 
         n_orb = (self.n_qubits + 1) // 2
         molecule = _generate_dummy_mol(n_orb=n_orb)
-        U = FCircuit(gates=self.gates).to_qcircuit(molecule=molecule)
+        # the empty initial state, without one to_qcircuit prepares Hartree-Fock
+        U = FCircuit(gates=self.gates, initial_state=0).to_qcircuit(molecule=molecule)
         # tequila stops at the highest qubit the gates act on, the remaining qubits are idle
         idle = max(2 * n_orb - U.n_qubits, 0)
         return kron(U.to_matrix(variables=variables), eye(2**idle))
@@ -758,12 +760,16 @@ class FCircuit:
         molecule: QuantumChemistryBase | None = None,
         transformation: Callable | None = None,
     ) -> QCircuit:
-        """Convert to a ``tq.QCircuit``.
+        """Convert to a ``tq.QCircuit`` in the encoding and qubit ordering of a molecule.
+
+        The molecule is not changed: the gates and the initial state are placed on its qubits with
+        its own transformation, so a Hamiltonian made before the call still matches the circuit.
 
         Parameters
         ----------
         molecule : QuantumChemistryBase, optional
-            Molecule providing ``make_excitation_gate`` and the fermion-to-qubit transformation.
+            Qubit or hybrid molecule providing ``make_excitation_gate``, ``prepare_reference`` and the
+            fermion-to-qubit transformation.
         transformation : callable, optional
             Function ``transformation(FCircuit) -> QCircuit``. Used if no molecule is given.
 
@@ -774,18 +780,25 @@ class FCircuit:
         Raises
         ------
         TequilaException
-            If neither argument is given.
+            If neither argument is given or (hybrid molecules) a gate
+            breaks an electron pair of a bosonic orbital.
         AssertionError
             If the molecule has no qubit transformation (a fermionic molecule).
 
         Notes
         -----
-        Sets ``molecule.up_then_down`` to True, the ordering of the gates. The initial state is prepared only if
-        it is a single basis state, otherwise it is skipped with a warning.
+        Without an initial state the circuit starts from ``molecule.prepare_reference()``
+        (Hartree-Fock), as on the fermionic backends. A single basis state is prepared with
+        ``molecule.prepare_reference(state=...)``. A superposition is skipped with a warning:
+        preparing it needs a state-preparation circuit and, unless the molecule uses the
+        up-then-down ordering of the circuit, the fermionic sign of each basis state for the
+        reordering.
 
         Examples
         --------
-        >>> Uq = U.to_qcircuit(molecule=mol)
+        >>> mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", transformation="BravyiKitaev")
+        >>> H = mol.make_hamiltonian()
+        >>> E = tq.ExpectationValue(H=H, U=U.to_qcircuit(molecule=mol))
         """
         U = deepcopy(self)
         if molecule is not None:
@@ -793,19 +806,26 @@ class FCircuit:
                 "A fermionic molecule has no qubit transformation, use a qubit or hybrid molecule"
             )
             res = QCircuit()
-            U = U.to_udud(molecule.n_orbitals)
-            # the tequila molecules have no up_then_down
-            if hasattr(molecule, "up_then_down"):
-                molecule.up_then_down = True
-            if self.initial_state is not None:
-                states = [k for k, v in self.initial_state.items() if abs(v) > 1.0e-6]
+            n = molecule.n_orbitals
+            # interleaved indices, the molecule places them on its own qubits
+            U = U.to_udud(n)
+            if self.initial_state is None:
+                # as the fermionic backends
+                res += molecule.prepare_reference()
+            else:
+                # items() already skips amplitudes below 1e-6
+                states = [k for k, _ in self.initial_state.items()]
                 if len(states) > 1:
                     warnings.warn(
                         "Don't now how to prepare the circuit initial state, skyped for safety",
                         TequilaWarning,
                     )
                 elif states:
-                    res += X(target=[q for q, b in enumerate(states[0].array) if b])
+                    occ = list(states[0].array) + [0] * (2 * n - len(states[0].array))
+                    # up-then-down occupations to the interleaved list of prepare_reference
+                    res += molecule.prepare_reference(
+                        state=[occ[p // 2 + (p % 2) * n] for p in range(2 * n)]
+                    )
             for gate in U.gates:
                 if gate.indices is None:
                     # GenericFermionicOperation: one Trotter step is exact since the terms commute
@@ -818,11 +838,15 @@ class FCircuit:
                 for pairs in gate.indices:  # TODO: Control
                     p, q = pairs[0]
                     if p == q:
-                        res += Phase(
-                            target=p // 2 + (p % 2) * molecule.n_orbitals,
-                            angle=-0.5 * gate.variables,
-                            # Ph(v) = exp(-i*v/2*n) while tq Phase(a) = exp(i*a*n)
+                        # Ph(v) = exp(-i*v/2*n_p), n_p is not a single qubit outside Jordan-Wigner
+                        res += GeneralizedRotation(
+                            generator=molecule.transformation(
+                                FermionOperator(f"{p}^ {p}")
+                            ),
+                            angle=gate.variables,
                         )
+                        # tequila drops the constant 1/2 of n_p, keep its global phase for to_matrix
+                        res += GlobalPhase(angle=-0.25 * gate.variables)
                     else:
                         res += molecule.make_excitation_gate(
                             indices=pairs, angle=gate.variables

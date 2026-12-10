@@ -16,7 +16,7 @@ Circuits written directly in terms of **fermionic gates** on spatial/spin orbita
 An `FCircuit` has an `initial_state` (a tequila `QubitWaveFunction`, checked to conserve the particle number) and its gates.
 The initial state can be given as a string such as `"1*|11001100>"`, an array, an `FCircuit` or `QCircuit` without free variables, or anything `QubitWaveFunction.convert_from` accepts.
 **It must be in up-then-down ordering (reordered Jordan-Wigner)**, the format of the fermionic backends.
-Without one, the backends start from Hartree-Fock. `U.to_qcircuit(mol)` compiles the circuit to a tequila `QCircuit` for a qubit molecule.
+Without one, the backends start from Hartree-Fock. `U.to_qcircuit(mol)` compiles the circuit to a tequila `QCircuit` in the encoding and qubit ordering of a qubit or hybrid molecule, starting from Hartree-Fock too; the molecule is not changed.
 
 ```python
 import sunrise as sun
