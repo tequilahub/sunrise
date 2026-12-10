@@ -12,6 +12,7 @@ import tequila as tq
 from fqe.hamiltonians.diagonal_coulomb import DiagonalCoulomb
 from fqe.hamiltonians.sparse_hamiltonian import SparseHamiltonian
 from numpy import ndarray
+from openfermion import hermitian_conjugated
 from tequila import BitNumbering, QubitHamiltonian, QubitWaveFunction, TequilaException
 from tequila.hamiltonian.paulis import from_string
 
@@ -212,41 +213,28 @@ class FQEBraKet:
         internal_variables = deepcopy(variables)
         internal_variables = tq.format_variable_dictionary(internal_variables)
 
-        angle_internal_ket = [x(internal_variables) for x in self.ket_angles]
-        angle_internal_bra = []
-        if not self.is_diagonal:
-            angle_internal_bra = [x(internal_variables) for x in self.bra_angles]
-
-        list_gen_vals_ket = []
-        for gens in self.ket_generator.values():
-            if len(gens) == 1:
-                list_gen_vals_ket.append(gens)
-            else:
-                for URs in gens:
-                    list_gen_vals_ket.append([URs])
-        zip_ket = zip(angle_internal_ket, list_gen_vals_ket)
-
+        # each gate is prod_k exp(-i*theta/2*G_k), fqe's time_evolve(t, G) applies exp(-i*t*G)
+        # fqe evolves a sum of three-body terms wrongly, so each term T of G_k (they commute) is
+        # applied as exp(-i*theta/4*(T + T^dagger)): twice for a pair T, T^dagger, once for T = T^dagger
         ket_t = deepcopy(self.ket_wfn)
-        for arguments in zip_ket:
-            for generators in arguments[1]:
-                ket_t = ket_t.time_evolve(-0.5 * arguments[0], generators)
+        for angle, generators in self.ket_generator:
+            for G in generators:
+                for T in G.get_operators():
+                    ket_t = ket_t.time_evolve(
+                        0.25 * angle(internal_variables), T + hermitian_conjugated(T)
+                    )
 
         if self.is_diagonal:
             bra_t = None
         else:
             bra_t = deepcopy(self.bra_wfn)
-            list_gen_vals_bra = []
-            for gens in self.bra_generator.values():
-                if len(gens) == 1:
-                    list_gen_vals_bra.append(gens)
-                else:
-                    for URs in gens:
-                        list_gen_vals_bra.append([URs])
-            zip_bra = zip(angle_internal_bra, list_gen_vals_bra)
-
-            for arguments in zip_bra:
-                for generators in arguments[1]:
-                    bra_t = bra_t.time_evolve(-0.5 * arguments[0], generators)
+            for angle, generators in self.bra_generator:
+                for G in generators:
+                    for T in G.get_operators():
+                        bra_t = bra_t.time_evolve(
+                            0.25 * angle(internal_variables),
+                            T + hermitian_conjugated(T),
+                        )
 
         self.ket_time_evolved = ket_t
         self.bra_time_evolved = bra_t
@@ -264,7 +252,7 @@ class FQEBraKet:
                 self.h_fqe = SparseHamiltonian(self.fermion_operator)
                 result = fqe.expectationValue(wfn=ket_t, ops=self.h_fqe, brawfn=bra_t)
         else:
-            result = self.overlap_factor * fqe.dot(bra_t, ket_t)
+            result = self.overlap_factor * fqe.vdot(bra_t, ket_t)
         return result.real
 
     def print_ket(self):
@@ -284,11 +272,11 @@ class FQEBraKet:
         self.bra_time_evolved.print_wfn()
 
     def print_ket_generator(self):
-        """Print the excitation generators of the ket."""
+        """Print the (angle, generators) of each gate of the ket."""
         print(self.ket_generator)
 
     def print_bra_generator(self):
-        """Print the excitation generators of the bra."""
+        """Print the (angle, generators) of each gate of the bra."""
         if self.bra_instructions is not None:
             raise ValueError("No bra circuit provided")
         else:
@@ -324,9 +312,7 @@ class FQEBraKet:
             ket.extract_variables()
         )  # only unique variables
         self.ket_original_obj = ket
-        self.ket_generator = create_fermionic_generators(
-            self.ket_instructions, self.ket_angles
-        )
+        self.ket_generator = [(gate.variables, gate.generators) for gate in ket.gates]
 
     @property
     def bra(self) -> FCircuit:
@@ -344,9 +330,7 @@ class FQEBraKet:
             bra.extract_variables()
         )  # only unique variables
         self.bra_original_obj = bra
-        self.bra_generator = create_fermionic_generators(
-            self.bra_instructions, self.bra_angles
-        )
+        self.bra_generator = [(gate.variables, gate.generators) for gate in bra.gates]
 
     @property
     def constant_dict_ket(self):

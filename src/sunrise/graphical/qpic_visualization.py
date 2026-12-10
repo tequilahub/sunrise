@@ -102,11 +102,20 @@ def qpic_to_matplotlib(filename, filepath=None, ftype="png"):
             last_x.update(dict.fromkeys(span, x))
             ax.plot([x, x], [-min(ws), -max(ws)], color="black", lw=1, zorder=1)
             if not places:
+                # "a0 a1 G:fill=c \textcolor{t}{label}": fill and label are optional
+                fill = re.search(r"G:fill=(\S+)", line)
+                label = re.search(r"\\textcolor\{([^}]*)\}\{(.*)\}", line)
                 box = Rectangle((x - 0.3, -max(ws) - 0.3), 0.6, len(span) - 0.4)
-                box.set(facecolor="white", edgecolor="black", zorder=2)
+                box.set(
+                    facecolor=rgb(fill[1]) if fill else "white",
+                    edgecolor="black",
+                    zorder=2,
+                )
                 ax.add_patch(box)
                 y = -(min(ws) + max(ws)) / 2
-                ax.text(x, y, tokens[-1], ha="center", va="center", zorder=3)
+                text = label[2] if label else tokens[-1]
+                color = rgb(label[1]) if label else "black"
+                ax.text(x, y, text, color=color, ha="center", va="center", zorder=3)
             for w, fill, shape in places:
                 n, xy = int(shape), (x, -int(w))
                 if n == 2:
@@ -116,6 +125,8 @@ def qpic_to_matplotlib(filename, filepath=None, ftype="png"):
                     patch.orientation = pi * (n < 0)
                 patch.set(facecolor=rgb(fill), edgecolor="black", zorder=2)
                 ax.add_patch(patch)
+                if "$\\times$" in line:  # FSwap: a cross in each shape
+                    ax.text(*xy, "$\\times$", ha="center", va="center", zorder=3)
 
     n_x = max(last_x.values(), default=0) + 1
     all_wires = sorted(set(wires) | set(last_x))

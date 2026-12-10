@@ -18,7 +18,7 @@ from tequila import (
     Variable,
     assign_variable,
 )
-from tequila.circuit.gates import Phase, QubitExcitationImpl, X
+from tequila.circuit.gates import GeneralizedRotation, Phase, QubitExcitationImpl, X
 from tequila.utils.exceptions import TequilaException, TequilaWarning
 
 import sunrise
@@ -342,10 +342,10 @@ class FCircuit:
         return not (self.is_fully_parametrized() or self.is_fully_unparametrized())
 
     def extract_indices(self) -> list:
-        """Return the excitation indices of all gates as one flat list."""
+        """Return the excitation indices of all gates as one flat list (gates with a generic generator have none)."""
         l = []
         for gate in self.gates:
-            l.extend(gate.indices)
+            l.extend(gate.indices or [])
         return l
 
     def max_qubit(self):
@@ -774,7 +774,7 @@ class FCircuit:
         Raises
         ------
         TequilaException
-            If neither argument is given or a gate type is not supported.
+            If neither argument is given.
         AssertionError
             If the molecule has no qubit transformation (a fermionic molecule).
 
@@ -807,28 +807,26 @@ class FCircuit:
                 elif states:
                     res += X(target=[q for q, b in enumerate(states[0].array) if b])
             for gate in U.gates:
-                if gate.name == "UR":
-                    res += molecule.make_excitation_gate(
-                        indices=gate.indices[0], angle=gate.variables
-                    )  # TODO: Control
-                    res += molecule.make_excitation_gate(
-                        indices=gate.indices[1], angle=gate.variables
-                    )  # TODO: Control
-                elif gate.name in ["UC", "FermionicExcitation", "GenericFermionic"]:
-                    res += molecule.make_excitation_gate(
-                        indices=gate.indices[0], angle=gate.variables
-                    )  # TODO: Control
-                elif gate.name == "Ph":
-                    res += Phase(
-                        target=(
-                            gate.indices[0][0][0] // 2
-                            + (gate.indices[0][0][0] % 2) * molecule.n_orbitals
-                        ),
-                        angle=-0.5 * gate.variables,
-                        # Ph(v) = exp(-i*v/2*n) while tq Phase(a) = exp(i*a*n)
-                    )  # TODO: Control
-                else:
-                    raise TequilaException(f"Gate {gate} not idenified")
+                if gate.indices is None:
+                    # GenericFermionicOperation: one Trotter step is exact since the terms commute
+                    res += GeneralizedRotation(
+                        angle=gate.variables,
+                        generator=molecule.transformation(gate.generators[0]),
+                    )
+                    continue
+                # the gate is prod_k exp(-i*theta/2*G_k): an excitation, or a phase for a (p, p) term
+                for pairs in gate.indices:  # TODO: Control
+                    p, q = pairs[0]
+                    if p == q:
+                        res += Phase(
+                            target=p // 2 + (p % 2) * molecule.n_orbitals,
+                            angle=-0.5 * gate.variables,
+                            # Ph(v) = exp(-i*v/2*n) while tq Phase(a) = exp(i*a*n)
+                        )
+                    else:
+                        res += molecule.make_excitation_gate(
+                            indices=pairs, angle=gate.variables
+                        )
             return res
         elif transformation is not None:
             return transformation(U)

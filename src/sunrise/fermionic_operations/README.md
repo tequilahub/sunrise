@@ -7,6 +7,10 @@ Circuits written directly in terms of **fermionic gates** on spatial/spin orbita
 - `UR(i, j)` – orbital rotation between spatial orbitals *i, j* (a Givens rotation)
 - `UC(i, j)` – pair (electron-pair) excitation between *i, j*
 - `UX`, `Givens`, `Phase`
+- `FSwap(i, j)`, `PairFSwap(i, j)` – fermionic SWAP of two spin orbitals, or of two spatial orbitals with both spins (one `FSwap` per spin)
+- `GenericFermionicOperation(G, theta)` – $e^{-i\frac{\theta}{2} G}$ for a custom openfermion `FermionOperator` $G$ (interleaved spin orbitals: even up, odd down).
+  $G$ must be Hermitian, conserve the up and down electrons, and its terms (each with its Hermitian conjugate) must commute.
+  Not on `tcc`, and no gradients of $\theta$.
 - `FCircuit` – container; `FCircuit.from_edges(n_orb, edges)` builds an SPA-type circuit.
 
 An `FCircuit` has an `initial_state` (a tequila `QubitWaveFunction`, checked to conserve the particle number) and its gates.
@@ -25,6 +29,18 @@ U += gates.UC(1, 2, "c") + gates.UC(0, 3, "d")
 U += gates.FermionicExcitation(
     [(0, 4), (1, 5)], "e"
 )  # interleaved indices: pair from orbital 0 to 2
+U += gates.PairFSwap(0, 3)  # swap orbitals 0 and 3, both spins
+```
+
+A custom generator, here the hopping of the up electrons between orbitals 0 and 1:
+
+```python
+from openfermion import FermionOperator
+
+G = FermionOperator("0^ 2") + FermionOperator("2^ 0")
+U += gates.GenericFermionicOperation(G, "f")  # exp(-i f/2 G)
+# the same without openfermion: [coefficient, [created modes, annihilated modes]]
+U += gates.GenericFermionicOperation([[1.0, [0, 2]], [1.0, [2, 0]]], "f")
 ```
 
 Orbital rotations can be compiled into Givens-rotation networks (`givens_rotations.py`), following [Kivlichan et al., PRL 2018](https://doi.org/10.1103/PhysRevLett.120.110501).
