@@ -175,9 +175,7 @@ def generate_loewdin_molecule(
         assert len(given) == mol.parameters.total_n_electrons // 2, (
             f"Number of  provided reference_orbitals incorrect. Expected {mol.parameters.total_n_electrons // 2}, received {len(given)}"
         )
-        # kept from FermionicBase.use_native_orbitals, which ignored it for a new molecule with core orbitals
-        if inplace or not is_fermionic:
-            reference_orbitals = given
+        reference_orbitals = given
     to_active = [i for i in range(len(mol.integral_manager.orbitals)) if i not in core]
     to_active = {active[i]: to_active[i] for i in range(len(active))}
     # with unfreeze the active space changes even without core, so it is rebuilt here
@@ -235,6 +233,7 @@ def generate_loewdin_molecule(
             return FermionicBase(
                 parameters=parameters,
                 integral_manager=integral_manager,
+                fermionic_backend=mol.fermionic_backend,
                 active_orbitals=[*to_active.values()],
             )
         return QuantumChemistryBase(
