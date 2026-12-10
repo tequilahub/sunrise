@@ -390,8 +390,9 @@ class HybridBase(qc_base):
         frozen : list of int, optional
             Keyword argument. Orbitals taken out of the active space, like ``core``, but
             occupied as in Hartree-Fock: occupied ones stay doubly occupied, virtual ones
-            are dropped. If ``frozen`` or ``core`` is given, the active native orbitals are
-            chosen by their smallest overlap with the orbitals taken out.
+            stay frozen but empty. If ``frozen`` or ``core`` is given, the active native
+            orbitals are chosen by their smallest overlap with the orbitals taken out. An
+            orbital given in both ``frozen`` and ``core`` is core.
         active : list of int, optional
             Keyword argument. Active orbitals, given as indices in the active space of the
             default native molecule (``use_native_orbitals()`` without ``frozen``, ``core``

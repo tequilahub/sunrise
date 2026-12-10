@@ -1301,15 +1301,39 @@ def test_native_active_space_frozen_core():
         )
         assert numpy.isclose(new.compute_energy("fci"), old.compute_energy("fci"))
     # orbital 3 of the active space (4 in total) is virtual in Hartree-Fock:
-    # frozen drops it, core keeps it doubly occupied and takes two active electrons
-    dropped = fc.use_native_orbitals(frozen=[3])
+    # frozen keeps it empty, core keeps it doubly occupied and takes two active electrons
+    empty = fc.use_native_orbitals(frozen=[3])
     occupied = fc.use_native_orbitals(core=[3])
-    for mol in (dropped, occupied):
+    for mol in (empty, occupied):
         frozen = [o.idx_total for o in mol.integral_manager.orbitals if o.idx is None]
         assert frozen == [0, 4]
-    assert dropped.n_electrons == 4
+    assert empty.n_electrons == 4
     assert occupied.n_electrons == 2
     assert 4 in [o.idx_total for o in occupied.integral_manager.reference_orbitals]
+    # indices in any order and repeated; an orbital in both frozen and core is core
+    same = [
+        (
+            fc.use_native_orbitals(frozen=[3, 1, 3]),
+            fc.use_native_orbitals(frozen=[1, 3]),
+        ),
+        (fc.use_native_orbitals(core=[3, 1, 1]), fc.use_native_orbitals(core=[1, 3])),
+        (
+            fc.use_native_orbitals(frozen=[1, 3], core=[3]),
+            fc.use_native_orbitals(frozen=[1], core=[3]),
+        ),
+        (
+            fc.use_native_orbitals(active=[4, 0, 2, 1, 3, 0]),
+            fc.use_native_orbitals(active=[0, 1, 2, 3, 4]),
+        ),
+    ]
+    for new, old in same:
+        assert numpy.allclose(
+            new.integral_manager.orbital_coefficients,
+            old.integral_manager.orbital_coefficients,
+        )
+        assert [o.idx_total for o in new.integral_manager.reference_orbitals] == [
+            o.idx_total for o in old.integral_manager.reference_orbitals
+        ]
 
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")

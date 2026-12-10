@@ -86,9 +86,10 @@ def generate_loewdin_molecule(
         of the highest occupied active orbital. Default is the frozen orbitals of the molecule.
     frozen : list of int, optional
         Keyword argument. Orbitals taken out of the active space, like ``core``, but occupied as in
-        Hartree-Fock: occupied ones stay doubly occupied, virtual ones are dropped. If ``frozen`` or
-        ``core`` is given, the active native orbitals are chosen by their smallest overlap with the
-        orbitals taken out.
+        Hartree-Fock: occupied ones stay doubly occupied, virtual ones stay frozen but empty. If
+        ``frozen`` or ``core`` is given, the active native orbitals are chosen by their smallest
+        overlap with the orbitals taken out. An orbital given in both ``frozen`` and ``core`` is
+        core.
     active : list of int, optional
         Keyword argument. Active orbitals, given as indices in the active space of the default
         native molecule (``use_native_orbitals()`` without ``frozen``, ``core`` and ``active``), so
@@ -144,12 +145,15 @@ def generate_loewdin_molecule(
     if core is not None or frozen is not None:
         if isinstance(core, int):
             core = [core]
-        occupied = [act_tot[i] for i in core or []]
-        core = fixed + [act_tot[i] for i in frozen or []] + occupied
+        # any order, repeats removed; an orbital in both frozen and core is core
+        core = sorted(set(core or []))
+        frozen = sorted(set(frozen or []) - set(core))
+        occupied = [act_tot[i] for i in core]
+        core = sorted(fixed + [act_tot[i] for i in frozen] + occupied)
     if "active" in kwargs:
         # active-space indices of the default native molecule (core and active not given)
         default_active = get_active(c, d, s, act_tot)
-        active = [default_active[i] for i in kwargs.pop("active")]
+        active = [default_active[i] for i in sorted(set(kwargs.pop("active")))]
         if core is None:
             core = get_core(c, d, s, active)
     else:

@@ -216,13 +216,14 @@ def transform(
         active orbitals of ``original`` to take out too; the other active orbitals are
         matched in ``modified``. ``core`` orbitals are doubly occupied (one that is empty in
         Hartree-Fock takes the electrons of the highest occupied active orbital), ``frozen``
-        ones are occupied as in Hartree-Fock (virtual ones are dropped). ``active`` holds
-        active orbitals of the default result, i.e. of this function called without
-        ``frozen``, ``core`` and ``active``; with only ``active``, the orbitals taken out
-        are chosen from ``original`` (``get_core``). Without a frozen core the active space
-        is the full space, so the indices are those of the full orbital list. ``unfreeze``
-        (list of int, indices in the full orbital list) moves frozen orbitals of
-        ``original`` into its active space first, so the frozen core can also shrink.
+        ones are occupied as in Hartree-Fock (virtual ones stay frozen but empty); an
+        orbital given in both is core. ``active`` holds active orbitals of the default
+        result, i.e. of this function called without ``frozen``, ``core`` and ``active``;
+        with only ``active``, the orbitals taken out are chosen from ``original``
+        (``get_core``). Without a frozen core the active space is the full space, so the
+        indices are those of the full orbital list. ``unfreeze`` (list of int, indices in
+        the full orbital list) moves frozen orbitals of ``original`` into its active space
+        first, so the frozen core can also shrink.
 
     Returns
     -------
@@ -257,11 +258,14 @@ def transform(
     frozen = kwargs.pop("frozen", None)
     occupied = []
     if core is not None or frozen is not None:
-        occupied = [act_tot[i] for i in core or []]
-        core = fixed + [act_tot[i] for i in frozen or []] + occupied
+        # any order, repeats removed; an orbital in both frozen and core is core
+        core = sorted(set(core or []))
+        frozen = sorted(set(frozen or []) - set(core))
+        occupied = [act_tot[i] for i in core]
+        core = sorted(fixed + [act_tot[i] for i in frozen] + occupied)
     if active is not None:
         default_active = get_active(c_orig, d_orig, s, act_tot)
-        active = [default_active[i] for i in active]
+        active = [default_active[i] for i in sorted(set(active))]
     if active is None and core is None:
         core = fixed
         active = get_active(c_orig, d_orig, s, act_tot)

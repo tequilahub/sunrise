@@ -49,9 +49,10 @@ mol = mol.use_native_orbitals(core=[0])  # active: the 1s orbitals of the two H
 
 `frozen`, `core` and `active` are indices in the active space, so a frozen core needs no extra molecule: `frozen`
 and `core` take active orbitals of `mol` out too (`core` ones doubly occupied, `frozen` ones occupied as in
-Hartree-Fock, so virtual ones are dropped), `active` picks orbitals of the default `mol.use_native_orbitals()`
-(look at them with `print_basis_info` or a plot). `unfreeze` takes frozen orbitals (index in the full list) back
-into the active space first. The same holds for `use_CLPO_orbitals` and `use_HAO_orbitals`.
+Hartree-Fock, so virtual ones stay frozen but empty; an orbital in both is core), `active` picks orbitals of the
+default `mol.use_native_orbitals()` (look at them with `print_basis_info` or a plot). `unfreeze` takes frozen
+orbitals (index in the full list) back into the active space first. The same holds for `use_CLPO_orbitals` and
+`use_HAO_orbitals`.
 
 ```python
 mol = sun.Molecule(
