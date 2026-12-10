@@ -343,10 +343,10 @@ class FCircuit:
         return not (self.is_fully_parametrized() or self.is_fully_unparametrized())
 
     def extract_indices(self) -> list:
-        """Return the excitation indices of all gates as one flat list."""
+        """Return the excitation indices of all gates as one flat list (gates with a generic generator have none)."""
         l = []
         for gate in self.gates:
-            l.extend(gate.indices)
+            l.extend(gate.indices or [])
         return l
 
     def max_qubit(self):
@@ -780,7 +780,7 @@ class FCircuit:
         Raises
         ------
         TequilaException
-            If neither argument is given, a gate type is not supported, or (hybrid molecules) a gate
+            If neither argument is given or (hybrid molecules) a gate
             breaks an electron pair of a bosonic orbital.
         AssertionError
             If the molecule has no qubit transformation (a fermionic molecule).
@@ -827,28 +827,30 @@ class FCircuit:
                         state=[occ[p // 2 + (p % 2) * n] for p in range(2 * n)]
                     )
             for gate in U.gates:
-                if gate.name == "UR":
-                    res += molecule.make_excitation_gate(
-                        indices=gate.indices[0], angle=gate.variables
-                    )  # TODO: Control
-                    res += molecule.make_excitation_gate(
-                        indices=gate.indices[1], angle=gate.variables
-                    )  # TODO: Control
-                elif gate.name in ["UC", "FermionicExcitation", "GenericFermionic"]:
-                    res += molecule.make_excitation_gate(
-                        indices=gate.indices[0], angle=gate.variables
-                    )  # TODO: Control
-                elif gate.name == "Ph":
-                    p = gate.indices[0][0][0]
-                    # Ph(v) = exp(-i*v/2*n_p), n_p is not a single qubit outside Jordan-Wigner
+                if gate.indices is None:
+                    # GenericFermionicOperation: one Trotter step is exact since the terms commute
                     res += GeneralizedRotation(
-                        generator=molecule.transformation(FermionOperator(f"{p}^ {p}")),
                         angle=gate.variables,
-                    )  # TODO: Control
-                    # tequila drops the constant 1/2 of n_p, keep its global phase for to_matrix
-                    res += GlobalPhase(angle=-0.25 * gate.variables)
-                else:
-                    raise TequilaException(f"Gate {gate} not idenified")
+                        generator=molecule.transformation(gate.generators[0]),
+                    )
+                    continue
+                # the gate is prod_k exp(-i*theta/2*G_k): an excitation, or a phase for a (p, p) term
+                for pairs in gate.indices:  # TODO: Control
+                    p, q = pairs[0]
+                    if p == q:
+                        # Ph(v) = exp(-i*v/2*n_p), n_p is not a single qubit outside Jordan-Wigner
+                        res += GeneralizedRotation(
+                            generator=molecule.transformation(
+                                FermionOperator(f"{p}^ {p}")
+                            ),
+                            angle=gate.variables,
+                        )
+                        # tequila drops the constant 1/2 of n_p, keep its global phase for to_matrix
+                        res += GlobalPhase(angle=-0.25 * gate.variables)
+                    else:
+                        res += molecule.make_excitation_gate(
+                            indices=pairs, angle=gate.variables
+                        )
             return res
         elif transformation is not None:
             return transformation(U)
