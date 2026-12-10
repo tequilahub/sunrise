@@ -279,6 +279,9 @@ def test_to_matrix():
     U = sun.FCircuit(gates=G.gates, initial_state="1.0|1001>")
     wfn = sun.simulate(U, {"a": 0.7}, backend="tequila", n_orb=2)
     assert np.allclose(M[:, 0b1001], wfn.to_array())
+    # Phase(p, v) is exp(-i*v/2*n_p) exactly, global phase included
+    M = sun.gates.Phase(3, 1.0).to_matrix()
+    assert np.allclose(np.diag(M), [1.0, np.exp(-0.5j)] * 8)
 
 
 def test_to_qcircuit_initial_state():

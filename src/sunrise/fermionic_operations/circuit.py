@@ -19,7 +19,7 @@ from tequila import (
     Variable,
     assign_variable,
 )
-from tequila.circuit.gates import GeneralizedRotation, QubitExcitationImpl
+from tequila.circuit.gates import GeneralizedRotation, GlobalPhase, QubitExcitationImpl
 from tequila.utils.exceptions import TequilaException, TequilaWarning
 
 import sunrise
@@ -844,6 +844,8 @@ class FCircuit:
                         generator=molecule.transformation(FermionOperator(f"{p}^ {p}")),
                         angle=gate.variables,
                     )  # TODO: Control
+                    # tequila drops the constant 1/2 of n_p, keep its global phase for to_matrix
+                    res += GlobalPhase(angle=-0.25 * gate.variables)
                 else:
                     raise TequilaException(f"Gate {gate} not idenified")
             return res
