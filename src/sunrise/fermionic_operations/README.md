@@ -50,7 +50,7 @@ Controls take the indices of the gate: spatial orbitals, doubly occupied or empt
 
 ```python
 U = gates.UR(1, 2, "a", control=0)  # if orbital 0 is doubly occupied
-U += gates.Phase(2, "c", control=7, anti_control=4)  # if 3 down is occupied and 2 up empty
+U += gates.Phase(2, "c", control=7, anti_control=4)  # 3 down full, 2 up empty
 U += gates.UX([(0, 4)], "d", control=1)  # if 0 down is occupied
 ```
 
