@@ -10,14 +10,6 @@ color=black a4 W 4
 color=black a5 W 5
 color=black a6 W 6
 color=black a7 W 7
-a0 /
-a1 /
-a2 /
-a3 /
-a4 /
-a5 /
-a6 /
-a7 /
 a0 a1 a2 a3 G I 
  a1 P:fill=unia!80!white:shape=-3 \textcolor{black}{}  a7 P:fill=unia!90!black:shape=-3 \textcolor{black}{} 
  a0 P:fill=blue!31!red!80!white:shape=3 \textcolor{black}{}  a4 P:fill=blue!31!red!90!black:shape=3 \textcolor{white}{}  a1 P:fill=blue!31!red!80!white:shape=-3 \textcolor{black}{}  a7 P:fill=blue!31!red!90!black:shape=-3 \textcolor{white}{} 
@@ -25,5 +17,9 @@ a0 a1 a2 a3 G I
  a0 P:fill=unia!80!white:shape=3 \textcolor{black}{}  a2 P:fill=unia!90!black:shape=3 \textcolor{black}{} 
  a1 P:fill=unia!80!white:shape=-3 \textcolor{black}{}  a3 P:fill=unia!90!black:shape=-3 \textcolor{black}{} 
  a2 P:fill=unia!80!white:shape=3 \textcolor{black}{}  a6 P:fill=unia!90!black:shape=3 \textcolor{black}{}  a3 P:fill=unia!80!white:shape=-3 \textcolor{black}{}  a7 P:fill=unia!90!black:shape=-3 \textcolor{black}{} 
+ a0 P:fill=white:shape=3 $\times$  a2 P:fill=white:shape=3 $\times$ 
+ a4 P:fill=white:shape=3 $\times$  a6 P:fill=white:shape=3 $\times$ 
+ a5 P:fill=white:shape=-3 $\times$  a7 P:fill=white:shape=-3 $\times$ 
+ a1  a3  G:fill=unia \textcolor{black}{$\mathcal{F}$} 
 a0 a3 G G 
 

@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import typing
 import warnings
-from typing import Callable
+from collections.abc import Callable
 
 import h5py
 import pyscf

@@ -21,8 +21,8 @@ jobs:
         uses: conda-incubator/setup-miniconda@v3
         with:
           miniconda-version: 'latest'
-          auto-activate-base: false
-          python-version: '3.11' 
+          auto-activate: false
+          python-version: '3.12' 
           
       - name: Initialize Conda for the shell
         run: |
@@ -38,9 +38,9 @@ jobs:
           # some issue with qcelemental where imports fail for pydantic>2
           #conda install -n psi4_env -c conda-forge pydantic=1.*
           #conda install -n psi4_env -c psi4 psi4 -y
-          # conda-forge stopped building psi4 for python 3.10 (only an outdated build is left),
+          # conda-forge builds psi4 1.11 with einsums 1.1.5 for python 3.11-3.14 (3.12 matches the README),
           # and einsums 1.1.6 breaks psi4 1.11 (undefined symbol einsums::random_engine)
-          conda create --name psi4_env -c conda-forge --override-channels python=3.11 psi4=1.11 "einsums=1.1.5" -y
+          conda create --name psi4_env -c conda-forge --override-channels python=3.12 psi4=1.11 "einsums=1.1.5" -y
       - name: Verify Python version with conda run
         run: |
           # Verify Python version inside the environment

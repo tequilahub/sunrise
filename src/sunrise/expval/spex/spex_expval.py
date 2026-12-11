@@ -7,9 +7,9 @@ up-then-down spin orbital ordering.
 from __future__ import annotations
 
 from collections import OrderedDict
+from collections.abc import Callable
 from hashlib import sha1
 from numbers import Number
-from typing import Callable
 
 import spex_tequila as spex
 from numpy import ceil, exp, real
@@ -558,21 +558,47 @@ class _CompiledCircuit:
     """
 
     def __init__(self, circuit: FCircuit | None):
-        # list of (parameter, [(phase mask, None) or (None, FermionTerm)]) per gate
+        # list of (parameter, [((phase mask, weight), None) or (None, FermionTerm)]) per gate
         self.gates = []
         if circuit is None:
             return
-        # each gate maps to FermionTerm(creation_idx=[to...], annihilation_idx=[from...], 1j): (p, q) destroys p and creates q
         for gate in circuit.gates:
+            ops = []
+            if gate.indices is None:
+                # generic generator, normal ordered: apply each term w*A + h.c. (the terms commute, see GenericFermionicOperation)
+                G = gate.generators[0]
+                for term, w in G.terms.items():
+                    creation = [p for p, a in term if a]
+                    annihilation = [p for p, a in term if not a]
+                    if creation == annihilation:
+                        # diagonal term: w * (-1)^(k(k-1)/2) * n_p1 ... n_pk, applied as a phase by hand as below
+                        k = len(creation)
+                        ops.append(
+                            (
+                                (
+                                    sum(1 << p for p in creation),
+                                    w.real * (-1) ** (k * (k - 1) // 2),
+                                ),
+                                None,
+                            )
+                        )
+                    elif (
+                        creation > annihilation
+                    ):  # the adjoint term is skipped, spex adds h.c.
+                        ops.append(
+                            (None, spex.FermionTerm(creation, annihilation, complex(w)))
+                        )
+                self.gates.append((gate.variables, ops))
+                continue
             if not gate.indices:
                 continue
-            ops = []
+            # each excitation maps to FermionTerm(creation_idx=[to...], annihilation_idx=[from...], 1j): (p, q) destroys p and creates q
             for term_pairs in gate.indices:
                 creation = [p[1] for p in term_pairs]
                 annihilation = [p[0] for p in term_pairs]
                 if creation == annihilation:
                     # spex drops a+_p a_p terms (generator a+_p a_p - h.c. = 0), so apply exp(-i*theta/2*n_p) by hand
-                    ops.append((sum(1 << p for p in creation), None))
+                    ops.append(((sum(1 << p for p in creation), 1.0), None))
                     continue
                 n_pairs = len(term_pairs)
                 weight = 1.0j * ((-1) ** (n_pairs * (n_pairs - 1) // 2))
@@ -592,9 +618,10 @@ class _CompiledCircuit:
                 theta = float(simulate(parameter, dvars))
             else:
                 theta = parameter
-            for mask, term in ops:
+            for diagonal, term in ops:
                 if term is None:
-                    phase = exp(-0.5j * theta)
+                    mask, weight = diagonal
+                    phase = exp(-0.5j * theta * weight)
                     result = {
                         k: v * phase if k & mask == mask else v
                         for k, v in result.items()

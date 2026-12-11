@@ -5,7 +5,17 @@ from __future__ import annotations
 from tequila import QCircuit
 
 from .circuit import FCircuit
-from .gates import UC, UR, UX, FermionicExcitation, Givens, Phase
+from .gates import (
+    UC,
+    UR,
+    UX,
+    FermionicExcitation,
+    FSwap,
+    GenericFermionicOperation,
+    Givens,
+    PairFSwap,
+    Phase,
+)
 
 
 def load_circuit(filename: str) -> FCircuit | QCircuit:
@@ -34,8 +44,11 @@ __all__ = [
     "UR",
     "UX",
     "FCircuit",
+    "FSwap",
     "FermionicExcitation",
+    "GenericFermionicOperation",
     "Givens",
+    "PairFSwap",
     "Phase",
     "load_circuit",
 ]

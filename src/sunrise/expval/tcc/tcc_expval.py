@@ -8,9 +8,9 @@ conventions (TCC angles are ``-theta/2`` of the tequila values).
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from copy import deepcopy
 from numbers import Number
-from typing import Callable
 
 import numpy as np
 import tencirchem as tcc
@@ -76,6 +76,12 @@ class TCCBraket:
     *args, **kwargs
         Ignored apart from the keywords above.
 
+    Raises
+    ------
+    TequilaException
+        If the bra or ket has a gate that is not an excitation: ``Phase`` (also in ``FSwap`` and
+        ``Givens``) or ``GenericFermionicOperation``.
+
     Attributes
     ----------
     BK : EXPVAL
@@ -113,9 +119,9 @@ class TCCBraket:
         molecule = braket.molecule
         operator = braket.operator
         if bra is not None:
-            bra = bra.to_upthendown(molecule)
+            bra = bra.to_upthendown(molecule.n_orbitals)
         if ket is not None:
-            ket = ket.to_upthendown(molecule)
+            ket = ket.to_upthendown(molecule.n_orbitals)
         run_hf = (bra is None or bra.initial_state is None) and (
             ket is None or ket.initial_state is None
         )
@@ -269,6 +275,12 @@ class TCCBraket:
     @bra.setter
     def bra(self, bra: list[list[tuple[int]]] | FCircuit | None):
         if isinstance(bra, FCircuit):
+            for gate in bra.gates:
+                # tcc reads an (i, i) "excitation" as its gradient phase exp(i*theta*P0), not as n_i
+                if gate.indices is None or gate.name in ("Ph", "FSwap"):
+                    raise TequilaException(
+                        f"tcc only supports excitation gates, use another backend for {gate.name}"
+                    )
             if bra.initial_state is not None:
                 ini_bra = init_state_from_wavefunction(bra.initial_state)
                 for i in ini_bra:
@@ -296,6 +308,12 @@ class TCCBraket:
     @ket.setter
     def ket(self, ket: list[list[tuple[int]]] | FCircuit | None):
         if isinstance(ket, FCircuit):
+            for gate in ket.gates:
+                # tcc reads an (i, i) "excitation" as its gradient phase exp(i*theta*P0), not as n_i
+                if gate.indices is None or gate.name in ("Ph", "FSwap"):
+                    raise TequilaException(
+                        f"tcc only supports excitation gates, use another backend for {gate.name}"
+                    )
             if ket.initial_state is not None:
                 ini_ket = init_state_from_wavefunction(ket.initial_state)
                 for i in ini_ket:
