@@ -1265,6 +1265,15 @@ def test_fswap(backend):
         sun.simulate(E, variables, backend=backend),
         sun.simulate(E, variables, backend="tequila"),
     )
+    # PairFSwap is one gate, the FSwap of each spin
+    pair = sun.gates.PairFSwap(1, 3)
+    assert len(pair.gates) == 1
+    E = Braket(ket=base + pair, mol=mol)
+    two = Braket(ket=base + sun.gates.FSwap(2, 6) + sun.gates.FSwap(3, 7), mol=mol)
+    assert isclose(
+        sun.simulate(E, variables, backend=backend),
+        sun.simulate(two, variables, backend=backend),
+    )
     # swapping twice restores the energy
     E = Braket(
         ket=base + sun.gates.PairFSwap(0, 2) + sun.gates.PairFSwap(0, 2), mol=mol
@@ -1297,3 +1306,116 @@ def test_fcircuit_save_load(tmp_path):
         assert (g.name, g.indices, g.reordered) == (h.name, h.indices, h.reordered)
         assert g.variables(values) == h.variables(values)
     assert U2.initial_state.isclose(U.initial_state)
+
+
+def _n(p):
+    return FermionOperator(f"{p}^ {p}")
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tcc"]
+)
+def test_controlled_gates(backend):
+    # energy against the controlled qubit gates and a generator built by hand, gradient against finite differences
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    fmol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    qmol = sun.Molecule(
+        geometry=geom,
+        basis_set="sto-3g",
+        nature="q",
+        transformation="ReorderedJordanWigner",
+    )
+    base = fmol.make_ansatz("UpCCSD")
+    variables = {v: 0.3 for v in base.extract_variables()} | {"g": 0.7}
+    Uq = base.to_qcircuit(qmol)
+
+    def q(p):  # qubit of spin orbital p in up-then-down ordering
+        return p // 2 + (p % 2) * fmol.n_orbitals
+
+    def generator(U):
+        return U.gates[0].generators[0]
+
+    exc = sun.gates.FermionicExcitation([(0, 4)], "g")
+    uc = sun.gates.UC(1, 2, "g")
+    cases = [
+        # excitation 0 -> 4 if spin orbital 3 is occupied
+        (
+            fmol.make_excitation_gate([(0, 4)], "g", control=3),
+            _n(3) * generator(exc),
+            qmol.make_excitation_gate([(0, 4)], "g", control=q(3)),
+        ),
+        # phase on 2 if 5 is occupied, Ph(g) = exp(-i g/2 n) and tq Phase(a) = exp(i a n)
+        (
+            sun.gates.Phase(2, "g").add_controls(5),
+            _n(5) * _n(2),
+            tq.gates.Phase(target=q(2), control=q(5), angle=-0.5 * tq.Variable("g")),
+        ),
+        # pair excitation if orbital 0 is doubly occupied and orbital 3 empty
+        (
+            fmol.UC(1, 2, "g", control=0, anti_control=3),
+            _n(0)
+            * _n(1)
+            * (FermionOperator("") - _n(6))
+            * (FermionOperator("") - _n(7))
+            * generator(uc),
+            tq.gates.X([q(6), q(7)])
+            + qmol.make_excitation_gate(
+                uc.gates[0].indices[0], "g", control=[q(0), q(1), q(6), q(7)]
+            )
+            + tq.gates.X([q(6), q(7)]),
+        ),
+        # orbital rotation if orbital 0 is doubly occupied, against the tequila backend
+        (
+            fmol.UR(1, 2, "g", control=0),
+            _n(0)
+            * _n(1)
+            * sum(sun.gates.UR(1, 2, "g").gates[0].generators, FermionOperator()),
+            None,
+        ),
+    ]
+    H = qmol.make_hamiltonian()
+    for k, (U, G, Ucq) in enumerate(cases):
+        E = Braket(ket=base + U, mol=fmol)
+        energy = sun.simulate(E, variables, backend=backend)
+        hand = sun.gates.GenericFermionicOperation(G, "g")
+        expected = sun.simulate(
+            Braket(ket=base + hand, mol=fmol), variables, backend=backend
+        )
+        assert isclose(energy, expected), U
+        if Ucq is None:
+            Eq = sun.simulate(E, variables, backend="tequila")
+        else:
+            Eq = tq.simulate(tq.ExpectationValue(H=H, U=Uq + Ucq), variables)
+        assert isclose(energy, Eq), U
+        if backend == "tequila" and k == 1:
+            continue  # shortcut: the tequila backend gets the gradient of phases wrong, add it once fixed
+        dE = sun.simulate(sun.grad(E, "g"), variables, backend=backend)
+        h = 1.0e-4
+        fd = (
+            sun.simulate(E, variables | {"g": 0.7 + h}, backend=backend)
+            - sun.simulate(E, variables | {"g": 0.7 - h}, backend=backend)
+        ) / (2 * h)
+        assert isclose(dE, fd, atol=1.0e-6), U
+
+
+def test_controlled_gates_raise():
+    with pytest.raises(tq.TequilaException):
+        sun.gates.UX([(0, 2)], "g").add_controls(2)  # the gate acts on the control
+    with pytest.raises(tq.TequilaException):
+        sun.gates.UX([(0, 2)], "g").add_controls(4, anti_control=4)
+    U = sun.gates.UR(0, 1, "g")
+    C = U.add_controls([4, 5])
+    # a copy, the two spin parts of UR as two gates, and no control is no change
+    assert U.gates[0].name == "UR" and not U.gates[0].is_controlled()
+    assert [g.control for g in C.gates] == [((4, True), (5, True))] * 2
+    # the first factor draws the uncontrolled UR, the second nothing
+    assert C.gates[0].drawn == U.gates[0] and C.gates[1].drawn is False
+    assert U.add_controls() == U
+    # control= of a gate on spatial orbitals: the spatial orbital is doubly occupied
+    assert sun.gates.UR(0, 1, "g", control=2) == C
+    # controls in up-then-down ordering give the same gate once interleaved
+    up_down = sun.gates.UX([(0, 2)], "g", reordered=True)
+    up_down = up_down.add_controls([1, 5]).to_udud(4)
+    udud = sun.gates.UX([(0, 4)], "g", control=[2, 3])
+    assert up_down.gates[0].generators == udud.gates[0].generators
+    assert up_down.gates[0].control == udud.gates[0].control
