@@ -8,10 +8,10 @@ tequila Objectives that are evaluated by one of the fermionic backends
 from __future__ import annotations
 
 from openfermion.ops.operators.fermion_operator import FermionOperator
+from tequila import SUPPORTED_BACKENDS, Objective, QCircuit, QTensor, TequilaException
 from tequila import BraKet as tq_BraKet
 from tequila import ExpectationValue as tq_ExpectationValue
 from tequila import Fidelity as tq_Fidelity
-from tequila import Objective, QCircuit, QTensor, TequilaException
 from tequila.objective.objective import identity
 from tequila.simulators.simulator_api import INSTALLED_NOISE_SAMPLERS
 
@@ -77,11 +77,16 @@ def pick_backend(
     Every fermionic backend supports sampling. Only the "tequila" backend, which simulates through the
     tequila qubit simulators, supports noise and devices.
 
+    The name of a tequila qubit simulator ("qulacs", "qiskit", "cirq", ...) selects the "tequila"
+    backend, so the simulator is chosen by its own name. "spex" is also a qubit simulator of tequila:
+    it selects the fermionic spex.
+
     Parameters
     ----------
     backend : str, optional
-        Backend to verify. If None, the first installed backend in
-        ``SUPPORTED_FERMIONIC_BACKENDS`` is chosen, or "tequila" if noise or a device is given.
+        Backend to verify: a fermionic backend, "tequila" or the name of a tequila qubit simulator.
+        If None, the first installed backend in ``SUPPORTED_FERMIONIC_BACKENDS`` is chosen,
+        or "tequila" if noise or a device is given.
     samples : int, optional
         Number of measurements.
     noise : str or NoiseModel, optional
@@ -92,7 +97,7 @@ def pick_backend(
     Returns
     -------
     str
-        Name of the chosen (or verified) backend.
+        Name of the chosen (or verified) fermionic backend, "tequila" for a tequila qubit simulator.
 
     Raises
     ------
@@ -111,6 +116,7 @@ def pick_backend(
     Examples
     --------
     >>> sun.pick_backend()  # name of the default fermionic backend
+    >>> sun.pick_backend("qulacs")  # "tequila", simulated on the qulacs qubit simulator
     """
 
     if len(INSTALLED_FERMIONIC_BACKENDS) == 0:
@@ -135,6 +141,9 @@ def pick_backend(
 
     if hasattr(backend, "lower"):
         backend = backend.lower()
+
+    if backend in SUPPORTED_BACKENDS and backend not in SUPPORTED_FERMIONIC_BACKENDS:
+        backend = "tequila"
 
     if backend not in SUPPORTED_FERMIONIC_BACKENDS:
         raise TequilaException(f"Fermionic backend {backend} not supported")
