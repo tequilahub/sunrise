@@ -113,17 +113,24 @@ def get_expval_and_grad_civector(
     # Now we have to compute the gradient of all parameters with respect to all possible variables
     ang_grad = np.zeros((len(params), len(total_variables)))
     ang_grad_bra = np.zeros((len(params_bra), len(total_variables)))
-    # TODO: Improve this using tequila Objective, and copy paste in the other functions
     for i, pa in enumerate(params):
         if isinstance(pa, FixedVariable):
             continue
+        # only the variables pa depends on have a nonzero derivative
+        pa = 1 * pa
+        pa_variables = pa.extract_variables()
         for j, an in enumerate(total_variables):
-            ang_grad[i, j] = simulate(grad(1 * pa, an), variables=dangles)
+            if an in pa_variables:
+                ang_grad[i, j] = simulate(grad(pa, an), variables=dangles)
     for i, pa in enumerate(params_bra):
         if isinstance(pa, FixedVariable):
             continue
+        # only the variables pa depends on have a nonzero derivative
+        pa = 1 * pa
+        pa_variables = pa.extract_variables()
         for j, an in enumerate(total_variables):
-            ang_grad_bra[i, j] = simulate(grad(1 * pa, an), variables=dangles)
+            if an in pa_variables:
+                ang_grad_bra[i, j] = simulate(grad(pa, an), variables=dangles)
     gradients = np.add(
         gradients_beforesum.dot(ang_grad), gradients_beforesum_bra.dot(ang_grad_bra)
     )
@@ -191,8 +198,12 @@ def get_energy_and_grad_civector(
     for i, pa in enumerate(params):
         if isinstance(pa, FixedVariable):
             continue
+        # only the variables pa depends on have a nonzero derivative
+        pa = 1 * pa
+        pa_variables = pa.extract_variables()
         for j, an in enumerate(total_variables):
-            ang_grad[i, j] = simulate(grad(1 * pa, an), variables=dangles)
+            if an in pa_variables:
+                ang_grad[i, j] = simulate(grad(pa, an), variables=dangles)
     gradients = gradients_beforesum.dot(ang_grad)
     return energy, 2 * gradients
 
@@ -298,13 +309,21 @@ def get_expval_and_grad_civector_nocache(
     for i, pa in enumerate(params):
         if isinstance(pa, FixedVariable):
             continue
+        # only the variables pa depends on have a nonzero derivative
+        pa = 1 * pa
+        pa_variables = pa.extract_variables()
         for j, an in enumerate(total_variables):
-            ang_grad[i, j] = simulate(grad(1 * pa, an), variables=dangles)
+            if an in pa_variables:
+                ang_grad[i, j] = simulate(grad(pa, an), variables=dangles)
     for i, pa in enumerate(params_bra):
         if isinstance(pa, FixedVariable):
             continue
+        # only the variables pa depends on have a nonzero derivative
+        pa = 1 * pa
+        pa_variables = pa.extract_variables()
         for j, an in enumerate(total_variables):
-            ang_grad_bra[i, j] = simulate(grad(1 * pa, an), variables=dangles)
+            if an in pa_variables:
+                ang_grad_bra[i, j] = simulate(grad(pa, an), variables=dangles)
     gradients = np.add(
         gradients_beforesum.dot(ang_grad), gradients_beforesum_bra.dot(ang_grad_bra)
     )
@@ -373,8 +392,12 @@ def get_energy_and_grad_civector_nocache(
     for i, pa in enumerate(params):
         if isinstance(pa, FixedVariable):
             continue
+        # only the variables pa depends on have a nonzero derivative
+        pa = 1 * pa
+        pa_variables = pa.extract_variables()
         for j, an in enumerate(total_variables):
-            ang_grad[i, j] = simulate(grad(1 * pa, an), variables=dangles)
+            if an in pa_variables:
+                ang_grad[i, j] = simulate(grad(pa, an), variables=dangles)
     gradients = gradients_beforesum.dot(ang_grad)
 
     return energy, 2 * gradients
