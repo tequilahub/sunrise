@@ -1,4 +1,6 @@
+import importlib.util
 import random
+import sys
 from datetime import datetime, timezone
 from unittest import mock
 
@@ -7,12 +9,14 @@ import pytest
 import tequila as tq
 from numpy import isclose
 from openfermion import FermionOperator
+from tequila.circuit.noise import BitFlip
 
 import sunrise as sun
 import sunrise.expval.minimize as sn_minimize
 import sunrise.expval.simulate_circuit as sn_simulate_circuit
 from sunrise.expval import (
     INSTALLED_FERMIONIC_BACKENDS,
+    NOISE_SIMULATORS,
     SUPPORTED_FERMIONIC_BACKENDS,
     Braket,
 )
@@ -717,7 +721,7 @@ def test_pick_backend_default():
 
 
 @pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
-def test_pick_backend_verifies(backend):
+def test_pick_backend_verifies(backend, fake_noise_simulator):
     assert sun.pick_backend(backend) == backend
     assert sun.pick_backend(backend.upper()) == backend
     assert sun.pick_backend(backend, samples=100) == backend
@@ -727,13 +731,164 @@ def test_pick_backend_verifies(backend):
             sun.pick_backend(backend, noise="device")
 
 
-def test_pick_backend_samples_noise():
+@pytest.fixture
+def fake_noise_simulator():
+    # the routing tests mock tequila's simulation, they only need qiskit to look installed for noise
+    with mock.patch.dict(
+        tq.simulators.simulator_api.INSTALLED_NOISE_SAMPLERS, {"qiskit": None}
+    ):
+        yield
+
+
+def test_pick_backend_samples_noise(fake_noise_simulator):
     # every fermionic backend samples, only noise and devices need the tequila backend
     assert sun.pick_backend(samples=100) == sun.pick_backend()
     assert sun.pick_backend(noise="device") == "tequila"
+    assert sun.pick_backend(device="some_device") == "tequila"
     assert sun.pick_backend("tequila", samples=100) == "tequila"
     with pytest.raises(tq.TequilaException):
         sun.pick_backend("qulacs")
+
+
+def _h2_upccd():
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6"
+    mol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
+    )
+    U = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f").make_ansatz("UpCCD")
+    return mol, U, {v: 0.3 for v in U.extract_variables()}
+
+
+def test_pick_backend_needs_noise_simulator():
+    # without a tequila simulator that applies noise, say what to install
+    with (
+        mock.patch.dict(
+            tq.simulators.simulator_api.INSTALLED_NOISE_SAMPLERS, clear=True
+        ),
+        pytest.raises(tq.TequilaException, match="qiskit-aer"),
+    ):
+        sun.pick_backend(noise=BitFlip(0.1, 1))
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"noise": BitFlip(0.1, 1)}, {"device": "some_device"}]
+)
+def test_braket_noise_device_reach_tequila(kwargs, fake_noise_simulator):
+    # noise and devices are simulated by tequila: check they reach its compile with the qubit braket
+    mol, U, variables = _h2_upccd()
+    with mock.patch.object(sn_minimize, "tq_compile") as tq_compile:
+        sun.simulate(Braket(molecule=mol, ket=U), variables, samples=100, **kwargs)
+    assert tq_compile.call_count == 2  # the braket, then the whole objective
+    braket = tq_compile.call_args_list[0].kwargs["objective"]
+    assert isinstance(braket.args[0], tq.objective.objective.ExpectationValueImpl)
+    for c in tq_compile.call_args_list:
+        assert c.kwargs["samples"] == 100
+        for k, v in kwargs.items():
+            assert c.kwargs[k] is v
+        if "noise" in kwargs:
+            # tequila only falls back to cirq or pyquil, sunrise prefers qiskit
+            assert c.kwargs["backend"] == "qiskit"
+
+
+def test_fcircuit_noise_device_reach_tequila(fake_noise_simulator):
+    mol, U, variables = _h2_upccd()
+    noise = BitFlip(0.1, 1)
+    with mock.patch.object(sn_simulate_circuit, "tq_simulate") as tq_simulate:
+        sun.simulate(U, variables, samples=100, noise=noise, mol=mol)
+        sun.simulate(U, variables, samples=100, device="some_device", mol=mol)
+    assert tq_simulate.call_count == 2
+    for c in tq_simulate.call_args_list:
+        assert isinstance(c.args[0], tq.QCircuit)
+        assert c.kwargs["samples"] == 100
+    assert tq_simulate.call_args_list[0].kwargs["noise"] is noise
+    assert tq_simulate.call_args_list[0].kwargs["backend"] == "qiskit"
+    assert tq_simulate.call_args_list[1].kwargs["device"] == "some_device"
+    if HAS_SPEX:
+        with pytest.raises(tq.TequilaException):
+            sun.simulate(U, variables, samples=100, noise=noise, backend="spex")
+
+
+def test_minimize_noise_device_reach_tequila(fake_noise_simulator):
+    mol, U, _ = _h2_upccd()
+    noise = BitFlip(0.1, 1)
+    with (
+        mock.patch.object(sn_minimize, "tq_compile") as tq_compile,
+        mock.patch.object(sn_minimize, "tminimize") as tminimize,
+    ):
+        sun.minimize(Braket(molecule=mol, ket=U), samples=100, noise=noise)
+    # the braket and its gradient terms are compiled for qiskit (the fallback), with the noise
+    assert tq_compile.call_count > 0
+    for c in tq_compile.call_args_list:
+        assert c.kwargs["noise"] is noise
+        assert c.kwargs["samples"] == 100
+        assert c.kwargs["backend"] == "qiskit"
+    # tequila's minimize compiles again, so it must keep the noise simulator
+    assert tminimize.call_args.kwargs["backend"] == "qiskit"
+    if HAS_SPEX:
+        with pytest.raises(tq.TequilaException):
+            sun.minimize(
+                Braket(molecule=mol, ket=U), samples=100, noise=noise, backend="spex"
+            )
+
+
+def test_sampled_gradient_tequila_backend():
+    # the gradient of <U|H|U> sums transition elements <U|H|U(x+s)> and their conjugates: sampled separately,
+    # their imaginary parts did not cancel and tequila's optimizers raised "imaginary part detected"
+    mol, U, variables = _h2_upccd()
+    E = Braket(molecule=mol, ket=U)
+    dE = sun.grad(E, U.extract_variables()[0])
+    assert np.isreal(sun.simulate(dE, variables, samples=1000, fbackend="tequila"))
+
+
+NOISE_BACKENDS = [
+    b
+    for b in NOISE_SIMULATORS
+    if b in tq.simulators.simulator_api.INSTALLED_NOISE_SAMPLERS
+]
+
+
+@pytest.mark.skipif(not NOISE_BACKENDS, reason="no tequila noise backend installed")
+def test_noisy_braket_matches_tequila():
+    mol, U, variables = _h2_upccd()
+    noise = BitFlip(0.2, 1)
+    backend = NOISE_BACKENDS[0]
+    # without a backend sunrise picks the first installed noise simulator
+    E = sun.simulate(Braket(molecule=mol, ket=U), variables, samples=10000, noise=noise)
+    # the same qubit circuit the tequila fermionic backend builds
+    qU = U.to_upthendown(mol.n_orbitals).to_qcircuit(mol)
+    tqE = tq.simulate(
+        tq.ExpectationValue(H=mol.make_hamiltonian(), U=qU),
+        variables,
+        samples=10000,
+        noise=noise,
+        backend=backend,
+    )
+    assert isclose(E, tqE, atol=0.1)
+
+
+# TODO: remove the tequila check once tequilahub/tequila#486 is in a tequila release
+HAS_FAKE_DEVICES = (
+    "qiskit" in NOISE_BACKENDS
+    and importlib.util.find_spec("qiskit_ibm_runtime") is not None
+    and hasattr(
+        sys.modules.get("tequila.simulators.simulator_qiskit"), "HAS_FAKE_DEVICES"
+    )
+)
+
+
+@pytest.mark.skipif(
+    not HAS_FAKE_DEVICES,
+    reason="needs qiskit-ibm-runtime and tequilahub/tequila#486 for fake IBM devices",
+)
+@pytest.mark.parametrize(
+    "kwargs", [{"device": "fake_manila"}, {"noise": "device", "device": "fake_manila"}]
+)
+def test_braket_fake_device(kwargs):
+    mol, U, variables = _h2_upccd()
+    E = Braket(molecule=mol, ket=U)
+    exact = sun.simulate(E, variables)
+    noisy = sun.simulate(E, variables, samples=4000, backend="qiskit", **kwargs)
+    assert abs(noisy - exact) < 0.3  # the device noise shifts the energy, not more
 
 
 def test_compile_uses_picked_backend():

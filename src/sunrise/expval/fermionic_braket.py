@@ -7,7 +7,8 @@ from copy import deepcopy
 from math import pi, sqrt
 from typing import Any
 
-from openfermion import hermitian_conjugated, normal_ordered
+from numpy import real
+from openfermion import hermitian_conjugated, is_hermitian, normal_ordered
 from openfermion.ops.operators.fermion_operator import FermionOperator
 from tequila import Objective, TequilaException, assign_variable
 from tequila import grad as tqgrad
@@ -305,6 +306,15 @@ def _grad_FermBraket(objective: FermBraketImpl, variable: Variable = None) -> Ob
                     dO += (
                         scale * w * inner * Objective(args=[e], transformation=identity)
                     )
+    # for <U|A|U> with A Hermitian the bra and ket terms are complex conjugates: keep the real part, sampling
+    # leaves an imaginary one that tequila's optimizers reject
+    op = objective.operator
+    if objective.is_diagonal and (
+        op is None
+        or isinstance(op, str)
+        or (isinstance(op, FermionOperator) and is_hermitian(op))
+    ):
+        dO = dO.apply(real)
     return dO
 
 

@@ -17,12 +17,16 @@ from tequila.circuit.noise import NoiseModel
 from tequila.objective import QTensor, format_variable_dictionary
 from tequila.objective.objective import Objective, Variable, Variables, assign_variable
 from tequila.optimizers import minimize as tminimize
-from tequila.simulators.simulator_api import INSTALLED_SAMPLERS
+from tequila.simulators.simulator_api import (
+    INSTALLED_NOISE_SAMPLERS,
+    INSTALLED_SAMPLERS,
+)
 from tequila.simulators.simulator_api import compile as tq_compile
 from tequila.simulators.simulator_base import BackendCircuit
 
 from sunrise.expval import (
     INSTALLED_FERMIONIC_BACKENDS,
+    NOISE_SIMULATORS,
     SUPPORTED_FERMIONIC_BACKENDS,
     pick_backend,
 )
@@ -70,7 +74,9 @@ def minimize(
         final variables to ``save_to + "_variables.json"`` (load them with ``sun.Variables.load``).
         Needs a tequila release with tequilahub/tequila#482.
     *args, **kwargs
-        Passed on to ``tequila.minimize``.
+        Passed on to ``tequila.minimize``. ``samples``, ``noise`` and ``device`` are compiled
+        into the fermionic brakets; noise and devices need the fermionic backend "tequila" and a
+        qubit simulator that supports them (see ``simulate``).
 
     Returns
     -------
@@ -101,6 +107,11 @@ def minimize(
                 "save_to is not available yet: wait for tequilahub/tequila#482 to be released in tequila"
             )
         kwargs["save_to"] = save_to
+    if kwargs.get("noise") is not None and kwargs.get("backend") in (None, "tequila"):
+        # tequila itself only falls back to cirq or pyquil
+        kwargs["backend"] = next(
+            (b for b in NOISE_SIMULATORS if b in INSTALLED_NOISE_SAMPLERS), None
+        )
     if "fbackend" in kwargs:
         fbackend = kwargs["fbackend"]
     elif "fermionic_backend" in kwargs:
@@ -110,22 +121,25 @@ def minimize(
         if kwargs["backend"] not in SUPPORTED_BACKENDS:
             kwargs.pop("backend")
     else:
-        fbackend = pick_backend()
+        fbackend = pick_backend(noise=kwargs.get("noise"), device=kwargs.get("device"))
     if "backend" not in kwargs:
         kwargs["backend"] = None
     if hasattr(objective, "args") and any(
         type(arg).__name__ == "FermBraketImpl" for arg in objective.args
     ):
-        dE = grad(objective=objective, variable=variables, args=args, kwargs=kwargs)
-        dE = {
-            g: compile(dE[g], fbackend=fbackend, backend=kwargs["backend"]) for g in dE
+        # samples, noise and device are compiled in here, tequila's minimize gets the compiled objectives
+        compile_kwargs = {
+            k: kwargs.get(k) for k in ("backend", "samples", "noise", "device")
         }
+        dE = grad(objective=objective, variable=variables, args=args, kwargs=kwargs)
+        dE = {g: compile(dE[g], fbackend=fbackend, **compile_kwargs) for g in dE}
         nargs = [
-            compile(Objective(args=[arg]), fbackend=fbackend, backend=kwargs["backend"])
+            compile(Objective(args=[arg]), fbackend=fbackend, **compile_kwargs)
             for arg in objective.args
         ]
         objective = Objective(args=nargs, transformation=objective.transformation)
-        kwargs["backend"] = None
+        if kwargs.get("noise") is None and kwargs.get("device") is None:
+            kwargs["backend"] = None
         return tminimize(
             *args,
             objective=objective,
@@ -244,12 +258,19 @@ def simulate(
         Values of the variables, with tequila Variables or hashable names as keys.
     samples : int, optional
         Number of samples. If None, the exact wavefunction/expectation is computed.
+        Needed with ``noise`` or ``device``.
     backend : str, optional
-        Backend name. If None, it is chosen automatically.
+        Backend name: a fermionic backend or a tequila qubit simulator. If None, it is chosen
+        automatically.
     noise : NoiseModel, optional
-        Noise model to apply.
-    device : str, optional
-        Device on which (or in emulation of which) to sample.
+        Tequila noise model (``tequila.circuit.noise``). Simulated with the fermionic backend
+        "tequila" on a qubit simulator that supports noise: ``backend``, or if None the first
+        installed of ``NOISE_SIMULATORS`` (qiskit needs ``pip install qiskit-aer``). The other
+        fermionic backends raise an error.
+    device : optional
+        Device on which (or in emulation of which) to sample. Needs ``samples`` and ``backend``,
+        e.g. a fake IBM device ("fake_manila", needs qiskit-ibm-runtime and tequilahub/tequila#486
+        in a tequila release) with ``backend="qiskit"``, or "Sycamore" with ``backend="cirq"``.
     initial_state : int or QubitWaveFunction, optional
         Initial state of the circuit. If None, an FCircuit keeps its stored initial state
         and other circuits start from 0.
@@ -279,6 +300,11 @@ def simulate(
     """
 
     variables = format_variable_dictionary(variables)
+    if noise is not None and backend in (None, "tequila"):
+        # tequila itself only falls back to cirq or pyquil
+        backend = next(
+            (b for b in NOISE_SIMULATORS if b in INSTALLED_NOISE_SAMPLERS), None
+        )
 
     if isinstance(objective, list):
         return [
@@ -307,6 +333,8 @@ def simulate(
             variables=variables,
             backend=backend,
             samples=samples,
+            noise=noise,
+            device=device,
             initial_state=initial_state,
             **kwargs,
         )
@@ -361,9 +389,10 @@ def compile(
     backend : str, optional
         Backend name. If None, it is chosen automatically.
     noise : NoiseModel, optional
-        Noise model to apply.
+        Noise model to apply. Needs ``samples`` and the fermionic backend "tequila".
     device : optional
-        Device on which (or in emulation of which) to sample.
+        Device on which (or in emulation of which) to sample. Needs ``samples`` and the
+        fermionic backend "tequila".
     *args, **kwargs
         Passed on to tequila's compile.
 
