@@ -5,6 +5,7 @@ qubit Psi4 molecule.
 from __future__ import annotations
 
 import copy
+import os
 import typing
 import warnings
 from dataclasses import dataclass
@@ -18,12 +19,21 @@ from tequila.objective.objective import Variables
 from .chemistry_tools import (
     ActiveSpaceData,
     Amplitudes,
+    CholeskyTensor,
     ClosedShellAmplitudes,
     NBodyTensor,
     OrbitalData,
     ParametersQC,
 )
 from .qc_base import QuantumChemistryBase
+
+# Psi4 sets one thread when imported, and numpy shares that OpenMP pool, so all linear algebra in
+# the process runs on one core (about 3.5x slower); keep a thread count that was chosen on purpose.
+# Psi4's own calculations still run with one thread, see _run_psi4.
+if psi4.core.get_num_threads() == 1:
+    psi4.set_num_threads(
+        int(os.environ.get("OMP_NUM_THREADS", os.cpu_count())), quiet=True
+    )
 
 
 class TequilaPsi4Exception(TequilaException):
@@ -79,6 +89,10 @@ class Psi4Mixin:
         the kwargs: a Psi4 HF wavefunction (then HF is not recomputed), or a dictionary or filename
         in the format of ``wfn.to_file()``, from which the integrals are computed
         unless they are given as well. ``point_group`` selects the (Abelian) point group Psi4 computes in.
+        ``cholesky_tolerance`` (float) stores the Cholesky vectors of the two-body integrals up to this
+        tolerance (e.g. 1e-8) instead of the exact integrals, False the exact ones; by default (None) the
+        Cholesky vectors with tolerance 1e-8 are stored only if the exact integrals would need more than
+        2 GB. The Psi4 HF run is not changed.
     """
 
     def _make_psi4_active_space_data(self, active_orbitals, reference=None):
@@ -442,6 +456,7 @@ class Psi4Mixin:
         """Run (or reuse) the Psi4 HF calculation and set up the integral manager with its orbitals and integrals."""
         # get HF wavefunction and orbital coefficients
         ref_wfn = kwargs.pop("ref_wfn", None)
+        cholesky_tolerance = kwargs.pop("cholesky_tolerance", None)
         if ref_wfn is not None:
             hf_energy = ref_wfn.energy()
         else:
@@ -468,10 +483,56 @@ class Psi4Mixin:
             # get integrals in atomic basis
             S = numpy.asarray(mints.ao_overlap())
             h = numpy.asarray(wfn.H())
-            g = numpy.asarray(mints.ao_eri())
             c = float(wfn.variables()["NUCLEAR REPULSION ENERGY"])
+            exact_bytes = basisset.nbf() ** 4 * 8
+            auto = (
+                cholesky_tolerance is None and exact_bytes > CholeskyTensor.auto_bytes
+            )
+            if auto:
+                cholesky_tolerance = CholeskyTensor.default_tolerance
+            if cholesky_tolerance:
+                offsets = [
+                    basisset.shell_to_basis_function(i)
+                    for i in range(basisset.nshell())
+                ] + [basisset.nbf()]
+                nsh = basisset.nshell()
+                diagonal = numpy.zeros((offsets[-1], offsets[-1]))
+                for i in range(nsh):
+                    for j in range(nsh):
+                        b = numpy.asarray(mints.ao_eri_shell(i, j, i, j))
+                        diagonal[
+                            offsets[i] : offsets[i + 1], offsets[j] : offsets[j + 1]
+                        ] = numpy.einsum("pqpq -> pq", b)
 
-            g = NBodyTensor(elems=numpy.asarray(g), ordering="chem")
+                def eri_block(i, j):
+                    block = numpy.empty(
+                        (
+                            offsets[-1],
+                            offsets[-1],
+                            offsets[i + 1] - offsets[i],
+                            offsets[j + 1] - offsets[j],
+                        )
+                    )
+                    for m in range(nsh):
+                        for n in range(nsh):
+                            block[
+                                offsets[m] : offsets[m + 1], offsets[n] : offsets[n + 1]
+                            ] = numpy.asarray(mints.ao_eri_shell(m, n, i, j))
+                    return block
+
+                g = CholeskyTensor.from_blocks(
+                    diagonal, offsets, eri_block, tolerance=cholesky_tolerance
+                )
+                if auto:
+                    warnings.warn(
+                        f"stored Cholesky vectors ({g.vectors.nbytes / 1e9:.2f} GB, tolerance "
+                        f"{cholesky_tolerance:.0e}) instead of the exact two-body integrals "
+                        f"({exact_bytes / 1e9:.2f} GB); pass cholesky_tolerance=False to keep the exact ones",
+                        TequilaWarning,
+                    )
+            else:
+                g = numpy.asarray(mints.ao_eri())
+                g = NBodyTensor(elems=numpy.asarray(g), ordering="chem")
 
             kwargs["overlap_integrals"] = S
             kwargs["two_body_integrals"] = g
@@ -548,8 +609,10 @@ class Psi4Mixin:
         psi4.core.clean_variables()
         psi4.core.clean_options()
 
-        if "threads" in kwargs:
-            psi4.set_num_threads(nthread=kwargs["threads"])
+        # psi4 itself keeps one thread unless asked: with several, degenerate orbitals can come out
+        # rotated differently from run to run; numpy gets its threads back below
+        numpy_threads = psi4.core.get_num_threads()
+        psi4.set_num_threads(kwargs.get("threads", 1), quiet=True)
 
         if filename is None:
             filename = f"{self.parameters.filename}_{method}.out"
@@ -611,6 +674,7 @@ class Psi4Mixin:
             wfn=wfn,
             mol=mol,
         )
+        psi4.set_num_threads(numpy_threads, quiet=True)
         return energy, wfn
 
     def _extract_active_space(self, arr):

@@ -16,6 +16,7 @@ from tequila import TequilaException, TequilaWarning
 from sunrise.molecules import fermionic_base, hybrid_base, qubit_base
 from sunrise.molecules.qubit_base import Molecule as QubitMolecule
 from sunrise.molecules.qubit_base.chemistry_tools import (
+    CholeskyTensor,
     NBodyTensor,
     OrbitalData,
     ParametersQC,
@@ -76,6 +77,10 @@ def Molecule(
         Passed to the molecule class, e.g. ``charge``, ``frozen_core``, ``active_orbitals``, ``transformation``,
         ``n_pno``, or the integrals for the base backend. ``units`` defaults to ``"angstrom"``.
         For ``nature="hybrid"`` ``select`` sets the encoding of the orbitals.
+        ``cholesky_tolerance`` (float) stores Cholesky vectors of the two-body integrals up to this
+        tolerance instead of the N**4 tensor; ``False`` keeps the exact integrals. By default PySCF
+        and Psi4 switch to tolerance 1e-8 (with a warning) when the exact integrals would take more
+        than 2 GB, i.e. more than about 126 basis functions.
 
     Returns
     -------
@@ -259,9 +264,16 @@ def load_molecule(
             if "backend_data" in f
             else None
         )
-    integrals["two_body_integrals"] = NBodyTensor(
-        elems=integrals["two_body_integrals"], ordering="chem"
-    )
+        tolerance = f["two_body_integrals"].attrs.get("cholesky_tolerance")
+    if integrals["two_body_integrals"].ndim == 3:
+        integrals["two_body_integrals"] = CholeskyTensor(
+            integrals["two_body_integrals"],
+            tolerance=None if tolerance is None else float(tolerance),
+        )
+    else:
+        integrals["two_body_integrals"] = NBodyTensor(
+            elems=integrals["two_body_integrals"], ordering="chem"
+        )
 
     backends = NATURE_BACKENDS[data["nature"]]
     backend = data["backend"]

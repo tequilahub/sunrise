@@ -10,9 +10,14 @@ import warnings
 import numpy
 import pyscf
 from pyscf import fci
-from tequila import BitNumbering, QubitWaveFunction, TequilaException
+from tequila import BitNumbering, QubitWaveFunction, TequilaException, TequilaWarning
 
-from .chemistry_tools import NBodyTensor, OrbitalData, ParametersQC
+from .chemistry_tools import (
+    CholeskyTensor,
+    NBodyTensor,
+    OrbitalData,
+    ParametersQC,
+)
 from .qc_base import QuantumChemistryBase
 
 
@@ -75,7 +80,10 @@ class PySCFMixin:
     *args, **kwargs
         Passed to the backend base class (e.g. ``transformation``, ``select``). If ``one_body_integrals``
         is not given, PySCF computes all integrals. Additional keywords used here: ``point_group``
-        (str, "c1" disables symmetry; default is to detect it) and ``verbose`` (PySCF verbosity of the HF run).
+        (str, "c1" disables symmetry; default is to detect it), ``verbose`` (PySCF verbosity of the HF run)
+        and ``cholesky_tolerance`` (float: store the Cholesky vectors of the two-body integrals up to this
+        tolerance, e.g. 1e-8, and use them in the HF run too; False: store the exact integrals; default
+        None: Cholesky vectors with tolerance 1e-8 only if the exact integrals would need more than 2 GB).
     """
 
     def __init__(self, parameters: ParametersQC, *args, **kwargs):
@@ -112,6 +120,41 @@ class PySCFMixin:
 
             # solve restricted HF
             mf = pyscf.scf.RHF(mol)
+            cholesky_tolerance = kwargs.pop("cholesky_tolerance", None)
+            exact_bytes = mol.nao_nr() ** 4 * 8
+            auto = (
+                cholesky_tolerance is None and exact_bytes > CholeskyTensor.auto_bytes
+            )
+            if auto:
+                cholesky_tolerance = CholeskyTensor.default_tolerance
+            if cholesky_tolerance:
+                ao = mol.ao_loc_nr()
+                nbas = mol.nbas
+                diagonal = numpy.zeros((ao[-1], ao[-1]))
+                for i in range(nbas):
+                    for j in range(nbas):
+                        b = mol.intor("int2e", shls_slice=(i, i + 1, j, j + 1) * 2)
+                        diagonal[ao[i] : ao[i + 1], ao[j] : ao[j + 1]] = numpy.einsum(
+                            "pqpq -> pq", b
+                        )
+                g_ao = CholeskyTensor.from_blocks(
+                    diagonal,
+                    ao,
+                    lambda i, j: mol.intor(
+                        "int2e", shls_slice=(0, nbas, 0, nbas, i, i + 1, j, j + 1)
+                    ),
+                    tolerance=cholesky_tolerance,
+                )
+                if auto:
+                    warnings.warn(
+                        f"stored Cholesky vectors ({g_ao.vectors.nbytes / 1e9:.2f} GB, tolerance "
+                        f"{cholesky_tolerance:.0e}) instead of the exact two-body integrals "
+                        f"({exact_bytes / 1e9:.2f} GB); pass cholesky_tolerance=False to keep the exact ones",
+                        TequilaWarning,
+                    )
+                # HF with the same vectors, so it never builds the n**4 integrals either
+                mf = mf.density_fit()
+                mf.with_df._cderi = pyscf.lib.pack_tril(g_ao.vectors)
             mf.verbose = False
             if "verbose" in kwargs:
                 mf.verbose = kwargs["verbose"]
@@ -136,9 +179,10 @@ class PySCFMixin:
             # compute mo integrals
             mo_coeff = mf.mo_coeff
             h_ao = mol.intor("int1e_kin") + mol.intor("int1e_nuc")
-            g_ao = mol.intor("int2e", aosym="s1")
             S = mol.intor_symmetric("int1e_ovlp")
-            g_ao = NBodyTensor(elems=g_ao, ordering="mulliken")
+            if not cholesky_tolerance:
+                g_ao = mol.intor("int2e", aosym="s1")
+                g_ao = NBodyTensor(elems=g_ao, ordering="mulliken")
 
             self.pyscf_molecule = mol
 
@@ -385,8 +429,15 @@ class PySCFMixin:
             raise ValueError(f"unknown method: {method}")
 
     def _get_hf(self, do_not_solve=True, **kwargs):
-        """Return a PySCF RHF object built from the stored integrals; the SCF is only run if ``do_not_solve`` is False."""
-        c, h1, h2 = self.get_integrals(ordering="mulliken")
+        """Return a PySCF RHF object built from the stored integrals; the SCF is only run if ``do_not_solve`` is False.
+
+        With Cholesky vectors (``cholesky_tolerance``) it is a density-fitted RHF object that uses them.
+        """
+        cholesky = isinstance(self.integral_manager.two_body_integrals, CholeskyTensor)
+        if cholesky:
+            c, h1, L = self.integral_manager.get_cholesky_integrals()
+        else:
+            c, h1, h2 = self.get_integrals(ordering="mulliken")
         norb = self.n_orbitals
         nelec = self.n_electrons
 
@@ -402,7 +453,12 @@ class PySCFMixin:
         hf = pyscf.scf.RHF(pyscf_mol)
         hf.get_hcore = lambda *args: h1
         hf.get_ovlp = lambda *args: numpy.eye(norb)
-        hf._eri = pyscf.ao2mo.restore(8, h2.elems, norb)
+        if cholesky:
+            # the vectors go in as density-fitting tensor, no n**4 integrals
+            hf = hf.density_fit()
+            hf.with_df._cderi = pyscf.lib.pack_tril(L.vectors)
+        else:
+            hf._eri = pyscf.ao2mo.restore(8, h2.elems, norb)
 
         if do_not_solve:
             hf.mo_coeff = mo_coeff
@@ -435,6 +491,9 @@ class PySCFMixin:
 
         if hf is None:
             hf = self._get_hf(**kwargs)
+        if getattr(hf, "with_df", None) is not None:
+            # no density-fitted CISD in PySCF, it needs the integrals (n**4 / 4)
+            hf._eri = hf.with_df._cderi.T @ hf.with_df._cderi
         cisd = ci.RCISD(hf)
         cisd.kernel()
         return cisd
@@ -446,6 +505,11 @@ class PySCFMixin:
         if hf is None:
             hf = self._get_hf(**kwargs)
         mp2 = mp.MP2(hf)
+        if getattr(hf, "with_df", None) is not None and not hf.converged:
+            # DF-MP2 needs canonical orbitals; the iterative MP2 needs the integrals (n**4 / 4)
+            cderi = hf.with_df._cderi
+            hf._eri = cderi.T @ cderi
+            mp2 = mp.mp2.RMP2(hf)
         mp2.kernel()
         return mp2
 

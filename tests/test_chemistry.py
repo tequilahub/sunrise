@@ -15,6 +15,7 @@ import sunrise as sun
 import sunrise.molecules.qubit_base as qc
 import sunrise.molecules.qubit_base.chemistry_tools
 import sunrise.molecules.qubit_base.qc_base as qcb
+from sunrise.molecules.qubit_base.chemistry_tools import CholeskyTensor
 
 HAS_PYSCF = "pyscf" in qc.INSTALLED_QCHEMISTRY_BACKENDS
 HAS_PSI4 = "psi4" in qc.INSTALLED_QCHEMISTRY_BACKENDS
@@ -1856,10 +1857,11 @@ def test_hao_molecule_edges_pyscf():
     hao, edges = sun.CLPO.generate_HAO_molecule_edges(mol)
     assert edges == [(0, 2), (1, 3)]
     ref = sun.CLPO.generate_HAO_molecule(mol)
-    assert numpy.allclose(
-        hao.integral_manager.orbital_coefficients,
-        ref.integral_manager.orbital_coefficients,
-    )
+    # same orbitals up to order and sign: the two Be hybrids are equivalent, and two HF runs
+    # (multithreaded BLAS) can swap them, so each orbital must match one of the other set
+    c, c_ref = (m.integral_manager.orbital_coefficients for m in (hao, ref))
+    overlap = abs(c.T @ mol.integral_manager.overlap_integrals @ c_ref)
+    assert numpy.allclose(overlap.max(axis=1), 1.0, atol=1.0e-4)
     _, edges = mol.use_HAO_orbitals_and_edges()
     assert edges == [(0, 2), (1, 3)]
 
@@ -2240,3 +2242,76 @@ def test_nbody_tensor_getitem_setitem():
     g[1] = 0.0
     assert numpy.allclose(g.elems[1], 0.0)
     assert numpy.allclose(g.elems[0, 1, 2, 3], 5.0)
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in qc.INSTALLED_QCHEMISTRY_BACKENDS if b != "madness"]
+)
+def test_cholesky_integrals(backend, tmp_path, monkeypatch):
+    geometry = "O 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59"
+    kwargs = {
+        "geometry": geometry,
+        "basis_set": "6-31g",
+        "active_orbitals": [1, 2, 3, 4, 5, 6],
+    }
+    if backend == "base":
+        # dense integrals given directly are decomposed
+        skip_if_not_installed("pyscf")
+        c, h, g = sun.Molecule(**kwargs, backend="pyscf").get_integrals(
+            ignore_active_space=True
+        )
+        kwargs.update(one_body_integrals=h, two_body_integrals=g, nuclear_repulsion=c)
+    skip_if_not_installed(backend)
+    exact = sun.Molecule(**kwargs, backend=backend)
+    mol = sun.Molecule(**kwargs, backend=backend, cholesky_tolerance=1e-8)
+    # Cholesky vectors are stored, not the four-index tensor
+    L = mol.integral_manager.two_body_integrals
+    assert isinstance(L, CholeskyTensor)
+    assert L.tolerance == 1e-8
+    assert numpy.allclose(
+        L.to_dense().elems, exact.integral_manager.two_body_integrals.elems, atol=1e-6
+    )
+    c, h, g = mol.get_integrals()
+    c0, h0, g0 = exact.get_integrals()
+    assert numpy.isclose(c, c0, atol=1e-6)
+    assert numpy.allclose(h, h0, atol=1e-6)
+    assert numpy.allclose(g.elems, g0.elems, atol=1e-6)
+    # same integrals without the four-index tensor
+    c1, h1, L = mol.get_cholesky_integrals()
+    assert numpy.isclose(c1, c)
+    assert numpy.allclose(h1, h)
+    g = mol.get_integrals(ordering="chem")[2].elems
+    assert numpy.allclose(L.to_dense().elems, g)
+    J, K = L.pair_integrals()
+    assert numpy.allclose(J, numpy.einsum("ppqq -> pq", g))
+    assert numpy.allclose(K, numpy.einsum("pqqp -> pq", g))
+    H = mol.make_hardcore_boson_hamiltonian() - exact.make_hardcore_boson_hamiltonian()
+    assert all(abs(x) < 1e-6 for x in H.simplify(0.0).values())
+    if backend == "pyscf":
+        for method in ["hf", "mp2", "cisd", "ccsd"]:
+            assert numpy.isclose(
+                mol.compute_energy(method), exact.compute_energy(method), atol=1e-6
+            )
+    loaded = save_and_load(mol, tmp_path, monkeypatch)
+    assert numpy.allclose(loaded.get_integrals(ordering="chem")[2].elems, g)
+    assert loaded.integral_manager.two_body_integrals.tolerance == 1e-8
+
+
+@pytest.mark.parametrize("backend", ["pyscf", "psi4"])
+def test_cholesky_automatic(backend, monkeypatch):
+    skip_if_not_installed(backend)
+    kwargs = {
+        "geometry": "H 0 0 0\nH 0 0 0.74",
+        "basis_set": "sto-3g",
+        "backend": backend,
+    }
+    # small molecules keep the exact integrals
+    small = sun.Molecule(**kwargs).integral_manager.two_body_integrals
+    assert not isinstance(small, CholeskyTensor)
+    # above the threshold the Cholesky vectors are stored, unless switched off
+    monkeypatch.setattr(CholeskyTensor, "auto_bytes", 0.0)
+    with pytest.warns(tq.TequilaWarning, match="Cholesky"):
+        mol = sun.Molecule(**kwargs)
+    assert isinstance(mol.integral_manager.two_body_integrals, CholeskyTensor)
+    exact = sun.Molecule(**kwargs, cholesky_tolerance=False)
+    assert not isinstance(exact.integral_manager.two_body_integrals, CholeskyTensor)

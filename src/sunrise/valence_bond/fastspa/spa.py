@@ -12,6 +12,7 @@ from tequila.optimizers.optimizer_base import OptimizerResults
 from sunrise import FCircuit, optimize_orbitals
 
 from ...expval.orbital_optimizer import OptimizeOrbitalsResult
+from ...molecules.qubit_base.chemistry_tools import CholeskyTensor
 from .decompose import decompose, make_decomposed_clusters
 from .fast_qtensor import fast_qtensor
 from .fast_rdm import fast_rdm
@@ -32,7 +33,10 @@ def run_spa(
     """Optimize an SPA circuit together with the orbitals of a molecule.
 
     Wraps ``sunrise.optimize_orbitals`` with an ``SPASolver`` that
-    exploits the separability of the SPA circuit.
+    exploits the separability of the SPA circuit. If ``mol`` stores Cholesky vectors
+    (``cholesky_tolerance``) and ``edges`` is a list of pairs, the orbitals are optimized
+    classically with L-BFGS instead, from the pair integrals (pp|qq) and (pq|qp) only, so
+    nothing of size n**4 is built; the other keyword arguments are then ignored.
 
     Parameters
     ----------
@@ -82,6 +86,13 @@ def run_spa(
             mol = mol.use_native_orbitals()
         else:
             initial_guess = None
+    if (
+        isinstance(mol.integral_manager.two_body_integrals, CholeskyTensor)
+        and isinstance(edges, (list, tuple))
+        and all(len(e) in (1, 2) for e in edges)
+    ):
+        # Cholesky vectors: CASSCF would build n**4 tensors, the pair energy needs only n**2
+        return _optimize_spa_orbitals(mol, edges, U, initial_guess)
     grouping = make_decomposed_clusters(U, grouping)
 
     vqe_solver = SPASolver(
@@ -308,6 +319,107 @@ class SPASolver:
         # print("RDMs took {}s".format(time.time()-start))
 
         return rdm1, rdm2
+
+
+def _optimize_spa_orbitals(
+    mol, graph, circuit, initial_guess=None, sweeps=20, maxiter=1000, tol=1e-6
+):
+    """Optimize orbitals and SPA angles from Cholesky vectors, never building n**4 objects.
+
+    The SPA energy needs only h_pp, J_pq = (pp|qq) and K_pq = (pq|qp). For fixed angles,
+    with occupations o_p, amplitudes c_p, s_pq = 1 on the same edge and P_pq = o_p o_q (1 - s_pq),
+
+        E = c + sum_p 2 o_p h_pp + sum_pq (s_pq c_p c_q - P_pq) K_pq + 2 sum_pq P_pq J_pq.
+
+    The orbitals C exp(kappa) are optimized with L-BFGS; the angles are re-solved at every
+    step, so the orbital gradient is the partial derivative (envelope theorem).
+    """
+    from scipy.linalg import expm, expm_frechet
+    from scipy.optimize import minimize as scipy_minimize
+
+    from .spa_classical_solver import (
+        _readout,
+        _to_variables,
+        spa_energy,
+        spa_occupations,
+        split_graph,
+    )
+
+    manager = mol.integral_manager
+    edges, lone = split_graph(graph)
+    active = (
+        list(manager.active_space.active_orbitals)
+        if manager.active_space is not None
+        else list(range(manager.orbital_coefficients.shape[1]))
+    )
+    n = len(active)
+    U0 = numpy.eye(n)
+    if initial_guess is not None:
+        u, _s, vt = numpy.linalg.svd(numpy.asarray(initial_guess, dtype=float))
+        U0 = u @ vt  # nearest orthogonal matrix
+    upper = numpy.triu_indices(n, 1)
+    same = numpy.zeros((n, n), dtype=bool)
+    for e in graph:
+        same[numpy.ix_(e, e)] = True
+    state = {}
+
+    def energy_and_gradient(x):
+        K = numpy.zeros((n, n))
+        K[upper] = x
+        K -= K.T
+        U = U0 @ expm(K)
+        C = manager.orbital_coefficients.copy()
+        C[:, active] = C[:, active] @ U
+        c, h, L = manager.get_cholesky_integrals(orbital_coefficients=C)
+        J, Kx = L.pair_integrals()
+        L = L.vectors
+        d = numpy.einsum("Ppp->Pp", L)
+        eps = numpy.diag(J) + 2.0 * numpy.diag(h)
+        Uhcb = 2.0 * (2.0 * J - Kx)
+        numpy.fill_diagonal(Uhcb, 0.0)
+        hop = Kx.copy()
+        numpy.fill_diagonal(hop, 0.0)
+        theta = _readout(eps, Uhcb, hop, edges, lone, sweeps)
+        E = spa_energy(eps, Uhcb, hop, c, edges, theta, lone)
+        # gradient for C -> C (1 + kappa) in the current orbitals
+        o = spa_occupations(edges, theta, n, lone)
+        amp = numpy.sqrt(o)
+        for (i, j), th in zip(edges, theta):
+            amp[i], amp[j] = numpy.cos(0.5 * th), numpy.sin(0.5 * th)
+        P = numpy.where(same, 0.0, numpy.outer(o, o))
+        W = numpy.where(same, numpy.outer(amp, amp), 0.0) - P
+        G = 4.0 * h * o[None, :]
+        V = d @ P.T
+        # in blocks of vectors with matrix products: no temporary of the size of L
+        for b in range(0, len(L), 128):
+            Lb = L[b : b + 128]
+            G += 4.0 * numpy.matmul(Lb, (Lb * W).transpose(0, 2, 1)).sum(0)
+            G += 8.0 * (Lb * V[b : b + 128, None, :]).sum(0)
+        # chain rule through U0 exp(K)
+        GK = expm_frechet(K.T, U0.T @ U @ G, compute_expm=False)
+        GK = GK - GK.T
+        state.update(U=U, theta=theta, energy=E)
+        return E, GK[upper]
+
+    opt = scipy_minimize(
+        energy_and_gradient,
+        numpy.zeros(len(upper[0])),
+        jac=True,
+        method="L-BFGS-B",
+        options={"maxiter": maxiter, "gtol": tol},
+    )
+    energy_and_gradient(opt.x)
+    result = OptimizeOrbitalsResult()
+    result.old_molecule = mol
+    result.mo_coeff = state["U"]
+    result.molecule = mol.transform_orbitals(
+        orbital_coefficients=state["U"], name="optimized"
+    )
+    result.energy = state["energy"]
+    result.U = circuit
+    result.variables = _to_variables(edges, state["theta"], None)
+    result.iterations = opt.nit
+    return result
 
 
 def make_initial_orbital_guess(edges):
