@@ -1263,6 +1263,80 @@ def test_native_active_space(system, core):
     assert numpy.allclose(eival, eival1)
 
 
+@pytest.mark.skipif(
+    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
+)
+def test_native_active_space_frozen_core():
+    # frozen, core and active are indices in the active space: no frozen_core=False molecule needed
+    geometry = "H 0.0 0.0 0.0\nBe 0.0 0.0 1.3\nH 0.0 0.0 2.6"
+    fc = sun.Molecule(geometry=geometry, units="angstrom", basis_set="sto-3g")
+    full = sun.Molecule(
+        geometry=geometry, units="angstrom", basis_set="sto-3g", frozen_core=False
+    )
+    im = fc.integral_manager
+    act_tot = [o.idx_total for o in im.orbitals if o.idx is not None]
+    assert act_tot == [1, 2, 3, 4, 5, 6]
+    default = sun.orbital_transformations.get_active(
+        im.orbital_coefficients,
+        sun.orbital_transformations.loewdin.get_native_coefficients(im),
+        im.overlap_integrals,
+        act_tot,
+    )
+    pairs = [
+        (fc.use_native_orbitals(core=[1]), full.use_native_orbitals(core=[0, 2])),
+        (
+            fc.use_native_orbitals(active=[0, 1, 2, 3, 4]),
+            full.use_native_orbitals(active=default[:5]),
+        ),
+        # unfreeze shrinks the frozen core
+        (fc.use_native_orbitals(unfreeze=[0]), full.use_native_orbitals()),
+        (
+            fc.use_native_orbitals(unfreeze=[0], core=[0, 2]),
+            full.use_native_orbitals(core=[0, 2]),
+        ),
+    ]
+    for new, old in pairs:
+        assert numpy.allclose(
+            new.integral_manager.orbital_coefficients,
+            old.integral_manager.orbital_coefficients,
+        )
+        assert numpy.isclose(new.compute_energy("fci"), old.compute_energy("fci"))
+    # orbital 3 of the active space (4 in total) is virtual in Hartree-Fock:
+    # frozen keeps it empty, core keeps it doubly occupied and takes two active electrons
+    empty = fc.use_native_orbitals(frozen=[3])
+    occupied = fc.use_native_orbitals(core=[3])
+    for mol in (empty, occupied):
+        frozen = [o.idx_total for o in mol.integral_manager.orbitals if o.idx is None]
+        assert frozen == [0, 4]
+    assert empty.n_electrons == 4
+    assert occupied.n_electrons == 2
+    assert 4 in [o.idx_total for o in occupied.integral_manager.reference_orbitals]
+    # indices in any order and repeated; an orbital in both frozen and core is core
+    same = [
+        (
+            fc.use_native_orbitals(frozen=[3, 1, 3]),
+            fc.use_native_orbitals(frozen=[1, 3]),
+        ),
+        (fc.use_native_orbitals(core=[3, 1, 1]), fc.use_native_orbitals(core=[1, 3])),
+        (
+            fc.use_native_orbitals(frozen=[1, 3], core=[3]),
+            fc.use_native_orbitals(frozen=[1], core=[3]),
+        ),
+        (
+            fc.use_native_orbitals(active=[4, 0, 2, 1, 3, 0]),
+            fc.use_native_orbitals(active=[0, 1, 2, 3, 4]),
+        ),
+    ]
+    for new, old in same:
+        assert numpy.allclose(
+            new.integral_manager.orbital_coefficients,
+            old.integral_manager.orbital_coefficients,
+        )
+        assert [o.idx_total for o in new.integral_manager.reference_orbitals] == [
+            o.idx_total for o in old.integral_manager.reference_orbitals
+        ]
+
+
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
 def test_crosscheck_mp2():
