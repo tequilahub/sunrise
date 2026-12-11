@@ -38,7 +38,7 @@ from sunrise.expval import (
     show_supported_modules,
     pick_backend,
 )
-from sunrise.fermionic_operations import gates
+from sunrise.fermionic_operations import gates, load_circuit
 from sunrise.fermionic_operations.circuit import FCircuit
 from sunrise.expval.minimize import grad, minimize, simulate
 from tequila.objective.objective import Variables
@@ -105,6 +105,7 @@ __all__ = [
     "grad",
     "graph_selection",
     "graphical",
+    "load_circuit",
     "load_molecule",
     "mcvbt",
     "measurement",

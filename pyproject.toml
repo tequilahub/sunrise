@@ -36,6 +36,7 @@ dependencies = [
     "h5py",
     "janpa-py",
     "spex-tequila>=1.1.3",
+    "dill",
 ]
 
 classifiers = [

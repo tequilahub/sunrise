@@ -1138,6 +1138,22 @@ class FCircuit:
         else:
             raise TequilaException(f"Extension {ftype} not supported directly.")
 
+    def save(self, filename: str):
+        """Save the circuit, with gates, parameters and initial state, to a binary file.
+
+        Uses ``dill``, since ``pickle`` can not store the lambdas inside ``Objective`` parameters.
+        Only load files you trust: loading can execute code.
+
+        Parameters
+        ----------
+        filename : str
+            Output file. Load it back with ``FCircuit.load``.
+        """
+        import dill
+
+        with open(filename, "wb") as f:
+            dill.dump(self, f)
+
 
 if __name__ == "__main__":
     import tequila as tq
