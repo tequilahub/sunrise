@@ -52,8 +52,9 @@ def minimize(
     Same as ``tequila.minimize``, but if the objective contains fermionic brakets,
     gradients and objectives are compiled with a fermionic backend first. The
     backend is selected with the keyword ``fbackend`` (or ``fermionic_backend``),
-    or with ``backend`` if it names an installed fermionic backend. Otherwise
-    ``pick_backend`` is used.
+    or with ``backend`` if it names an installed fermionic backend. The name of a tequila qubit
+    simulator as ``backend`` (e.g. "qulacs") maps the circuit to qubits and runs it on that
+    simulator. Otherwise ``pick_backend`` is used.
 
     Parameters
     ----------
@@ -75,8 +76,8 @@ def minimize(
         Needs a tequila release with tequilahub/tequila#482.
     *args, **kwargs
         Passed on to ``tequila.minimize``. ``samples``, ``noise`` and ``device`` are compiled
-        into the fermionic brakets; noise and devices need the fermionic backend "tequila" and a
-        qubit simulator that supports them (see ``simulate``).
+        into the fermionic brakets; noise and devices need a qubit simulator that supports them
+        (see ``simulate``).
 
     Returns
     -------
@@ -121,7 +122,11 @@ def minimize(
         if kwargs["backend"] not in SUPPORTED_BACKENDS:
             kwargs.pop("backend")
     else:
-        fbackend = pick_backend(noise=kwargs.get("noise"), device=kwargs.get("device"))
+        fbackend = pick_backend(
+            backend=kwargs.get("backend"),
+            noise=kwargs.get("noise"),
+            device=kwargs.get("device"),
+        )
     if "backend" not in kwargs:
         kwargs["backend"] = None
     if hasattr(objective, "args") and any(
@@ -260,13 +265,13 @@ def simulate(
         Number of samples. If None, the exact wavefunction/expectation is computed.
         Needed with ``noise`` or ``device``.
     backend : str, optional
-        Backend name: a fermionic backend or a tequila qubit simulator. If None, it is chosen
-        automatically.
+        Backend name: a fermionic backend ("spex", "tcc", "fqe", "ffsim") or a tequila qubit
+        simulator ("qulacs", "qiskit", ...). If None, it is chosen automatically. "spex" is both:
+        it selects the fermionic spex, and the qubit spex is "tequila-spex".
     noise : NoiseModel, optional
-        Tequila noise model (``tequila.circuit.noise``). Simulated with the fermionic backend
-        "tequila" on a qubit simulator that supports noise: ``backend``, or if None the first
-        installed of ``NOISE_SIMULATORS`` (qiskit needs ``pip install qiskit-aer``). The other
-        fermionic backends raise an error.
+        Tequila noise model (``tequila.circuit.noise``). Simulated on a qubit simulator that
+        supports noise: ``backend``, or if None the first installed of ``NOISE_SIMULATORS``
+        (qiskit needs ``pip install qiskit-aer``). The fermionic backends raise an error.
     device : optional
         Device on which (or in emulation of which) to sample. Needs ``samples`` and ``backend``,
         e.g. a fake IBM device ("fake_manila", needs qiskit-ibm-runtime and tequilahub/tequila#486
@@ -373,8 +378,9 @@ def compile(
 
     Same as ``tequila.compile``, but fermionic brakets inside Objectives are
     compiled with a fermionic backend (see ``pick_backend``). Select it with the
-    keyword ``fbackend`` or by passing its name as ``backend``. An ``FCircuit`` is
-    returned unchanged, since fermionic backends do not compile circuits.
+    keyword ``fbackend`` or by passing its name as ``backend``; the name of a tequila qubit
+    simulator as ``backend`` maps the brakets to qubits and compiles them for that simulator.
+    An ``FCircuit`` is returned unchanged, since fermionic backends do not compile circuits.
 
     Parameters
     ----------
@@ -387,12 +393,13 @@ def compile(
     simulate_density : bool
         Passed on to tequila's compile. Default is False.
     backend : str, optional
-        Backend name. If None, it is chosen automatically.
+        Backend name: a fermionic backend or a tequila qubit simulator. If None, it is chosen
+        automatically.
     noise : NoiseModel, optional
-        Noise model to apply. Needs ``samples`` and the fermionic backend "tequila".
+        Noise model to apply. Needs ``samples`` and a tequila qubit simulator.
     device : optional
-        Device on which (or in emulation of which) to sample. Needs ``samples`` and the
-        fermionic backend "tequila".
+        Device on which (or in emulation of which) to sample. Needs ``samples`` and a
+        tequila qubit simulator.
     *args, **kwargs
         Passed on to tequila's compile.
 
@@ -419,7 +426,7 @@ def compile(
             # the qubit part goes to the default of tequila (tequila's spex can't sample)
             backend = None
     fbackend = pick_backend(
-        backend=fbackend, samples=samples, noise=noise, device=device
+        backend=fbackend or backend, samples=samples, noise=noise, device=device
     )
     if isinstance(objective, QTensor):
         # compile every element, as tequila does
