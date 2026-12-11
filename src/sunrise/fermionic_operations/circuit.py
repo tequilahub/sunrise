@@ -783,6 +783,17 @@ class FCircuit:
         TequilaException
             If a gate acts on a control mode or a mode is given twice.
 
+        See Also
+        --------
+        sunrise.gates.UR : ``control=`` of a gate on spatial orbitals takes spatial orbitals.
+
+        Notes
+        -----
+        Drawings show the controls joined to the gate by its vertical line. In the spin view an
+        occupied control is a dot and an empty one an open circle. In the orbital view a control
+        on one spin is a half dot (top half spin up, bottom half spin down, black occupied, white
+        empty); one on the other spin of a target orbital sits on the target's shape.
+
         Examples
         --------
         >>> U = sun.gates.UR(0, 1, "a").add_controls(4)  # rotate if spin orbital 4 is occupied

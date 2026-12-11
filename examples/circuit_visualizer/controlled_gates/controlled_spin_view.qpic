@@ -1,0 +1,26 @@
+COLOR tq 0.03137254901960784 0.1607843137254902 0.23921568627450981
+COLOR guo 0.988 0.141 0.757
+COLOR unia 0.678 0.0 0.486
+COLOR fai 0.282 0.576 0.141
+color=black a0 W 0
+color=black a1 W 1
+color=black a2 W 2
+color=black a3 W 3
+color=black a4 W 4
+color=black a5 W 5
+color=black a6 W 6
+color=black a7 W 7
+ a2 P:fill=unia!80!white:shape=3 \textcolor{black}{}  a4 P:fill=unia!90!black:shape=3 \textcolor{black}{}  a0 P:fill=black:shape=2:size=6 {} a1 P:fill=black:shape=2:size=6 {}
+ a3 P:fill=unia!80!white:shape=-3 \textcolor{black}{}  a5 P:fill=unia!90!black:shape=-3 \textcolor{black}{}  a0 P:fill=black:shape=2:size=6 {} a1 P:fill=black:shape=2:size=6 {}
+
+ a2 P:fill=unia!80!white:shape=3 \textcolor{black}{}  a4 P:fill=unia!90!black:shape=3 \textcolor{black}{}  a3 P:fill=unia!80!white:shape=-3 \textcolor{black}{}  a5 P:fill=unia!90!black:shape=-3 \textcolor{black}{}  a6 P:fill=white:shape=2:size=6 {} a7 P:fill=white:shape=2:size=6 {}
+ a2 P:fill=unia:shape=4 \textcolor{black}{$\mathcal{F}$}  a4 P:fill=white:shape=2:size=6 {} a7 P:fill=black:shape=2:size=6 {}
+ a0 P:fill=unia!80!white:shape=3 \textcolor{black}{}  a4 P:fill=unia!90!black:shape=3 \textcolor{black}{}  a1 P:fill=black:shape=2:size=6 {}
+ a2 P:fill=white:shape=3 \raisebox{-1.7pt}{\scriptsize$\times$}  a4 P:fill=white:shape=3 \raisebox{-1.7pt}{\scriptsize$\times$}  a0 P:fill=black:shape=2:size=6 {} a1 P:fill=black:shape=2:size=6 {}
+ a3 P:fill=white:shape=-3 \raisebox{1.7pt}{\scriptsize$\times$}  a5 P:fill=white:shape=-3 \raisebox{1.7pt}{\scriptsize$\times$}  a0 P:fill=black:shape=2:size=6 {} a1 P:fill=black:shape=2:size=6 {}
+
+
+
+
+
+

@@ -46,7 +46,8 @@ def FermionicExcitation(
         True if the indices use up-then-down ordering, False (default) if they use
         interleaved up, down, up, down, ... ordering.
     control : int or list of int, optional
-        Spin orbitals that must be occupied for the gate to act, see ``FCircuit.add_controls``.
+        Spin orbitals that must be occupied for the gate to act, in the ordering of the gate,
+        see ``FCircuit.add_controls``.
     anti_control : int or list of int, optional
         Spin orbitals that must be empty.
 
@@ -57,6 +58,7 @@ def FermionicExcitation(
     Examples
     --------
     >>> U = sun.gates.FermionicExcitation([(0, 2), (1, 3)], "a")
+    >>> U = sun.gates.FermionicExcitation([(0, 4)], "b", control=1)  # if 0 down is occupied
     """
     return FCircuit.wrap_gate(
         FermionicExcitationImpl(indices, variables, reordered)
@@ -98,6 +100,7 @@ def UR(
     Examples
     --------
     >>> U = sun.gates.UR(0, 1, variables="a") + sun.gates.UR(2, 3, variables="a")
+    >>> U = sun.gates.UR(1, 2, "b", control=0, anti_control=3)  # 0 doubly occupied, 3 empty
     """
     return FCircuit.wrap_gate(URImpl(i, j, variables)).add_controls(
         _both_spins(control), True, _both_spins(anti_control)
@@ -139,6 +142,7 @@ def UC(
     Examples
     --------
     >>> U = sun.gates.UC(0, 1, "a")
+    >>> U = sun.gates.UC(1, 2, "b", anti_control=3)  # if orbital 3 is empty
     """
     return FCircuit.wrap_gate(UCImpl(i, j, variables)).add_controls(
         _both_spins(control), True, _both_spins(anti_control)
@@ -180,7 +184,8 @@ def Phase(
     reordered : bool, optional
         True if the index uses up-then-down ordering. Default is False.
     control : int or list of int, optional
-        Spin orbitals that must be occupied for the gate to act, see ``FCircuit.add_controls``.
+        Spin orbitals that must be occupied for the gate to act, in the ordering of the gate,
+        see ``FCircuit.add_controls``.
     anti_control : int or list of int, optional
         Spin orbitals that must be empty.
 
@@ -254,7 +259,8 @@ def FSwap(
     reordered : bool, optional
         True if the indices use up-then-down ordering. Default is False.
     control : int or list of int, optional
-        Spin orbitals that must be occupied for the gate to act, see ``FCircuit.add_controls``.
+        Spin orbitals that must be occupied for the gate to act, in the ordering of the gate,
+        see ``FCircuit.add_controls``.
     anti_control : int or list of int, optional
         Spin orbitals that must be empty.
 
@@ -345,7 +351,8 @@ def GenericFermionicOperation(
         True if the modes of ``generator`` are in up-then-down order (``0 .. norb-1`` up, then
         ``norb .. 2norb-1`` down). Default is False.
     control : int or list of int, optional
-        Spin orbitals that must be occupied for the gate to act, see ``FCircuit.add_controls``.
+        Spin orbitals that must be occupied for the gate to act, in the ordering of the gate,
+        see ``FCircuit.add_controls``.
     anti_control : int or list of int, optional
         Spin orbitals that must be empty.
 
