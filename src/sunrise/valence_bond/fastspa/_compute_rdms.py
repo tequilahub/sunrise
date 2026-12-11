@@ -1279,23 +1279,37 @@ def _assemble_rdm2(evals, n_MOs, rdm2=None) -> numpy.ndarray:
     rdm2 : numpy.ndarray, optional
         Array to fill in place. Default is a new zero array.
     """
-    ctr: int = 0
+    n = n_MOs
     if rdm2 is None:
-        rdm2 = numpy.zeros([n_MOs, n_MOs, n_MOs, n_MOs])
-    for p, q, r, s in product(range(n_MOs), repeat=4):
-        if p * n_MOs + q >= r * n_MOs + s and (p >= q or r >= s):
-            if isinstance(evals[ctr], Number) and numpy.isclose(evals[ctr], 0):
-                ctr += 1
-                continue
-            rdm2[p, q, r, s] = evals[ctr]
-            # Symmetry pqrs = rspq
-            rdm2[r, s, p, q] = rdm2[p, q, r, s]
-            ctr += 1
+        rdm2 = numpy.zeros([n, n, n, n])
+    # all index tuples in the order of product(range(n), repeat=4), whole arrays instead of a loop
+    p, q, r, s = (x.ravel() for x in numpy.indices([n, n, n, n]))
 
-    # Further permutational symmetry: pqrs = qpsr
-    for p, q, r, s in product(range(n_MOs), repeat=4):
-        if p >= q or r >= s:
-            rdm2[q, p, s, r] = rdm2[p, q, r, s]
+    # evals belong, in order, to the tuples below; values close to zero are not written
+    stored = (p * n + q >= r * n + s) & ((p >= q) | (r >= s))
+    evals = numpy.asarray(evals[: numpy.count_nonzero(stored)])
+    if evals.dtype.kind in "biufc":
+        keep = ~numpy.isclose(evals, 0)
+    else:
+        keep = numpy.array(
+            [not (isinstance(x, Number) and numpy.isclose(x, 0)) for x in evals],
+            dtype=bool,
+        )
+    P, Q, R, S = (x[stored][keep] for x in (p, q, r, s))
+    rdm2[P, Q, R, S] = evals[keep]
+    # Symmetry pqrs = rspq
+    rdm2[R, S, P, Q] = rdm2[P, Q, R, S]
+
+    # Further permutational symmetry: pqrs = qpsr, for the tuples with p >= q or r >= s.
+    # The loop this replaces copied in order, so when both pqrs and qpsr are such tuples,
+    # both end up with the value of the one that comes first.
+    is_source = (p >= q) | (r >= s)
+    source = numpy.flatnonzero(is_source)
+    target = (((q * n + p) * n + s) * n + r)[source]
+    first = numpy.where(is_source[target], numpy.minimum(source, target), source)
+    rdm2[q[source], p[source], s[source], r[source]] = rdm2[
+        p[first], q[first], r[first], s[first]
+    ]
 
     return rdm2
 

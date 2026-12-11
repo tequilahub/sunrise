@@ -7,6 +7,12 @@ import typing
 from copy import deepcopy
 from math import pi
 
+from openfermion import (
+    FermionOperator,
+    hermitian_conjugated,
+    is_hermitian,
+    normal_ordered,
+)
 from tequila import TequilaException, assign_variable
 from tequila.objective.objective import FixedVariable, Variable
 
@@ -117,6 +123,18 @@ class FGateImpl:
     @indices.setter
     def indices(self, indices):
         self._indices = indices
+
+    @property
+    def generators(self) -> list[FermionOperator]:
+        r"""list of openfermion.FermionOperator : generator :math:`G_k` of each excitation, the gate is :math:`\prod_k e^{-i \frac{\theta}{2} G_k}`."""
+        from sunrise.utils.fermionic_utils import make_excitation_generator_op
+
+        # make_excitation_generator_op gives -G of an excitation, and n_p (= G) for a number operator
+        return [
+            make_excitation_generator_op(pairs)
+            * (1 if pairs[0][0] == pairs[0][1] else -1)
+            for pairs in self._indices
+        ]
 
     def extract_variables(self) -> list[Variable]:
         """Return the variables of the gate as a list (empty if the angle is fixed)."""
@@ -546,3 +564,205 @@ class PhaseImpl(FGateImpl):
         i, _j = self._indices[0][0]
         result = f" a{spatial_of(i)} P:fill={gcol}:shape={shape} \\textcolor{{{tcol.name}}}{{}} "
         return result
+
+
+class FSwapImpl(FGateImpl):
+    r"""Fermionic SWAP of the spin orbitals ``i`` and ``j``, see ``FSwap``.
+
+    It is the excitation ``(i, j)`` at angle :math:`\pi` followed by :math:`e^{-i \pi n_i}`,
+    stored as two :math:`e^{-i \frac{\pi}{2} n_i}` so that all three terms share the angle :math:`\pi`.
+
+    Parameters
+    ----------
+    i, j : int
+        Spin-orbital indices.
+    reordered : bool, optional
+        True if ``i`` and ``j`` use up-then-down ordering. Default is False.
+    """
+
+    def __init__(self, i: int, j: int, reordered: bool = False):
+        super().__init__([[(i, j)], [(i, i)], [(i, i)]], pi, reordered)
+        self._name = "FSwap"
+
+    def verify(self):
+        """Nothing to check, the indices are built by ``__init__``."""
+
+    def __str__(self):
+        return f"{self.name}(targets = {self.indices[0][0]})"
+
+    def _render(self, state, style, show_spatial_orbitals=True):
+        norb = state.n_orbitals
+
+        def spatial_of(q):
+            if not show_spatial_orbitals:
+                return q
+            return (q if q < norb else q - norb) if self.reordered else (q // 2)
+
+        def spin_of(q):
+            return (0 if q < norb else 1) if self.reordered else (q % 2)
+
+        # a cross in the spin triangle of each end, as the excitations mark their spins
+        return "".join(
+            f" a{spatial_of(q)} P:fill=white:shape={SPIN_SHAPES[spin_of(q)]} $\\times$ "
+            for q in self._indices[0][0]
+        )
+
+
+class GenericFermionicOperationImpl(FGateImpl):
+    r"""Gate :math:`e^{-i \frac{\theta}{2} G}` with a custom fermionic generator :math:`G`.
+
+    Parameters
+    ----------
+    generator : openfermion.FermionOperator or list
+        Generator :math:`G` on spin orbitals, interleaved (even up, odd down) unless ``reordered``.
+        A list ``[[c, [p_1, .., p_k, q_1, .., q_k]], ...]`` stands for the sum of the terms
+        :math:`c\, a^\dagger_{p_1} \cdots a^\dagger_{p_k} a_{q_1} \cdots a_{q_k}`; a term can
+        also be an openfermion string such as ``"2^ 0"``.
+    variables : str or float or tq.Variable, optional
+        Angle :math:`\theta`.
+    reordered : bool, optional
+        True if ``generator`` uses up-then-down ordering, False (default) for interleaved ordering.
+
+    Raises
+    ------
+    TequilaException
+        If ``generator`` breaks one of the restrictions below.
+
+    Notes
+    -----
+    :math:`G` must be Hermitian, conserve the number of up and of down electrons, and its terms,
+    each paired with its Hermitian conjugate, must commute with each other. The gate is then the
+    product of the exponentials of the terms, which is how the backends apply it. tcc does not
+    run the gate. Gradients take the shift rule of the excitations for each term with its
+    conjugate, :math:`c T + c^* T^\dagger`, whose eigenvalues are :math:`0, \pm |c|`.
+    """
+
+    def __init__(
+        self,
+        generator,
+        variables: typing.Hashable
+        | numbers.Real
+        | Variable
+        | FixedVariable
+        | None = None,
+        reordered: bool = False,
+    ):
+        if not isinstance(generator, FermionOperator):
+            # the first half of the modes are created, the second half annihilated
+            generator = sum(
+                (
+                    FermionOperator(
+                        m
+                        if isinstance(m, str)
+                        else tuple((p, int(n < len(m) // 2)) for n, p in enumerate(m)),
+                        c,
+                    )
+                    for c, m in generator
+                ),
+                FermionOperator(),
+            )
+        self._generator = normal_ordered(generator)
+        self._generator.compress()
+        super().__init__(None, variables, reordered)
+        self._name = "GenericFermionicOperation"
+
+    @property
+    def generators(self) -> list[FermionOperator]:
+        """list of openfermion.FermionOperator : the generator, as one-element list."""
+        return [self._generator]
+
+    def _render(self, state, style, show_spatial_orbitals=True):
+        norb = state.n_orbitals
+
+        def spatial_of(q):
+            if not show_spatial_orbitals:
+                return q
+            return (q if q < norb else q - norb) if self.reordered else (q // 2)
+
+        gcol, tcol = self.render_angle(
+            style, style.primary.gate_color, style.primary.text_color
+        )
+        wires = "".join(f" a{w} " for w in sorted({spatial_of(q) for q in self.qubits}))
+        return wires + f" G:fill={gcol} \\textcolor{{{tcol.name}}}{{$\\mathcal{{F}}$}} "
+
+    def verify(self):
+        """Check that the generator is Hermitian, conserves the spin and its terms commute."""
+        G = self._generator
+        if not is_hermitian(G):
+            raise TequilaException(f"Generator must be Hermitian, received {G}")
+        norb = getattr(self, "_norb", None)
+        if not self.reordered:
+            spin_of = lambda p: p % 2
+        elif norb is not None:
+            spin_of = lambda p: int(p >= norb)
+        else:  # up-then-down without the number of orbitals: only the electron number, the spin is checked by to_upthendown/to_udud
+            spin_of = lambda p: 0
+        for term in G.terms:
+            for spin in (0, 1):
+                if sum((1 if a else -1) for p, a in term if spin_of(p) == spin):
+                    raise TequilaException(
+                        f"Generator term {term} changes the number of electrons of spin {spin}"
+                    )
+        pairs = [FermionOperator(t, w) for t, w in G.terms.items()]
+        pairs = [P + hermitian_conjugated(P) for P in pairs]
+        for k, P in enumerate(pairs):
+            for Q in pairs[k + 1 :]:
+                if normal_ordered(P * Q - Q * P).terms:
+                    raise TequilaException(
+                        f"Terms {P} and {Q} of the generator do not commute"
+                    )
+
+    def _map_modes(self, f):
+        """Relabel the modes of the generator with ``f`` and return the gate."""
+        # relabeling breaks the normal order the backends rely on, so order again
+        self._generator = normal_ordered(
+            sum(
+                (
+                    FermionOperator(tuple((f(p), a) for p, a in t), w)
+                    for t, w in self._generator.terms.items()
+                ),
+                FermionOperator(),
+            )
+        )
+        return self
+
+    def to_upthendown(self, norb: int):
+        """Convert the generator to up-then-down ordering for ``norb`` spatial orbitals and return the gate."""
+        if not self.reordered:
+            self._map_modes(lambda p: p // 2 + (p % 2) * norb)
+            self.reordered = True
+        self._norb = norb
+        self.verify()
+        return self
+
+    def to_udud(self, norb: int):
+        """Convert the generator to interleaved up/down ordering for ``norb`` spatial orbitals and return the gate."""
+        if self.reordered:
+            self._norb = norb
+            self.verify()
+            self._map_modes(lambda p: 2 * (p % norb) + (p >= norb))
+            self.reordered = False
+        return self
+
+    def map_qubits(self, qubit_map: dict | None = None):
+        """Relabel the modes with ``qubit_map`` (old to new) and return the gate."""
+        return self._map_modes(lambda p: (qubit_map or {}).get(p, p))
+
+    def dagger(self):
+        """Return the adjoint gate (generator with opposite sign)."""
+        cir = deepcopy(self)
+        cir._generator = -cir._generator
+        return cir
+
+    @property
+    def qubits(self):
+        """list of int : sorted modes the generator acts on."""
+        return sorted({p for t in self._generator.terms for p, _ in t})
+
+    def __eq__(self, other) -> bool:
+        return super().__eq__(other) and self._generator == getattr(
+            other, "_generator", None
+        )
+
+    def __str__(self):
+        return f"{self.name}(generator = {self._generator}, variables = {self.variables!r})"

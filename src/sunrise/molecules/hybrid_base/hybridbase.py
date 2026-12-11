@@ -382,16 +382,33 @@ class HybridBase(qc_base):
         inplace : bool, optional
             Update the current molecule instead of returning a new one. Default is False.
         core : list of int, optional
-            Core orbitals (frozen, doubly occupied), given in the currently used orbitals
-            of the molecule (see ``print_basis_info``). Default is inherited from the
-            active space of the integral manager. If given, the active native orbitals
-            are chosen by their smallest overlap with the core orbitals.
+            Core orbitals, taken out of the active space and doubly occupied, on top of the
+            frozen orbitals of the molecule. Given as indices in its active space (see
+            ``print_basis_info``). The electron count is kept: a core orbital that is empty
+            in Hartree-Fock takes the electrons of the highest occupied active orbital.
+            Default is the frozen orbitals of the molecule.
+        frozen : list of int, optional
+            Keyword argument. Orbitals taken out of the active space, like ``core``, but
+            occupied as in Hartree-Fock: occupied ones stay doubly occupied, virtual ones
+            stay frozen but empty. If ``frozen`` or ``core`` is given, the active native
+            orbitals are chosen by their smallest overlap with the orbitals taken out. An
+            orbital given in both ``frozen`` and ``core`` is core.
         active : list of int, optional
-            Keyword argument. Active orbitals in the native orbital basis. Default is all
-            orbitals, or the ``N-len(core)`` orbitals with smallest overlap with ``core``
-            if ``core`` is given. For H, He, H, ``active=[0, 1, 2]`` selects the three
-            atomic 1s orbitals; with ``core=[0]`` and no ``active``, ``active=[0, 2]`` is
-            selected, since the He 1s orbital overlaps most with the lowest HF orbital.
+            Keyword argument. Active orbitals, given as indices in the active space of the
+            default native molecule (``use_native_orbitals()`` without ``frozen``, ``core``
+            and ``active``), so they can be picked from its ``print_basis_info`` or orbital
+            plots. Default is all of them, or the orbitals with smallest overlap with
+            ``frozen`` and ``core`` if given; with only ``active`` the orbitals taken out
+            are chosen among all orbitals and occupied as in Hartree-Fock. Without a frozen
+            core these are the indices of the full native basis: for H, He, H,
+            ``active=[0, 1, 2]`` selects the three atomic 1s orbitals; with ``core=[0]`` and
+            no ``active``, ``active=[0, 2]`` is selected, since the He 1s orbital overlaps
+            most with the lowest HF orbital.
+        unfreeze : list of int, optional
+            Keyword argument. Frozen orbitals of the molecule, given by their index in the
+            full orbital list, that join its active space before ``frozen``, ``core`` and
+            ``active`` are applied, so the active-space indices count them too. Default is
+            none.
         reference_orbitals : list of int, optional
             Keyword argument. Doubly occupied orbitals, ``N//2`` entries (N = total
             number of electrons). Sets the number of electrons in the active space.

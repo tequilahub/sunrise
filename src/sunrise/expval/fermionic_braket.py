@@ -8,7 +8,7 @@ from math import pi, sqrt
 from typing import Any
 
 from numpy import real
-from openfermion import is_hermitian
+from openfermion import hermitian_conjugated, is_hermitian, normal_ordered
 from openfermion.ops.operators.fermion_operator import FermionOperator
 from tequila import Objective, TequilaException, assign_variable
 from tequila import grad as tqgrad
@@ -289,18 +289,23 @@ def _grad_FermBraket(objective: FermBraketImpl, variable: Variable = None) -> Ob
             if variable not in gate.extract_variables():
                 continue
             inner = _grad_phase(gate.variables, variable)
-            for shift, w in _SHIFTS:
-                Us = deepcopy(U)
-                Us.gates[i].variables = Us.gates[i].variables + shift
-                e = deepcopy(objective, {id(objective.molecule): objective.molecule})
-                if is_bra:
-                    e.bra = Us
-                else:
-                    e.bra = deepcopy(
-                        objective.bra
-                    )  # pin the bra, otherwise a diagonal braket shifts both
-                    e.ket = Us
-                dO += w * inner * Objective(args=[e], transformation=identity)
+            for shifted, scale in _shifted_gates(gate):
+                for shift, w in _SHIFTS:
+                    Us = deepcopy(U)
+                    Us.gates = Us.gates[:i] + shifted(shift) + Us.gates[i + 1 :]
+                    e = deepcopy(
+                        objective, {id(objective.molecule): objective.molecule}
+                    )
+                    if is_bra:
+                        e.bra = Us
+                    else:
+                        e.bra = deepcopy(
+                            objective.bra
+                        )  # pin the bra, otherwise a diagonal braket shifts both
+                        e.ket = Us
+                    dO += (
+                        scale * w * inner * Objective(args=[e], transformation=identity)
+                    )
     # for <U|A|U> with A Hermitian the bra and ket terms are complex conjugates: keep the real part, sampling
     # leaves an imaginary one that tequila's optimizers reject
     op = objective.operator
@@ -311,6 +316,47 @@ def _grad_FermBraket(objective: FermBraketImpl, variable: Variable = None) -> Ob
     ):
         dO = dO.apply(real)
     return dO
+
+
+def _shifted_gates(gate: FGateImpl) -> list[tuple[Callable, float]]:
+    """Split ``gate`` into the parts the shift rule differentiates one at a time.
+
+    Return pairs ``(shifted, scale)``: ``shifted(s)`` gives the gates that replace ``gate``,
+    with the angle of one part moved by ``s / scale``. The gradient is the sum over the parts
+    of ``scale`` times the shift rule. An excitation is one part of scale 1. A generic
+    generator has one part per term with its Hermitian conjugate, ``c T + c* T^dagger``: the
+    parts commute and each has the eigenvalues ``0, +-|c|``, so the rule of the excitations
+    holds for its angle times ``|c|``.
+    """
+    if gate.indices is not None:
+
+        def shift_excitation(s):
+            g = deepcopy(gate)
+            g.variables = g.variables + s
+            return [g]
+
+        return [(shift_excitation, 1.0)]
+    G = gate.generators[0]
+    parts = []
+    terms = dict(G.terms)
+    while terms:
+        t, c = terms.popitem()
+        P, scale = FermionOperator(t, c), abs(c)
+        h = normal_ordered(hermitian_conjugated(P))
+        if h != P:
+            P += h
+            terms.pop(next(iter(h.terms)), None)
+
+        def shift_part(s, P=P, scale=scale):
+            rest, part = deepcopy(gate), deepcopy(gate)
+            rest._generator = G - P
+            rest._generator.compress()
+            part._generator = P
+            part.variables = part.variables + s / scale
+            return [rest, part] if rest._generator.terms else [part]
+
+        parts.append((shift_part, scale))
+    return parts
 
 
 def _grad_shift_rule(
