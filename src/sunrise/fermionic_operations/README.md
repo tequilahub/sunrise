@@ -7,10 +7,8 @@ Circuits written directly in terms of **fermionic gates** on spatial/spin orbita
 - `UR(i, j)` – orbital rotation between spatial orbitals *i, j* (a Givens rotation)
 - `UC(i, j)` – pair (electron-pair) excitation between *i, j*
 - `UX`, `Givens`, `Phase`
-- `FSwap(i, j)`, `PairFSwap(i, j)` – fermionic SWAP of two spin orbitals, or of two spatial orbitals with both spins (one gate, drawn as a cross on each orbital, as the qubit SWAP, and as one `FSwap` per spin in the spin view)
-- `GenericFermionicOperation(G, theta)` – $e^{-i\frac{\theta}{2} G}$ for a custom openfermion `FermionOperator` $G$ (interleaved spin orbitals: even up, odd down).
-  $G$ must be Hermitian, conserve the up and down electrons, and its terms (each with its Hermitian conjugate) must commute.
-  Not on `tcc`; gradients of $\theta$ take the shift rule term by term.
+- `FSwap(i, j)`, `PairFSwap(i, j)` – fermionic SWAP of two spin orbitals, or of two spatial orbitals with both spins
+- `GenericFermionicOperation(G, theta)` – $e^{-i\frac{\theta}{2} G}$ for a custom generator $G$, see below
 - `FCircuit` – container; `FCircuit.from_edges(n_orb, edges)` builds an SPA-type circuit.
 
 An `FCircuit` has an `initial_state` (a tequila `QubitWaveFunction`, checked to conserve the particle number) and its gates.
@@ -32,31 +30,29 @@ U += gates.FermionicExcitation(
 U += gates.PairFSwap(0, 3)  # swap orbitals 0 and 3, both spins
 ```
 
-A custom generator, here the hopping of the up electrons between orbitals 0 and 1:
+**Custom generators**
+
+`GenericFermionicOperation(G, theta)` takes an openfermion `FermionOperator` $G$ on interleaved spin orbitals (even up, odd down).
+$G$ must be Hermitian, conserve the up and down electrons, and its terms (each with its Hermitian conjugate) must commute. Not on `tcc`.
 
 ```python
 from openfermion import FermionOperator
 
-G = FermionOperator("0^ 2") + FermionOperator("2^ 0")
-U += gates.GenericFermionicOperation(G, "f")  # exp(-i f/2 G)
+G = FermionOperator("0^ 2") + FermionOperator("2^ 0")  # hopping of 0 up and 1 up
+U += gates.GenericFermionicOperation(G, "f")
 # the same without openfermion: [coefficient, [created modes, annihilated modes]]
 U += gates.GenericFermionicOperation([[1.0, [0, 2]], [1.0, [2, 0]]], "f")
 ```
 
 **Controlled gates**
 
-`control=` and `anti_control=` (or `U.add_controls` on a circuit) make a gate act only if those modes are occupied or empty: $e^{-i\frac{\theta}{2} G}$ becomes $e^{-i\frac{\theta}{2} P G}$, with $P$ the product of $n_c$ and $1 - n_c$.
-Controls take the indices of the gate: spatial orbitals, doubly occupied or empty, for `UR`, `UC`, `PairFSwap` and `Givens`; spin orbitals for the others. Not on `tcc`.
+`control=` and `anti_control=` (or `U.add_controls` on a circuit) make a gate act only if those modes are occupied or empty.
+They take the indices of the gate: spatial orbitals (doubly occupied or empty) for `UR`, `UC`, `PairFSwap` and `Givens`, spin orbitals for the others. Not on `tcc`.
 
 ```python
-U = gates.UR(1, 2, "a", control=0)  # if orbital 0 is doubly occupied
-U += gates.Phase(2, "c", control=7, anti_control=4)  # 3 down full, 2 up empty
-U += gates.UX([(0, 4)], "d", control=1)  # if 0 down is occupied
+U += gates.UR(1, 2, "g", control=0, anti_control=3)  # orbital 0 full, 3 empty
+U += gates.Phase(2, "h", control=7)  # if 3 down is occupied
 ```
-
-<p align="center"><img src="controlled_circuit.png" width="700" alt="Controlled gates in the orbital and spin view"/></p>
-
-*The [controlled gates example](../../../examples/circuit_visualizer/controlled_gates/controlled_gates.py) in the orbital view (left) and spin view (right). Black is occupied, white empty; in the orbital view a half dot is one spin (top up, bottom down).*
 
 Orbital rotations can be compiled into Givens-rotation networks (`givens_rotations.py`), following [Kivlichan et al., PRL 2018](https://doi.org/10.1103/PhysRevLett.120.110501).
 
