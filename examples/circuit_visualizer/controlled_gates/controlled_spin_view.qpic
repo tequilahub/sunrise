@@ -14,7 +14,7 @@ color=black a7 W 7
  a3 P:fill=unia!80!white:shape=-3 \textcolor{black}{}  a5 P:fill=unia!90!black:shape=-3 \textcolor{black}{}  a0 P:fill=black:shape=2:size=6 {} a1 P:fill=black:shape=2:size=6 {}
 
  a2 P:fill=unia!80!white:shape=3 \textcolor{black}{}  a4 P:fill=unia!90!black:shape=3 \textcolor{black}{}  a3 P:fill=unia!80!white:shape=-3 \textcolor{black}{}  a5 P:fill=unia!90!black:shape=-3 \textcolor{black}{}  a6 P:fill=white:shape=2:size=6 {} a7 P:fill=white:shape=2:size=6 {}
- a2 P:fill=unia:shape=4 \textcolor{black}{$\mathcal{F}$}  a4 P:fill=white:shape=2:size=6 {} a7 P:fill=black:shape=2:size=6 {}
+ a2 P:fill=unia:shape=4 \textcolor{black}{$\phi$}  a4 P:fill=white:shape=2:size=6 {} a7 P:fill=black:shape=2:size=6 {}
  a0 P:fill=unia!80!white:shape=3 \textcolor{black}{}  a4 P:fill=unia!90!black:shape=3 \textcolor{black}{}  a1 P:fill=black:shape=2:size=6 {}
  a2 P:fill=white:shape=3 \raisebox{-1.7pt}{\scriptsize$\times$}  a4 P:fill=white:shape=3 \raisebox{-1.7pt}{\scriptsize$\times$}  a0 P:fill=black:shape=2:size=6 {} a1 P:fill=black:shape=2:size=6 {}
  a3 P:fill=white:shape=-3 \raisebox{1.7pt}{\scriptsize$\times$}  a5 P:fill=white:shape=-3 \raisebox{1.7pt}{\scriptsize$\times$}  a0 P:fill=black:shape=2:size=6 {} a1 P:fill=black:shape=2:size=6 {}

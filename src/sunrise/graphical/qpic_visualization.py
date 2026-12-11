@@ -165,9 +165,9 @@ def qpic_to_matplotlib(filename, filepath=None, ftype="png"):
                         patch.xy = (x, -int(w) - 0.0606 * scale * (1 if n > 0 else -1))
                 patch.set(facecolor=rgb(fill), edgecolor="black", zorder=2)
                 ax.add_patch(patch)
-                # the FSwap cross and the generic gate letter inside their shapes
+                # the FSwap cross, the Phase phi and the generic gate letter inside their shapes
                 center = patch.xy if abs(n) == 3 else xy  # the centroid of a triangle
-                for text in ("$\\times$", "$\\mathcal{F}$"):
+                for text in ("$\\times$", "$\\phi$", "$\\mathcal{F}$"):
                     if text in label:
                         small = abs(n) == 3 and "scriptsize" in label
                         ax.text(

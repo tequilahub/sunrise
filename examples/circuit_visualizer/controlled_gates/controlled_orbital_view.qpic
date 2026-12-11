@@ -13,7 +13,7 @@ a3 /
  a1 P:fill=unia!80!white:shape=2 \textcolor{black}{}  a2 P:fill=unia!90!black:shape=2 \textcolor{black}{}  a0 P:fill=black:shape=2:size=6 {}
 
  a1 P:fill=unia!80!white:shape=6 \textcolor{black}{}  a2 P:fill=unia!90!black:shape=6 \textcolor{black}{}  a3 P:fill=white:shape=2:size=6 {}
- a1 P:fill=unia:shape=4 \textcolor{black}{$\mathcal{F}$}  a2 P:fill=white:shape=0:operator="\draw[fill=white](-3pt,0pt)arc(180:0:3pt)--cycle;" a3 P:fill=white:shape=0:operator="\draw[fill=black](-3pt,0pt)arc(180:360:3pt)--cycle;"
+ a1 P:fill=unia:shape=4 \textcolor{black}{$\phi$}  a2 P:fill=white:shape=0:operator="\draw[fill=white](-3pt,0pt)arc(180:0:3pt)--cycle;" a3 P:fill=white:shape=0:operator="\draw[fill=black](-3pt,0pt)arc(180:360:3pt)--cycle;"
  a0 P:fill=unia!80!white:shape=3 \textcolor{black}{}  a2 P:fill=unia!90!black:shape=3 \textcolor{black}{}  a0 P:fill=white:shape=0:operator="\draw[fill=black](-3pt,-5.19615pt)arc(180:360:3pt)--cycle;"
  a1 P:fill=white:shape=0:operator="\draw[thick](-4pt,-4pt)--(4pt,4pt);\draw[thick](-4pt,4pt)--(4pt,-4pt);" a2 P:fill=white:shape=0:operator="\draw[thick](-4pt,-4pt)--(4pt,4pt);\draw[thick](-4pt,4pt)--(4pt,-4pt);" a0 P:fill=black:shape=2:size=6 {}
 

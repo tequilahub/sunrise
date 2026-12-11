@@ -563,7 +563,7 @@ class PhaseImpl(FGateImpl):
             tcol = style.personalized["Phase"].text_color
 
         i, _j = self._indices[0][0]
-        result = f" a{spatial_of(i)} P:fill={gcol}:shape={shape} \\textcolor{{{tcol.name}}}{{$\\mathcal{{F}}$}} "
+        result = f" a{spatial_of(i)} P:fill={gcol}:shape={shape} \\textcolor{{{tcol.name}}}{{$\\phi$}} "
         return result
 
 

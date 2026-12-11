@@ -43,7 +43,7 @@ def test_draw_without_qpic(tmp_path):
     # touching the edge of the triangle, 5.2 pt below the wire, and of the square, 6 pt
     assert f'a0 {op}[fill=black](-3pt,-5.19615pt)arc(180:360:3pt)--cycle;"' in qpic
     assert f'a1 {op}[fill=black](-3pt,-6pt)arc(180:360:3pt)--cycle;"' in qpic
-    assert " a1 P:fill=unia:shape=4 \\textcolor{black}{$\\mathcal{F}$}" in qpic
+    assert " a1 P:fill=unia:shape=4 \\textcolor{black}{$\\phi$}" in qpic
     # spin view: a dot, here on the wire between the targets 0 and 2
     U.export_qpic("spin", filepath=str(tmp_path), show_spatial_orbitals=False)
     spin = (tmp_path / "spin.qpic").read_text()
