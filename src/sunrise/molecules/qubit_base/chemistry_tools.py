@@ -1544,12 +1544,6 @@ class OrbitalData:
         )
 
 
-# above this size of the four-index integrals (n**4 * 8 bytes) the PySCF and Psi4 backends
-# store a CholeskyTensor with this tolerance, unless ``cholesky_tolerance`` is given
-CHOLESKY_AUTO_BYTES = 2.0e9
-CHOLESKY_AUTO_TOLERANCE = 1.0e-8
-
-
 class CholeskyTensor:
     """Two-body integrals stored as Cholesky vectors, (pq|rs) = sum_P L_Ppq L_Prs (chem ordering).
 
@@ -1574,6 +1568,11 @@ class CholeskyTensor:
     >>> L = mol.integral_manager.two_body_integrals  # CholeskyTensor
     """
 
+    # PySCF and Psi4 store a CholeskyTensor when the exact integrals (n**4 * 8 bytes) would take
+    # more than auto_bytes, unless ``cholesky_tolerance`` is given
+    auto_bytes = 2.0e9
+    default_tolerance = 1.0e-8
+
     def __init__(self, vectors, tolerance=None):
         """See the class docstring."""
         self.vectors = vectors
@@ -1585,7 +1584,7 @@ class CholeskyTensor:
         return self.vectors.shape
 
     @classmethod
-    def from_blocks(cls, diagonal, shell_offsets, eri_block, tolerance=1.0e-8):
+    def from_blocks(cls, diagonal, shell_offsets, eri_block, tolerance=None):
         """Decompose the two-body integrals without building the four-index tensor.
 
         Pivoted (incomplete) Cholesky decomposition of the matrix (pq|rs) with rows pq and
@@ -1603,12 +1602,14 @@ class CholeskyTensor:
             ``eri_block(I, J)`` returns (pq|rs) for all p, q and r in shell I, s in shell J,
             shape (n, n, n_I, n_J).
         tolerance : float, optional
-            Largest diagonal element of the residual. Default is 1e-8.
+            Largest diagonal element of the residual. Default is ``default_tolerance`` (1e-8).
 
         Returns
         -------
         CholeskyTensor
         """
+        if tolerance is None:
+            tolerance = cls.default_tolerance
         n = diagonal.shape[0]
         shell_offsets = numpy.asarray(shell_offsets)
         shell_of = numpy.repeat(
@@ -1640,7 +1641,7 @@ class CholeskyTensor:
         return cls(L.reshape(k, n, n), tolerance=tolerance)
 
     @classmethod
-    def from_dense(cls, g, tolerance=1.0e-8):
+    def from_dense(cls, g, tolerance=None):
         """Decompose dense two-body integrals.
 
         Parameters
@@ -1648,7 +1649,7 @@ class CholeskyTensor:
         g : numpy.ndarray
             Integrals (pq|rs) in chem ordering, shape (n, n, n, n).
         tolerance : float, optional
-            See ``from_blocks``. Default is 1e-8.
+            See ``from_blocks``.
 
         Returns
         -------

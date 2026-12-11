@@ -215,7 +215,7 @@ class QuantumChemistryBase:
             active_orbitals=active_orbitals,
             transformation=transformation,
             orbital_type=molecule.integral_manager._orbital_type,
-            # tequila's integral manager has no basis convention
+            # from_tequila also receives tequila molecules, whose integral manager has no _basis_convention
             basis_convention=getattr(
                 molecule.integral_manager, "_basis_convention", None
             ),
@@ -2114,6 +2114,24 @@ class QuantumChemistryBase:
             kwargs["ordering"] = kwargs["two_body_ordering"]
 
         return self.integral_manager.get_integrals(*args, **kwargs)
+
+    def get_cholesky_integrals(self, *args, **kwargs):
+        """Return the constant part, the one-body integrals and the two-body integrals as Cholesky vectors.
+
+        Like ``get_integrals``, but without building the four-index tensor; only for molecules
+        that store a ``CholeskyTensor`` (see ``cholesky_tolerance``).
+
+        Returns
+        -------
+        tuple
+            ``(c, h, L)``, see ``IntegralManager.get_cholesky_integrals``.
+
+        Examples
+        --------
+        >>> c, h1, L = mol.get_cholesky_integrals()
+        >>> J, K = L.pair_integrals()
+        """
+        return self.integral_manager.get_cholesky_integrals(*args, **kwargs)
 
     def compute_one_body_integrals(self):
         """Return the one-body integrals."""

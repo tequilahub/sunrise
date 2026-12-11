@@ -13,8 +13,6 @@ from pyscf import fci
 from tequila import BitNumbering, QubitWaveFunction, TequilaException, TequilaWarning
 
 from .chemistry_tools import (
-    CHOLESKY_AUTO_BYTES,
-    CHOLESKY_AUTO_TOLERANCE,
     CholeskyTensor,
     NBodyTensor,
     OrbitalData,
@@ -124,9 +122,11 @@ class PySCFMixin:
             mf = pyscf.scf.RHF(mol)
             cholesky_tolerance = kwargs.pop("cholesky_tolerance", None)
             exact_bytes = mol.nao_nr() ** 4 * 8
-            auto = cholesky_tolerance is None and exact_bytes > CHOLESKY_AUTO_BYTES
+            auto = (
+                cholesky_tolerance is None and exact_bytes > CholeskyTensor.auto_bytes
+            )
             if auto:
-                cholesky_tolerance = CHOLESKY_AUTO_TOLERANCE
+                cholesky_tolerance = CholeskyTensor.default_tolerance
             if cholesky_tolerance:
                 ao = mol.ao_loc_nr()
                 nbas = mol.nbas

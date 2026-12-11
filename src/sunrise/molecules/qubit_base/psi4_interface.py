@@ -17,8 +17,6 @@ from tequila.circuit import QCircuit
 from tequila.objective.objective import Variables
 
 from .chemistry_tools import (
-    CHOLESKY_AUTO_BYTES,
-    CHOLESKY_AUTO_TOLERANCE,
     ActiveSpaceData,
     Amplitudes,
     CholeskyTensor,
@@ -487,9 +485,11 @@ class Psi4Mixin:
             h = numpy.asarray(wfn.H())
             c = float(wfn.variables()["NUCLEAR REPULSION ENERGY"])
             exact_bytes = basisset.nbf() ** 4 * 8
-            auto = cholesky_tolerance is None and exact_bytes > CHOLESKY_AUTO_BYTES
+            auto = (
+                cholesky_tolerance is None and exact_bytes > CholeskyTensor.auto_bytes
+            )
             if auto:
-                cholesky_tolerance = CHOLESKY_AUTO_TOLERANCE
+                cholesky_tolerance = CholeskyTensor.default_tolerance
             if cholesky_tolerance:
                 offsets = [
                     basisset.shell_to_basis_function(i)

@@ -2244,7 +2244,9 @@ def test_nbody_tensor_getitem_setitem():
     assert numpy.allclose(g.elems[0, 1, 2, 3], 5.0)
 
 
-@pytest.mark.parametrize("backend", ["pyscf", "psi4", "base"])
+@pytest.mark.parametrize(
+    "backend", [b for b in qc.INSTALLED_QCHEMISTRY_BACKENDS if b != "madness"]
+)
 def test_cholesky_integrals(backend, tmp_path, monkeypatch):
     geometry = "O 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59"
     kwargs = {
@@ -2275,7 +2277,7 @@ def test_cholesky_integrals(backend, tmp_path, monkeypatch):
     assert numpy.allclose(h, h0, atol=1e-6)
     assert numpy.allclose(g.elems, g0.elems, atol=1e-6)
     # same integrals without the four-index tensor
-    c1, h1, L = mol.integral_manager.get_cholesky_integrals()
+    c1, h1, L = mol.get_cholesky_integrals()
     assert numpy.isclose(c1, c)
     assert numpy.allclose(h1, h)
     g = mol.get_integrals(ordering="chem")[2].elems
@@ -2298,7 +2300,6 @@ def test_cholesky_integrals(backend, tmp_path, monkeypatch):
 @pytest.mark.parametrize("backend", ["pyscf", "psi4"])
 def test_cholesky_automatic(backend, monkeypatch):
     skip_if_not_installed(backend)
-    module = qc.INSTALLED_QCHEMISTRY_BACKENDS[backend].__module__
     kwargs = {
         "geometry": "H 0 0 0\nH 0 0 0.74",
         "basis_set": "sto-3g",
@@ -2308,7 +2309,7 @@ def test_cholesky_automatic(backend, monkeypatch):
     small = sun.Molecule(**kwargs).integral_manager.two_body_integrals
     assert not isinstance(small, CholeskyTensor)
     # above the threshold the Cholesky vectors are stored, unless switched off
-    monkeypatch.setattr(f"{module}.CHOLESKY_AUTO_BYTES", 0.0)
+    monkeypatch.setattr(CholeskyTensor, "auto_bytes", 0.0)
     with pytest.warns(tq.TequilaWarning, match="Cholesky"):
         mol = sun.Molecule(**kwargs)
     assert isinstance(mol.integral_manager.two_body_integrals, CholeskyTensor)
