@@ -87,7 +87,7 @@ def test_run_spa_cholesky():
     energy = spa_energy_for_graph(opt.molecule, edges, theta)
     assert isclose(energy, opt.energy, atol=1e-8)
 
-    
+
 @pytest.mark.parametrize("grouping", [None, 4])
 def test_run_spa_circuit_matches_classical(grouping):
     # a circuit instead of plain edges goes through decompose and fast_rdm
