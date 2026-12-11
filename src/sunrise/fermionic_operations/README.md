@@ -45,40 +45,18 @@ U += gates.GenericFermionicOperation([[1.0, [0, 2]], [1.0, [2, 0]]], "f")
 
 **Controlled gates**
 
-Every gate takes `control=` (modes that must be occupied) and `anti_control=` (modes that must be empty), and `U.add_controls(control, anti_control=...)` controls every gate of a circuit `U`.
-Each gate $e^{-i\frac{\theta}{2} G}$ becomes $e^{-i\frac{\theta}{2} P G}$, with $P$ the product of $n_c = a^\dagger_c a_c$ for the controls and $1 - n_c$ for the anti-controls: on the states where the controls hold the gate acts, elsewhere it is the identity.
-
-Controls take the indices of the gate:
-
-| Gates | Control indices | `control=s` means |
-|---|---|---|
-| `UR`, `UC`, `PairFSwap`, `Givens` | spatial orbitals | orbital *s* doubly occupied (`anti_control`: empty) |
-| `FermionicExcitation`, `UX`, `Phase`, `FSwap`, `GenericFermionicOperation`, `add_controls` | spin orbitals, in the ordering of the gate | spin orbital *s* occupied (`anti_control`: empty) |
-
-A controlled gate is a `GenericFermionicOperation` per generator term: every fermionic backend but `tcc` runs it, with gradients. A gate may not act on its own control.
+`control=` and `anti_control=` (or `U.add_controls` on a circuit) make a gate act only if those modes are occupied or empty: $e^{-i\frac{\theta}{2} G}$ becomes $e^{-i\frac{\theta}{2} P G}$, with $P$ the product of $n_c$ and $1 - n_c$.
+Controls take the indices of the gate: spatial orbitals, doubly occupied or empty, for `UR`, `UC`, `PairFSwap` and `Givens`; spin orbitals for the others. Not on `tcc`.
 
 ```python
-import sunrise as sun
-from sunrise import gates
-
-U = sun.FCircuit()
-U += gates.UR(1, 2, "a", control=0)  # if orbital 0 is doubly occupied
-U += gates.UC(1, 2, "b", anti_control=3)  # if orbital 3 is empty
-U += gates.Phase(
-    2, "c", control=7, anti_control=4
-)  # if 3 down is occupied and 2 up empty
-U += gates.UX([(0, 4)], "d", control=1)  # 0 up -> 2 up, if 0 down is occupied
-U += gates.PairFSwap(1, 2, control=0)
-U.export_to("controlled.pdf", show_spatial_orbitals=True)
+U = gates.UR(1, 2, "a", control=0)  # if orbital 0 is doubly occupied
+U += gates.Phase(2, "c", control=7, anti_control=4)  # if 3 down is occupied and 2 up empty
+U += gates.UX([(0, 4)], "d", control=1)  # if 0 down is occupied
 ```
 
 <p align="center"><img src="controlled_circuit.png" width="700" alt="Controlled gates in the orbital and spin view"/></p>
 
-*The circuit above in the orbital view (left) and the spin view (right), from the [controlled gates example](../../../examples/circuit_visualizer/controlled_gates/controlled_gates.py).
-A controlled gate keeps its shapes and is joined by its vertical line to the controls.
-Spin view: a dot is an occupied spin orbital, an open circle an empty one; the wires are interleaved (2s = s up, 2s+1 = s down).
-Orbital view: a full dot is a doubly occupied orbital, an open circle an empty one, and a control on a single spin is a half dot, the top half for spin up, the bottom half for spin down, black for occupied and white for empty.
-A control on the other spin of a target orbital hangs its half dot on the target's shape (the `UX` gate). `PairFSwap` is a cross on each orbital, as the qubit SWAP, and one `FSwap` per spin in the spin view.*
+*The [controlled gates example](../../../examples/circuit_visualizer/controlled_gates/controlled_gates.py) in the orbital view (left) and spin view (right). Black is occupied, white empty; in the orbital view a half dot is one spin (top up, bottom down).*
 
 Orbital rotations can be compiled into Givens-rotation networks (`givens_rotations.py`), following [Kivlichan et al., PRL 2018](https://doi.org/10.1103/PhysRevLett.120.110501).
 
