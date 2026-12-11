@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numbers
+import re
 import typing
 from copy import deepcopy
 from math import pi
@@ -61,8 +62,8 @@ class FGateImpl:
         return self._name
 
     def is_controlled(self):
-        """Return False; controlled fermionic gates are not supported yet."""
-        return False  # TODO: at some point we should
+        """Return True if the gate has controls, see ``FCircuit.add_controls``."""
+        return bool(getattr(self, "control", ()))
 
     def to_upthendown(self, norb: int):
         """Convert the indices in place to up-then-down ordering for ``norb`` spatial orbitals and return the gate."""
@@ -236,8 +237,8 @@ class FGateImpl:
         norb = state.n_orbitals
 
         def spatial_of(q):
-            if not show_spatial_orbitals:
-                return q
+            if not show_spatial_orbitals:  # spin view: interleaved wires for every gate
+                return 2 * (q % norb) + (q >= norb) if self.reordered else q
             return (q if q < norb else q - norb) if self.reordered else (q // 2)
 
         result = "".join(f" a{spatial_of(q)} " for q in self.qubits)
@@ -287,8 +288,8 @@ class FermionicExcitationImpl(FGateImpl):
         hexagon = Polygon(6)
 
         def spatial_of(q):
-            if not show_spatial_orbitals:
-                return q
+            if not show_spatial_orbitals:  # spin view: interleaved wires for every gate
+                return 2 * (q % norb) + (q >= norb) if self.reordered else q
             return (q if q < norb else q - norb) if self.reordered else (q // 2)
 
         def spin_of(q):
@@ -426,8 +427,8 @@ class URImpl(FGateImpl):
         norb = state.n_orbitals
 
         def spatial_of(q):
-            if not show_spatial_orbitals:
-                return q
+            if not show_spatial_orbitals:  # spin view: interleaved wires for every gate
+                return 2 * (q % norb) + (q >= norb) if self.reordered else q
             return (q if q < norb else q - norb) if self.reordered else (q // 2)
 
         def spin_of(q):
@@ -486,8 +487,8 @@ class UCImpl(FGateImpl):
         norb = state.n_orbitals
 
         def spatial_of(q):
-            if not show_spatial_orbitals:
-                return q
+            if not show_spatial_orbitals:  # spin view: interleaved wires for every gate
+                return 2 * (q % norb) + (q >= norb) if self.reordered else q
             return (q if q < norb else q - norb) if self.reordered else (q // 2)
 
         def spin_of(q):
@@ -549,8 +550,8 @@ class PhaseImpl(FGateImpl):
         norb = state.n_orbitals  # Moved to top
 
         def spatial_of(q):
-            if not show_spatial_orbitals:
-                return q
+            if not show_spatial_orbitals:  # spin view: interleaved wires for every gate
+                return 2 * (q % norb) + (q >= norb) if self.reordered else q
             return (q if q < norb else q - norb) if self.reordered else (q // 2)
 
         shape = Polygon(4)
@@ -562,7 +563,7 @@ class PhaseImpl(FGateImpl):
             tcol = style.personalized["Phase"].text_color
 
         i, _j = self._indices[0][0]
-        result = f" a{spatial_of(i)} P:fill={gcol}:shape={shape} \\textcolor{{{tcol.name}}}{{}} "
+        result = f" a{spatial_of(i)} P:fill={gcol}:shape={shape} \\textcolor{{{tcol.name}}}{{$\\mathcal{{F}}$}} "
         return result
 
 
@@ -594,17 +595,59 @@ class FSwapImpl(FGateImpl):
         norb = state.n_orbitals
 
         def spatial_of(q):
-            if not show_spatial_orbitals:
-                return q
+            if not show_spatial_orbitals:  # spin view: interleaved wires for every gate
+                return 2 * (q % norb) + (q >= norb) if self.reordered else q
             return (q if q < norb else q - norb) if self.reordered else (q // 2)
 
         def spin_of(q):
             return (0 if q < norb else 1) if self.reordered else (q % 2)
 
-        # a cross in the spin triangle of each end, as the excitations mark their spins
+        # a cross in the spin triangle of each end, as the excitations mark their spins; qpic
+        # centres the label on the bounding box of the triangle, so it is lowered to the centroid
         return "".join(
-            f" a{spatial_of(q)} P:fill=white:shape={SPIN_SHAPES[spin_of(q)]} $\\times$ "
+            f" a{spatial_of(q)} P:fill=white:shape={SPIN_SHAPES[spin_of(q)]} "
+            f"\\raisebox{{{1.7 if spin_of(q) else -1.7}pt}}{{\\scriptsize$\\times$}} "
             for q in self._indices[0][0]
+        )
+
+
+class PairFSwapImpl(FSwapImpl):
+    """Fermionic SWAP of the spatial orbitals ``i`` and ``j``: the ``FSwap`` of both spins, see ``PairFSwap``.
+
+    Parameters
+    ----------
+    i, j : int
+        Spatial orbital indices.
+    """
+
+    def __init__(self, i: int, j: int):
+        FGateImpl.__init__(
+            self,
+            [
+                [(2 * i + s, 2 * j + s)] if k == 0 else [(2 * i + s, 2 * i + s)]
+                for s in (0, 1)
+                for k in range(3)
+            ],
+            pi,
+            False,
+        )
+        self._name = "PairFSwap"
+
+    def _render(self, state, style, show_spatial_orbitals=True):
+        if show_spatial_orbitals:
+            # a cross on each orbital, as the qubit SWAP
+            norb = state.n_orbitals
+            cross = "\\draw[thick](-4pt,-4pt)--(4pt,4pt);\\draw[thick](-4pt,4pt)--(4pt,-4pt);"
+            return "".join(
+                f' a{(q if q < norb else q - norb) if self.reordered else q // 2} P:fill=white:shape=0:operator="{cross}"'
+                for q in self._indices[0][0]
+            )
+        # spin view: the FSwap of each spin
+        up, down = deepcopy(self), deepcopy(self)
+        up._indices, down._indices = self._indices[:3], self._indices[3:]
+        return "\n".join(
+            FSwapImpl._render(g, state, style, show_spatial_orbitals)
+            for g in (up, down)
         )
 
 
@@ -622,6 +665,13 @@ class GenericFermionicOperationImpl(FGateImpl):
         Angle :math:`\theta`.
     reordered : bool, optional
         True if ``generator`` uses up-then-down ordering, False (default) for interleaved ordering.
+    control : tuple of tuple, optional
+        Controls ``(mode, filled)`` already contained in ``generator``, only used to draw them:
+        ``filled`` is False for an empty spin orbital. Set by ``FCircuit.add_controls``. Default is
+        no control.
+    drawn : FGateImpl or bool, optional
+        The uncontrolled gate whose shapes the drawing shows, False to draw nothing (the other
+        factors of that gate), None (default) to draw the generator.
 
     Raises
     ------
@@ -646,7 +696,11 @@ class GenericFermionicOperationImpl(FGateImpl):
         | FixedVariable
         | None = None,
         reordered: bool = False,
+        control: tuple = (),
+        drawn=None,
     ):
+        self.control = tuple(control)
+        self.drawn = drawn
         if not isinstance(generator, FermionOperator):
             # the first half of the modes are created, the second half annihilated
             generator = sum(
@@ -672,18 +726,76 @@ class GenericFermionicOperationImpl(FGateImpl):
         return [self._generator]
 
     def _render(self, state, style, show_spatial_orbitals=True):
+        if self.drawn is False:
+            return ""
         norb = state.n_orbitals
 
         def spatial_of(q):
-            if not show_spatial_orbitals:
-                return q
+            if not show_spatial_orbitals:  # spin view: interleaved wires for every gate
+                return 2 * (q % norb) + (q >= norb) if self.reordered else q
             return (q if q < norb else q - norb) if self.reordered else (q // 2)
+
+        def spin_of(q):
+            return (0 if q < norb else 1) if self.reordered else (q % 2)
 
         gcol, tcol = self.render_angle(
             style, style.primary.gate_color, style.primary.text_color
         )
-        wires = "".join(f" a{w} " for w in sorted({spatial_of(q) for q in self.qubits}))
-        return wires + f" G:fill={gcol} \\textcolor{{{tcol.name}}}{{$\\mathcal{{F}}$}} "
+        controls = {m for m, _ in self.control}
+        targets = {spatial_of(q) for q in self.qubits if q not in controls}
+        if self.drawn is not None:
+            drawn = deepcopy(self.drawn)
+            drawn.variables = (
+                self.variables
+            )  # its colour follows the angle of this gate
+            lines = drawn._render(state, style, show_spatial_orbitals).split("\n")
+        elif self.control:
+            # one square per wire: a box over several wires would hide the controls between them
+            lines = [
+                "".join(
+                    f" a{w} P:fill={gcol}:shape=4 \\textcolor{{{tcol.name}}}{{$\\mathcal{{F}}$}} "
+                    for w in sorted(targets)
+                )
+            ]
+        else:
+            wires = "".join(f" a{w} " for w in sorted(targets))
+            return (
+                wires
+                + f" G:fill={gcol} \\textcolor{{{tcol.name}}}{{$\\mathcal{{F}}$}} "
+            )
+
+        def half(spin, filled, dy=0):
+            """tikz upper (spin up) or lower (spin down) half of a dot, black occupied, white
+            empty, its flat side ``dy`` pt off the wire."""
+            fill = "black" if filled else "white"
+            return f"\\draw[fill={fill}](-3pt,{dy:g}pt)arc(180:{360 if spin else 0}:3pt)--cycle;"
+
+        spins = {}  # wire: {spin: filled} of its controls
+        for m, filled in self.control:
+            spins.setdefault(spatial_of(m), {})[spin_of(m)] = filled
+        marks = []
+        for w, c in sorted(spins.items()):
+            if not show_spatial_orbitals or (len(c) == 2 and len(set(c.values())) == 1):
+                # a spin orbital, or an orbital doubly occupied (or empty): a dot
+                fill = "black" if next(iter(c.values())) else "white"
+                marks.append(f" a{w} P:fill={fill}:shape=2:size=6 {{}}")
+                continue
+            if w in targets:
+                # the other spin of a target's orbital: its half dot hangs on the target's shape,
+                # below it for spin down, above it for spin up
+                ((sp, f),) = c.items()
+                # qpic shapes are 12 pt wide: a square reaches 6 pt off the wire, a triangle 5.2 pt
+                tri = re.search(rf" a{w} P:\S*?shape=-?3\b", "".join(lines))
+                edge = 3 * 3**0.5 if tri else 6
+                tikz = half(sp, f, -edge if sp else edge)
+            else:
+                # the half dot of each spin with a condition: top spin up, bottom spin down
+                tikz = "".join(half(sp, f) for sp, f in sorted(c.items()))
+            marks.append(f' a{w} P:fill=white:shape=0:operator="{tikz}"')
+        # qpic joins the shapes of one line with a vertical line; a mark with operator takes no label, so last
+        marks.sort(key=lambda t: "operator" in t)
+        lines = [line + "".join(marks) for line in lines if line.strip()]
+        return "\n".join(lines)
 
     def verify(self):
         """Check that the generator is Hermitian, conserves the spin and its terms commute."""
@@ -713,7 +825,8 @@ class GenericFermionicOperationImpl(FGateImpl):
                     )
 
     def _map_modes(self, f):
-        """Relabel the modes of the generator with ``f`` and return the gate."""
+        """Relabel the modes of the generator and of the controls with ``f`` and return the gate."""
+        self.control = tuple((f(m), filled) for m, filled in self.control)
         # relabeling breaks the normal order the backends rely on, so order again
         self._generator = normal_ordered(
             sum(
@@ -731,6 +844,8 @@ class GenericFermionicOperationImpl(FGateImpl):
         if not self.reordered:
             self._map_modes(lambda p: p // 2 + (p % 2) * norb)
             self.reordered = True
+        if self.drawn:
+            self.drawn.to_upthendown(norb)
         self._norb = norb
         self.verify()
         return self
@@ -742,16 +857,23 @@ class GenericFermionicOperationImpl(FGateImpl):
             self.verify()
             self._map_modes(lambda p: 2 * (p % norb) + (p >= norb))
             self.reordered = False
+        if self.drawn:
+            self.drawn.to_udud(norb)
         return self
 
     def map_qubits(self, qubit_map: dict | None = None):
         """Relabel the modes with ``qubit_map`` (old to new) and return the gate."""
-        return self._map_modes(lambda p: (qubit_map or {}).get(p, p))
+        qubit_map = qubit_map or {}
+        if self.drawn:
+            self.drawn.map_qubits({q: qubit_map.get(q, q) for q in self.drawn.qubits})
+        return self._map_modes(lambda p: qubit_map.get(p, p))
 
     def dagger(self):
         """Return the adjoint gate (generator with opposite sign)."""
         cir = deepcopy(self)
         cir._generator = -cir._generator
+        if cir.drawn:
+            cir.drawn = cir.drawn.dagger()
         return cir
 
     @property

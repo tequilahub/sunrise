@@ -10,7 +10,7 @@ from collections.abc import Callable, Iterable
 from copy import deepcopy
 
 from numpy import argwhere, eye, isclose, kron, ndarray, pi
-from openfermion import FermionOperator
+from openfermion import FermionOperator, normal_ordered
 from tequila import (
     BitNumbering,
     BitStringLSB,
@@ -25,6 +25,8 @@ from tequila.utils.exceptions import TequilaException, TequilaWarning
 import sunrise
 from sunrise.molecules.qubit_base.chemistry_tools import FermionicGateImpl
 from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
+
+from .fgateimpl import GenericFermionicOperationImpl
 
 
 class FCircuit:
@@ -752,8 +754,79 @@ class FCircuit:
         idle = max(2 * n_orb - U.n_qubits, 0)
         return kron(U.to_matrix(variables=variables), eye(2**idle))
 
-    def add_controls(self, control, inplace: bool = False) -> FCircuit | None:  # TODO
-        """Not implemented."""
+    def add_controls(
+        self, control=None, inplace: bool = False, anti_control=None
+    ) -> FCircuit:
+        r"""Control every gate on the occupation of some spin orbitals (the initial state is not controlled).
+
+        A control on the spin orbital :math:`c` is the projector :math:`n_c = a^\dagger_c a_c`, an
+        anti-control the projector :math:`1 - n_c` on the empty mode. The gate
+        :math:`\prod_k e^{-i \frac{\theta}{2} G_k}` becomes :math:`\prod_k e^{-i \frac{\theta}{2} P G_k}`,
+        with :math:`P` the product of the projectors: one ``GenericFermionicOperation`` per
+        :math:`G_k`. It runs on every fermionic backend except tcc.
+
+        Parameters
+        ----------
+        control : int or list of int, optional
+            Spin orbitals that must be occupied, in the ordering of each gate.
+        inplace : bool, optional
+            If True, change and return this circuit, otherwise a controlled copy. Default is False.
+        anti_control : int or list of int, optional
+            Spin orbitals that must be empty.
+
+        Returns
+        -------
+        FCircuit
+
+        Raises
+        ------
+        TequilaException
+            If a gate acts on a control mode or a mode is given twice.
+
+        Examples
+        --------
+        >>> U = sun.gates.UR(0, 1, "a").add_controls(4)  # rotate if spin orbital 4 is occupied
+        >>> U = sun.gates.Phase(0, "b").add_controls(anti_control=[4, 5])  # if orbital 2 is empty
+        """
+
+        def as_list(c):
+            return (
+                [] if c is None else [c] if isinstance(c, numbers.Integral) else list(c)
+            )
+
+        marks = [(c, True) for c in as_list(control)] + [
+            (c, False) for c in as_list(anti_control)
+        ]
+        if len({m for m, _ in marks}) != len(marks):
+            raise TequilaException(f"A control mode is given twice: {marks}")
+        one = FermionOperator(())
+        P = one
+        for m, filled in marks:
+            n = FermionOperator(((m, 1), (m, 0)))
+            P *= n if filled else one - n
+
+        circ = self if inplace else deepcopy(self)
+        if not marks:
+            return circ
+        gates = []
+        for gate in self.gates:
+            if {m for m, _ in marks} & set(gate.qubits):
+                raise TequilaException(f"Gate {gate} acts on a control mode {marks}")
+            # n_c commutes with a gate not acting on c, so each factor is controlled on its own
+            gates += [
+                GenericFermionicOperationImpl(
+                    normal_ordered(P * G),
+                    gate.variables,
+                    gate.reordered,
+                    control=(*getattr(gate, "control", ()), *marks),
+                    # the first factor draws the shapes of the uncontrolled gate, the others nothing
+                    drawn=deepcopy(getattr(gate, "drawn", gate)) if k == 0 else False,
+                )
+                for k, G in enumerate(gate.generators)
+            ]
+        circ.gates = gates
+        circ._parameter_map = circ.make_parameter_map()
+        return circ
 
     def to_qcircuit(
         self,
@@ -835,7 +908,7 @@ class FCircuit:
                     )
                     continue
                 # the gate is prod_k exp(-i*theta/2*G_k): an excitation, or a phase for a (p, p) term
-                for pairs in gate.indices:  # TODO: Control
+                for pairs in gate.indices:
                     p, q = pairs[0]
                     if p == q:
                         # Ph(v) = exp(-i*v/2*n_p), n_p is not a single qubit outside Jordan-Wigner
@@ -903,16 +976,9 @@ class FCircuit:
             norb = n // 2
             occ = [q for q, b in enumerate(bits) if b == "1"]
 
-            is_upthendown = any(
-                getattr(g, "reordered", False)
-                for g in self.gates
-                if hasattr(g, "_render")
-            )
             if show_spatial_orbitals:
                 iw = {q if q < norb else q - norb for q in occ}
-            elif is_upthendown:
-                iw = set(occ)
-            else:
+            else:  # spin view: interleaved wires
                 iw = {2 * (q % norb) + (q >= norb) for q in occ}
 
         chunks = []
@@ -1012,21 +1078,16 @@ class FCircuit:
             n = max(n_state, self.n_qubits)
             bits = format(int(idx[0]), f"0{n_state}b").ljust(n, "0")
             occ = [q for q, b in enumerate(bits) if b == "1"]
-            is_upthendown = any(
-                getattr(g, "reordered", False)
-                for g in self.gates
-                if hasattr(g, "_render")
-            )
             if show_spatial_orbitals:
                 wires.update(q if q < norb else q - norb for q in occ)
-            elif is_upthendown:
-                wires.update(occ)
-            else:
+            else:  # spin view: interleaved wires
                 wires.update(2 * (q % norb) + (q >= norb) for q in occ)
 
         for g in self.gates:
             if hasattr(g, "_render"):
-                if not show_spatial_orbitals:
+                if not show_spatial_orbitals and getattr(g, "reordered", False):
+                    wires.update(2 * (q % norb) + (q >= norb) for q in g.qubits)
+                elif not show_spatial_orbitals:
                     wires.update(g.qubits)
                 elif getattr(g, "reordered", False):
                     wires.update(q if q < norb else q - norb for q in g.qubits)

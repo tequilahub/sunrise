@@ -13,10 +13,21 @@ from .fgateimpl import *
 from .givens_rotations import get_givens_circuit
 
 
+def _both_spins(orbitals):
+    """Interleaved spin orbitals ``2s, 2s + 1`` of the spatial orbitals ``orbitals`` (int or list)."""
+    if orbitals is None:
+        return None
+    if isinstance(orbitals, numbers.Integral):
+        orbitals = [orbitals]
+    return [p for s in orbitals for p in (2 * s, 2 * s + 1)]
+
+
 def FermionicExcitation(
     indices: list | tuple | None,
     variables: typing.Hashable | numbers.Real | Variable | FixedVariable | None = None,
     reordered: bool = False,
+    control=None,
+    anti_control=None,
 ) -> FCircuit:
     r"""Create a generic fermionic excitation gate.
 
@@ -34,6 +45,10 @@ def FermionicExcitation(
     reordered : bool, optional
         True if the indices use up-then-down ordering, False (default) if they use
         interleaved up, down, up, down, ... ordering.
+    control : int or list of int, optional
+        Spin orbitals that must be occupied for the gate to act, see ``FCircuit.add_controls``.
+    anti_control : int or list of int, optional
+        Spin orbitals that must be empty.
 
     Returns
     -------
@@ -43,13 +58,17 @@ def FermionicExcitation(
     --------
     >>> U = sun.gates.FermionicExcitation([(0, 2), (1, 3)], "a")
     """
-    return FCircuit.wrap_gate(FermionicExcitationImpl(indices, variables, reordered))
+    return FCircuit.wrap_gate(
+        FermionicExcitationImpl(indices, variables, reordered)
+    ).add_controls(control, True, anti_control)
 
 
 def UR(
     i: int,
     j: int,
     variables: typing.Hashable | numbers.Real | Variable | FixedVariable | None = None,
+    control=None,
+    anti_control=None,
 ) -> FCircuit:
     r"""Create an orbital rotation gate between spatial orbitals ``i`` and ``j``.
 
@@ -66,6 +85,11 @@ def UR(
         Spatial orbital indices.
     variables : str or float or tq.Variable, optional
         Angle of the gate.
+    control : int or list of int, optional
+        Spatial orbitals that must be doubly occupied for the gate to act, see
+        ``FCircuit.add_controls``.
+    anti_control : int or list of int, optional
+        Spatial orbitals that must be empty.
 
     Returns
     -------
@@ -75,13 +99,17 @@ def UR(
     --------
     >>> U = sun.gates.UR(0, 1, variables="a") + sun.gates.UR(2, 3, variables="a")
     """
-    return FCircuit.wrap_gate(URImpl(i, j, variables))
+    return FCircuit.wrap_gate(URImpl(i, j, variables)).add_controls(
+        _both_spins(control), True, _both_spins(anti_control)
+    )
 
 
 def UC(
     i: int,
     j: int,
     variables: typing.Hashable | numbers.Real | Variable | FixedVariable | None = None,
+    control=None,
+    anti_control=None,
 ) -> FCircuit:
     r"""Create an orbital correlator gate between spatial orbitals ``i`` and ``j``.
 
@@ -98,6 +126,11 @@ def UC(
         Spatial orbital indices.
     variables : str or float or tq.Variable, optional
         Angle of the gate.
+    control : int or list of int, optional
+        Spatial orbitals that must be doubly occupied for the gate to act, see
+        ``FCircuit.add_controls``.
+    anti_control : int or list of int, optional
+        Spatial orbitals that must be empty.
 
     Returns
     -------
@@ -107,22 +140,30 @@ def UC(
     --------
     >>> U = sun.gates.UC(0, 1, "a")
     """
-    return FCircuit.wrap_gate(UCImpl(i, j, variables))
+    return FCircuit.wrap_gate(UCImpl(i, j, variables)).add_controls(
+        _both_spins(control), True, _both_spins(anti_control)
+    )
 
 
 def UX(
     indices: list | tuple | None,
     variables: typing.Hashable | numbers.Real | Variable | FixedVariable | None = None,
     reordered: bool = False,
+    control=None,
+    anti_control=None,
 ) -> FCircuit:
     """Create a generic fermionic excitation gate; alias of ``FermionicExcitation`` with the same parameters."""
-    return FCircuit.wrap_gate(FermionicExcitationImpl(indices, variables, reordered))
+    return FCircuit.wrap_gate(
+        FermionicExcitationImpl(indices, variables, reordered)
+    ).add_controls(control, True, anti_control)
 
 
 def Phase(
     target: int,
     variables: typing.Hashable | numbers.Real | Variable | FixedVariable | None = None,
     reordered: bool = False,
+    control=None,
+    anti_control=None,
 ) -> FCircuit:
     """Create a phase gate on a spin orbital.
 
@@ -138,6 +179,10 @@ def Phase(
         Phase angle.
     reordered : bool, optional
         True if the index uses up-then-down ordering. Default is False.
+    control : int or list of int, optional
+        Spin orbitals that must be occupied for the gate to act, see ``FCircuit.add_controls``.
+    anti_control : int or list of int, optional
+        Spin orbitals that must be empty.
 
     Returns
     -------
@@ -147,13 +192,17 @@ def Phase(
     --------
     >>> U = sun.gates.Phase(0, variables="b")
     """
-    return FCircuit.wrap_gate(PhaseImpl(target, variables, reordered))
+    return FCircuit.wrap_gate(PhaseImpl(target, variables, reordered)).add_controls(
+        control, True, anti_control
+    )
 
 
 def Givens(
     unitary: ndarray,
     tol: float = 1e-12,
     ordering: list | tuple | str | None = "OPTIMIZED_ORDERING",
+    control=None,
+    anti_control=None,
 ) -> FCircuit:
     """Create a Givens rotation circuit that implements a real orthogonal matrix.
 
@@ -169,15 +218,28 @@ def Givens(
     ordering : list of tuple of int or str or None, optional
         Order of the (row, column) eliminations, or ``"Optimized"`` for a linear-depth
         ordering (see ``get_givens_decomposition``).
+    control : int or list of int, optional
+        Spatial orbitals that must be doubly occupied for the gate to act, see
+        ``FCircuit.add_controls``.
+    anti_control : int or list of int, optional
+        Spatial orbitals that must be empty.
 
     Returns
     -------
     FCircuit
     """
-    return get_givens_circuit(unitary, tol, ordering)
+    return get_givens_circuit(unitary, tol, ordering).add_controls(
+        _both_spins(control), True, _both_spins(anti_control)
+    )
 
 
-def FSwap(i: int, j: int, reordered: bool = False) -> FCircuit:
+def FSwap(
+    i: int,
+    j: int,
+    reordered: bool = False,
+    control=None,
+    anti_control=None,
+) -> FCircuit:
     r"""Create a fermionic SWAP of the spin orbitals ``i`` and ``j``.
 
     It applies :math:`1 + a^\dagger_i a_j + a^\dagger_j a_i - n_i - n_j`: the occupations of
@@ -191,6 +253,10 @@ def FSwap(i: int, j: int, reordered: bool = False) -> FCircuit:
         Spin orbital indices. ``FSwap(i, i)`` is the identity.
     reordered : bool, optional
         True if the indices use up-then-down ordering. Default is False.
+    control : int or list of int, optional
+        Spin orbitals that must be occupied for the gate to act, see ``FCircuit.add_controls``.
+    anti_control : int or list of int, optional
+        Spin orbitals that must be empty.
 
     Returns
     -------
@@ -212,16 +278,28 @@ def FSwap(i: int, j: int, reordered: bool = False) -> FCircuit:
     """
     if i == j:
         return FCircuit()
-    return FCircuit.wrap_gate(FSwapImpl(i, j, reordered))
+    return FCircuit.wrap_gate(FSwapImpl(i, j, reordered)).add_controls(
+        control, True, anti_control
+    )
 
 
-def PairFSwap(i: int, j: int) -> FCircuit:
+def PairFSwap(
+    i: int,
+    j: int,
+    control=None,
+    anti_control=None,
+) -> FCircuit:
     """Create a fermionic SWAP of the spatial orbitals ``i`` and ``j``, both spins.
 
     Parameters
     ----------
     i, j : int
         Spatial orbital indices.
+    control : int or list of int, optional
+        Spatial orbitals that must be doubly occupied for the gate to act, see
+        ``FCircuit.add_controls``.
+    anti_control : int or list of int, optional
+        Spatial orbitals that must be empty.
 
     Returns
     -------
@@ -235,13 +313,19 @@ def PairFSwap(i: int, j: int) -> FCircuit:
     --------
     >>> U = sun.gates.PairFSwap(0, 3)
     """
-    return FSwap(2 * i, 2 * j) + FSwap(2 * i + 1, 2 * j + 1)
+    if i == j:
+        return FCircuit()
+    return FCircuit.wrap_gate(PairFSwapImpl(i, j)).add_controls(
+        _both_spins(control), True, _both_spins(anti_control)
+    )
 
 
 def GenericFermionicOperation(
     generator,
     variables: typing.Hashable | numbers.Real | Variable | FixedVariable | None = None,
     reordered: bool = False,
+    control=None,
+    anti_control=None,
 ) -> FCircuit:
     r"""Create a gate :math:`e^{-i \frac{\theta}{2} G}` from a custom fermionic generator :math:`G`.
 
@@ -260,6 +344,10 @@ def GenericFermionicOperation(
     reordered : bool, optional
         True if the modes of ``generator`` are in up-then-down order (``0 .. norb-1`` up, then
         ``norb .. 2norb-1`` down). Default is False.
+    control : int or list of int, optional
+        Spin orbitals that must be occupied for the gate to act, see ``FCircuit.add_controls``.
+    anti_control : int or list of int, optional
+        Spin orbitals that must be empty.
 
     Returns
     -------
@@ -290,4 +378,4 @@ def GenericFermionicOperation(
     """
     return FCircuit.wrap_gate(
         GenericFermionicOperationImpl(generator, variables, reordered)
-    )
+    ).add_controls(control, True, anti_control)

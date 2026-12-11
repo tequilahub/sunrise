@@ -61,7 +61,7 @@ def qpic_to_matplotlib(filename, filepath=None, ftype="png"):
     """
     from matplotlib.colors import to_rgb
     from matplotlib.figure import Figure
-    from matplotlib.patches import Circle, Rectangle, RegularPolygon
+    from matplotlib.patches import Circle, Rectangle, RegularPolygon, Wedge
 
     path = os.path.join(filepath or "", filename)
     named, wires, last_x, slashed = {}, {}, {}, set()
@@ -93,8 +93,12 @@ def qpic_to_matplotlib(filename, filepath=None, ftype="png"):
                 wires[int(tokens[1][1:])] = (" ".join(tokens[3:]), tokens[0][6:])
                 continue
             # "a0 P:fill=c:shape=6": a shape per wire; "a0 a1 G G": a labelled box
-            places = re.findall(r"a(\d+) P:fill=([^:]+):shape=(-?\d+)", line)
-            ws = [int(w) for w, _, _ in places]
+            # "a0 P:fill=c:shape=6:size=8 label", the options after shape are optional
+            places = re.findall(
+                r'a(\d+) P:fill=([^:\s]+):shape=(-?\d+)((?::\w+=(?:"[^"]*"|[^:\s]+))*)\s*((?!a\d+\s)\S*)',
+                line,
+            )
+            ws = [int(w) for w, *_ in places]
             ws = ws or [int(t[1:]) for t in tokens if re.fullmatch(r"a\d+", t)]
             # first column free on every wire the gate crosses, as qpic does
             span = range(min(ws), max(ws) + 1)
@@ -116,17 +120,64 @@ def qpic_to_matplotlib(filename, filepath=None, ftype="png"):
                 text = label[2] if label else tokens[-1]
                 color = rgb(label[1]) if label else "black"
                 ax.text(x, y, text, color=color, ha="center", va="center", zorder=3)
-            for w, fill, shape in places:
+            for w, fill, shape, options, label in places:
                 n, xy = int(shape), (x, -int(w))
-                if n == 2:
-                    patch = Circle(xy, 0.25)
+                size = re.search(r"size=([\d.]+)", options)
+                scale = float(size[1]) / 16 if size else 1  # qpic size in pt
+                if n == 0:
+                    # no shape, only the tikz operator: half dots "(x pt,y pt)arc(180:0 or 360:r pt)"
+                    pt = 0.035  # the scale of the shapes below
+                    for f, x0, y0, end, r in re.findall(
+                        r"fill=(\w+)\]\(([-\d.]+)pt,([-\d.]+)pt\)arc\(180:(\d+):([\d.]+)pt\)",
+                        options,
+                    ):
+                        r = pt * float(r)
+                        center = (x + pt * float(x0) + r, -int(w) + pt * float(y0))
+                        half = Wedge(
+                            center, r, *((180, 360) if end == "360" else (0, 180))
+                        )
+                        half.set(facecolor=f, edgecolor="black", zorder=2)
+                        ax.add_patch(half)
+                    # and straight lines "(x pt,y pt)--(x pt,y pt);", the PairFSwap cross
+                    for x0, y0, x1, y1 in re.findall(
+                        r"\(([-\d.]+)pt,([-\d.]+)pt\)--\(([-\d.]+)pt,([-\d.]+)pt\);",
+                        options,
+                    ):
+                        ax.plot(
+                            [x + pt * float(x0), x + pt * float(x1)],
+                            [-int(w) + pt * float(y0), -int(w) + pt * float(y1)],
+                            color="black",
+                            lw=1.5,
+                            zorder=2,
+                        )
+                    continue
+                elif n == 2:
+                    patch = Circle(xy, 0.25 * scale)
                 else:  # negative n: polygon with its tip at the bottom
-                    patch = RegularPolygon(xy, abs(n), radius=0.28)
-                    patch.orientation = pi * (n < 0)
+                    # as qpic, 0.035 per pt: a triangle has radius 6.93 pt, a square 8.49 pt
+                    radius = {3: 0.2425, 4: 0.297}.get(abs(n), 0.28) * scale
+                    patch = RegularPolygon(xy, abs(n), radius=radius)
+                    # qpic polygons sit flat on the bottom: a square, not a diamond
+                    patch.orientation = pi * (n < 0) + pi / abs(n) * (abs(n) % 2 == 0)
+                    if (
+                        abs(n) == 3
+                    ):  # qpic centres the bounding box of a triangle, not its centroid
+                        patch.xy = (x, -int(w) - 0.0606 * scale * (1 if n > 0 else -1))
                 patch.set(facecolor=rgb(fill), edgecolor="black", zorder=2)
                 ax.add_patch(patch)
-                if "$\\times$" in line:  # FSwap: a cross in each shape
-                    ax.text(*xy, "$\\times$", ha="center", va="center", zorder=3)
+                # the FSwap cross and the generic gate letter inside their shapes
+                center = patch.xy if abs(n) == 3 else xy  # the centroid of a triangle
+                for text in ("$\\times$", "$\\mathcal{F}$"):
+                    if text in label:
+                        small = abs(n) == 3 and "scriptsize" in label
+                        ax.text(
+                            *center,
+                            text,
+                            ha="center",
+                            va="center",
+                            zorder=3,
+                            fontsize=7 if small else None,
+                        )
 
     n_x = max(last_x.values(), default=0) + 1
     all_wires = sorted(set(wires) | set(last_x))

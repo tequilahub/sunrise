@@ -385,7 +385,13 @@ class FermionicBase(QuantumChemistryBase):
         return op
 
     def make_hardcore_boson_excitation_gate(
-        self, indices, angle, control=None, assume_real=True, compile_options="optimize"
+        self,
+        indices,
+        angle,
+        control=None,
+        assume_real=True,
+        compile_options="optimize",
+        anti_control=None,
     ) -> FCircuit:
         """Return the pair excitation gate, moving both electrons of a spatial-orbital pair.
 
@@ -399,7 +405,9 @@ class FermionicBase(QuantumChemistryBase):
         angle : float, hashable or tq.Objective
             Angle (variables) of the gate.
         control : int or list of int, optional
-            Not supported: raises NotImplementedError if given.
+            Spatial orbitals that must be doubly occupied, see ``FCircuit.add_controls``.
+        anti_control : int or list of int, optional
+            Spatial orbitals that must be empty.
         assume_real : bool, optional
             Not used.
         compile_options : str, optional
@@ -408,21 +416,26 @@ class FermionicBase(QuantumChemistryBase):
         Returns
         -------
         FCircuit
-
-        Raises
-        ------
-        NotImplementedError
-            If ``control`` is given.
         """
-        if control is not None:
-            raise NotImplementedError("Not implemented yet for Fermionic Backends")
         spin_indices = []
         for p, q in indices:
             spin_indices += [(2 * p, 2 * q), (2 * p + 1, 2 * q + 1)]
-        return gates.FermionicExcitation(indices=spin_indices, variables=angle)
+        return gates.FermionicExcitation(
+            indices=spin_indices, variables=angle
+        ).add_controls(
+            gates._both_spins(control), True, gates._both_spins(anti_control)
+        )
 
     def UR(
-        self, i, j, angle=None, label=None, control=None, *args, **kwargs
+        self,
+        i,
+        j,
+        angle=None,
+        label=None,
+        control=None,
+        *args,
+        anti_control=None,
+        **kwargs,
     ) -> FCircuit:
         """Return the orbital rotation circuit between spatial orbitals ``i`` and ``j``.
 
@@ -437,7 +450,9 @@ class FermionicBase(QuantumChemistryBase):
         label : hashable, optional
             Used instead of ``angle`` to name the variable ``("R", i, j, label)``, e.g. to repeat the gate with independent variables.
         control : int or list of int, optional
-            Not supported: raises NotImplementedError if given.
+            Spatial orbitals that must be doubly occupied, see ``FCircuit.add_controls``.
+        anti_control : int or list of int, optional
+            Spatial orbitals that must be empty.
 
         Returns
         -------
@@ -452,12 +467,18 @@ class FermionicBase(QuantumChemistryBase):
                 angle = Variable(name=("R", i, j)) * numpy.pi
             else:
                 angle = Variable(name=("R", i, j, label)) * numpy.pi
-        if control is not None:
-            raise NotImplementedError("Not implemented yet for Fermionic Backends")
-        return gates.UR(i, j, angle)
+        return gates.UR(i, j, angle, control, anti_control)
 
     def UC(
-        self, i, j, angle=None, label=None, control=None, *args, **kwargs
+        self,
+        i,
+        j,
+        angle=None,
+        label=None,
+        control=None,
+        *args,
+        anti_control=None,
+        **kwargs,
     ) -> FCircuit:
         """Return the orbital correlator circuit between spatial orbitals ``i`` and ``j``.
 
@@ -472,7 +493,9 @@ class FermionicBase(QuantumChemistryBase):
         label : hashable, optional
             Used instead of ``angle`` to name the variable ``("C", i, j, label)``.
         control : int or list of int, optional
-            Not supported: raises NotImplementedError if given.
+            Spatial orbitals that must be doubly occupied, see ``FCircuit.add_controls``.
+        anti_control : int or list of int, optional
+            Spatial orbitals that must be empty.
 
         Returns
         -------
@@ -487,11 +510,11 @@ class FermionicBase(QuantumChemistryBase):
                 angle = Variable(name=("C", i, j)) * numpy.pi
             else:
                 angle = Variable(name=("C", i, j, label)) * numpy.pi
-        if control is not None:
-            raise NotImplementedError("Not implemented yet for Fermionic Backends")
-        return gates.UC(i, j, angle)
+        return gates.UC(i, j, angle, control, anti_control)
 
-    def make_excitation_gate(self, indices, angle, control=None, **kwargs) -> FCircuit:
+    def make_excitation_gate(
+        self, indices, angle, control=None, anti_control=None, **kwargs
+    ) -> FCircuit:
         r"""Return a fermionic excitation gate ``exp(-i a/2 G)``.
 
         The generator is :math:`G = i(\prod_k a^\dagger_{q_k} a_{p_k} - \mathrm{h.c.})` for the given pairs.
@@ -503,7 +526,9 @@ class FermionicBase(QuantumChemistryBase):
         angle : float, hashable or tq.Objective
             Rotation angle ``a``.
         control : int or list of int, optional
-            Not supported: raises NotImplementedError if given.
+            Spin orbitals that must be occupied, see ``FCircuit.add_controls``.
+        anti_control : int or list of int, optional
+            Spin orbitals that must be empty.
 
         Returns
         -------
@@ -513,11 +538,9 @@ class FermionicBase(QuantumChemistryBase):
         --------
         >>> U = mol.make_excitation_gate(indices=[(0, 4), (1, 5)], angle="a")  # pair excitation
         """
-        if control is not None:
-            raise NotImplementedError(
-                "Not implemented yet for Fermionic Backends"
-            )  # TODO
-        return gates.FermionicExcitation(indices=indices, variables=angle)
+        return gates.FermionicExcitation(indices=indices, variables=angle).add_controls(
+            control, True, anti_control
+        )
 
     def transform_orbitals(
         self,
