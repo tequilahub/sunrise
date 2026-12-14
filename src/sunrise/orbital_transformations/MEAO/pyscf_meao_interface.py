@@ -86,6 +86,12 @@ def generate_MEAO_molecule(
     are a rotation of the old ones, so the Hamiltonian is unchanged. A smaller space, e.g. only the MEAOs as
     active orbitals, has to be chosen afterwards.
 
+    The original MEAO code does not build the complement: the large basis only gives a better Hartree-Fock
+    density for the MEAOs, and the correlated calculation (DMRG in its examples) runs in the MEAOs alone, e.g.
+    14 electrons in 10 orbitals for N2 in cc-pVDZ. Its energy is then that of this small space, not the
+    cc-pVDZ correlation energy. To reproduce it, use ``frozen_core=False`` and keep only the first orbitals
+    (the MEAOs) active.
+
     With a frozen core, which is the default of ``Molecule``, the core MEAOs are replaced by the canonical core
     orbitals of ``mol`` (kept frozen) and the valence MEAOs are made orthogonal to them. The valence MEAOs
     (e.g. the bonding hybrids) are then practically the same as those of the original MEAO code (which uses
