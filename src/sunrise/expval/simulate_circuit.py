@@ -61,8 +61,9 @@ def simulate_fcircuit(
         Values of the circuit variables, {variable: value}.
     backend : str, optional
         "spex", "tcc", "fqe" or "ffsim" for the fermionic simulators. A tequila qubit
-        backend is selected as "tequila" (default qubit backend) or
-        "tequila-<name>" / "t-<name>". If None, ``pick_backend`` chooses.
+        simulator is selected by its name ("qulacs", "qiskit", ...), or "tequila" for the
+        default one. The qubit spex, which shares its name with the fermionic one, is
+        "tequila-spex" or "t-spex". If None, ``pick_backend`` chooses.
     **kwargs
         Passed on to the simulator. For tequila backends, one of ``mol``,
         ``molecule``, ``transformation`` or ``n_orb`` is needed to map the circuit
