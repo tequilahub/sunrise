@@ -6,6 +6,7 @@ Methods built on SPA-type circuits, which pair up orbitals along the edges of a 
 |---|---|---|
 | `fastspa` | SPA with orbital optimization, with the (HCB) expectation values split into smaller pieces to speed it up | `sun.SPAFP.run_spa` |
 | `MCVBT` | multi-configurational valence bond theory: several graphs combined into one wavefunction | `sun.mcvbt` |
+| `readout` | several SPA circuits combined like in MCVBT, with the angles read out classically instead of optimized | `sun.multi_spa_readout` |
 
 ## fastspa – fast SPA through circuit decomposition
 
@@ -69,3 +70,32 @@ solver.compare_to_fci()
 Results are also written to a CSV file (`filename=`).
 
 **Background:** [Kottmann & Scala, *Quantum Algorithmic Approach to Multiconfigurational Valence Bond Theory: Insights from Interpretable Circuit Design*, JCTC 2024](https://doi.org/10.1021/acs.jctc.3c00565) · **See also:** [example](../../../examples/MCVBT/MCVBT_example.py)
+
+## readout – SPA read-out of several graphs
+
+Builds the same kind of wavefunction as MCVBT, $|\Psi\rangle = \sum_k c_k\, U_k |0\rangle$, without optimizing the circuits:
+
+- the orbitals of each graph are optimized once for an HCB-SPA circuit, and $U_k$ is the SPA circuit followed by the Givens rotation to these orbitals;
+- the SPA angles are read out classically with `spa_angles_for_graph` (see `fastspa`), with no VQE;
+- the diagonal elements $\langle U_k|H|U_k\rangle$ come from the $O(N^2)$ hard-core boson model (exact for an SPA state), only the elements between different graphs are simulated (with qulacs);
+- with `iterations > 0` the angles are then refined by coordinate descent, each angle in turn set to its exact minimum, with the orbitals kept fixed.
+
+```python
+import sunrise as sun
+
+geometry = "C 0.0 1.397 0.0\nC 1.2098 0.6985 0.0\nC 1.2098 -0.6985 0.0\nC 0.0 -1.397 0.0\nC -1.2098 -0.6985 0.0\nC -1.2098 0.6985 0.0\nH 0.0 2.481 0.0\nH 2.1486 1.2405 0.0\nH 2.1486 -1.2405 0.0\nH 0.0 -2.481 0.0\nH -2.1486 -1.2405 0.0\nH -2.1486 1.2405 0.0"
+mol = sun.Molecule(
+    geometry=geometry, basis_set="sto-3g", active_orbitals=[16, 19, 20, 21, 22, 23]
+).use_native_orbitals()  # benzene, pi space
+graphs = [  # the five Rumer structures
+    [(0, 1), (2, 3), (4, 5)],
+    [(0, 5), (1, 2), (3, 4)],
+    [(0, 1), (2, 5), (3, 4)],
+    [(0, 3), (1, 2), (4, 5)],
+    [(0, 5), (1, 4), (2, 3)],
+]
+variables, energy, coeffs = sun.multi_spa_readout(mol, graphs, iterations=1)
+print(energy)  # -227.9797 (Hartree), 17 mEh above FCI; 26 mEh with iterations=0
+```
+
+**See also:** [example](../../../examples/readout/multi_spa_readout_example.py) · [tests](../../../tests/test_readout.py)
