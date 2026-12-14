@@ -10,6 +10,8 @@ import tequila as tq
 
 from sunrise.expval.orbital_optimizer import optimize_orbitals
 from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
+from sunrise.orbital_transformations.CLPO import generate_CLPO_molecule_edges
+from sunrise.valence_bond.fastspa.spa import run_spa
 from sunrise.valence_bond.fastspa.spa_classical_solver import (
     hcb_model,
     spa_angles_for_graph,
@@ -106,7 +108,8 @@ def _solve_edge(A, b, s, cg, K, L, grid, u):
 
 def multi_spa_readout(
     mol: QuantumChemistryBase,
-    graphs: list,
+    graphs: list | None = None,
+    atom_graphs: list | None = None,
     iterations: int = 20,
     sweeps: int = 2,
     n_grid: int = 2001,
@@ -116,8 +119,11 @@ def multi_spa_readout(
 ):
     r"""Ground state in the span of several SPA circuits with classically read-out angles, refined by coordinate descent.
 
-    For each graph ``k`` the orbitals are optimized for an HCB-SPA circuit, whose angles are
-    read out classically (``spa_angles_for_graph``) instead of being optimized. The circuit
+    For each graph ``k`` the orbitals are optimized for an HCB-SPA circuit, and the angles are
+    read out classically in these orbitals (``spa_angles_for_graph``). Orbital graphs start
+    from a bonding/antibonding pair on each edge and take two rounds of orbital optimization,
+    each around the angles read out in the current orbitals; atom graphs start from their
+    CLPOs and use ``run_spa``. The circuit
     :math:`U_k` is the SPA circuit followed by the Givens rotation to these orbitals. The
     wavefunction :math:`|\Psi\rangle = \sum_k c_k U_k|0\rangle` is then found from the
     generalized eigenvalue problem :math:`H c = E S c`. The diagonal of :math:`H` comes from the
@@ -131,9 +137,18 @@ def multi_spa_readout(
     Parameters
     ----------
     mol : QuantumChemistryBase
-        Qubit molecule.
-    graphs : list
-        One list of edges ``[(i, j), ...]`` (spatial orbital pairs) per circuit.
+        Qubit molecule. With orbital graphs its orbitals must be native orbitals
+        (``use_native_orbitals``), since the initial orbitals of each graph mix the two
+        orbitals of every edge into a bonding and an antibonding orbital.
+    graphs : list, optional
+        One list of orbital pairs ``[(i, j), ...]`` per circuit, as orbital indices of ``mol``.
+        Give either ``graphs`` or ``atom_graphs``.
+    atom_graphs : list, optional
+        One list of bonds between atoms per circuit (0-based atom indices, a pair repeated for
+        a double bond). Each is passed as ``atom_edges`` to ``generate_CLPO_molecule_edges``,
+        which gives the CLPOs of the graph, already paired into bonding and antibonding
+        orbitals, and their orbital pairs, used as the edges of the circuit. The active space
+        of ``mol`` is kept.
     iterations : int, optional
         Maximum number of coordinate-descent sweeps over all angles. 0 returns the plain
         read-out. Default is 20.
@@ -158,54 +173,96 @@ def multi_spa_readout(
         Lowest energy found.
     coeffs : numpy.ndarray
         Normalized coefficients :math:`c_k` of the graphs.
+    circuits : list of tq.QCircuit
+        The circuits :math:`U_k` (SPA followed by a fixed Givens rotation), e.g. to optimize
+        them further with ``mcvbt(mol, graphs, circuits=circuits)``.
+
+    Raises
+    ------
+    ValueError
+        If not exactly one of ``graphs`` and ``atom_graphs`` is given, or the CLPOs of an atom
+        graph do not span the active space of ``mol``.
 
     See Also
     --------
     mcvbt : Same wavefunction form, with variationally optimized circuits (MCVBT).
+    run_spa : Orbital optimization of a single SPA circuit.
 
     Examples
     --------
     >>> graphs = [[(0, 1), (2, 3), (4, 5)], [(0, 5), (1, 2), (3, 4)]]  # benzene, Kekule
-    >>> variables, energy, coeffs = sun.multi_spa_readout(mol, graphs, iterations=1)
+    >>> variables, energy, coeffs, circuits = sun.multi_spa_readout(mol, graphs=graphs, iterations=1)
+
+    The same Kekule structures as double bonds between atoms, through CLPOs:
+
+    >>> kekule = [[(0, 1), (0, 1), (2, 3), (2, 3), (4, 5), (4, 5)], [(0, 5), (0, 5), (1, 2), (1, 2), (3, 4), (3, 4)]]
+    >>> variables, energy, coeffs, circuits = sun.multi_spa_readout(mol, atom_graphs=kekule)
     """
+    if (graphs is None) == (atom_graphs is None):
+        raise ValueError("Give either graphs or atom_graphs.")
     n = mol.n_orbitals
     H = mol.make_hamiltonian()
 
-    graphs = [[tuple(sorted(e)) for e in g] for g in graphs]
+    if atom_graphs is not None:
+        graphs = atom_graphs
     n_g = len(graphs)
 
+    edge_lists = []  # orbital edges of each graph
     circuits = []
     variables = {}
     keys = []
     models = []
     thetas = []
 
-    for g, edges in enumerate(graphs):
+    for g, graph in enumerate(graphs):
         label = f"G{g}"
-        # initial orbitals: bonding/antibonding pair on each edge (UR with pi/2)
-        guess = np.eye(n)
-        for i, j in edges:
-            guess[i, j] = 1.0
-            guess[j, i] = -1.0
-        guess = guess.T * np.sqrt(2) / 2
-
-        U = mol.make_ansatz(name="HCB-SPA", edges=edges, label=label)
-        # optimize the orbitals twice, each time around the angles read out in the current orbitals
-        mo_coeff = guess
-        for _ in range(2):
-            angles = spa_angles_for_graph(
-                mol.transform_orbitals(mo_coeff), edges, sweeps=sweeps, label=label
+        if atom_graphs is not None:
+            mol_g, edges = generate_CLPO_molecule_edges(mol, atom_edges=graph)
+            edges = [tuple(sorted(e)) for e in edges]
+            # rotation from the orbitals of mol to the CLPOs, both on the same active space
+            im, im_g = mol.integral_manager, mol_g.integral_manager
+            act = [o.idx_total for o in im.active_orbitals]
+            C = (
+                im.orbital_coefficients.T
+                @ im.overlap_integrals
+                @ im_g.orbital_coefficients
             )
-            opt = optimize_orbitals(
-                mol,
-                circuit=U.map_variables(angles),
-                use_hcb=True,
-                initial_guess=mo_coeff,
-                silent=True,
-            )
+            R = C[np.ix_(act, act)]
+            if not np.allclose(R.T @ R, np.eye(n), atol=1e-6):
+                raise ValueError(
+                    f"The CLPOs of graph {g} do not span the active space of mol."
+                )
+            opt = run_spa(mol_g, edges, initial_guess=False)
             mo_coeff = opt.mo_coeff
+        else:
+            R = np.eye(n)
+            edges = [tuple(sorted(e)) for e in graph]
+            # initial orbitals: bonding/antibonding pair on each edge (UR with pi/2)
+            mo_coeff = np.eye(n)
+            for i, j in edges:
+                mo_coeff[i, j] = 1.0
+                mo_coeff[j, i] = -1.0
+            mo_coeff = mo_coeff.T * np.sqrt(2) / 2
+            # TODO: run_spa(mol, edges, initial_guess=mo_coeff) is shorter, but on benzene and an
+            # H6 ring it gave up to 7 mEh worse mixed energies for 0-3 descent sweeps; check on
+            # more molecules before switching
+            U = mol.make_ansatz(name="HCB-SPA", edges=edges, label=label)
+            # optimize the orbitals twice, each time around the angles read out in the current orbitals
+            for _ in range(2):
+                angles = spa_angles_for_graph(
+                    mol.transform_orbitals(mo_coeff), edges, sweeps=sweeps, label=label
+                )
+                opt = optimize_orbitals(
+                    mol,
+                    circuit=U.map_variables(angles),
+                    use_hcb=True,
+                    initial_guess=mo_coeff,
+                    silent=True,
+                )
+                mo_coeff = opt.mo_coeff
+        edge_lists.append(edges)
 
-        M = np.asarray(mo_coeff, dtype=float)
+        M = R @ np.asarray(mo_coeff, dtype=float)
         circuits.append(
             mol.make_ansatz(name="SPA", edges=edges, label=label)
             + mol.get_givens_circuit(unitary=M)
@@ -229,7 +286,9 @@ def multi_spa_readout(
     }
 
     def assemble(v):
-        Hm = np.diag([spa_energy(*models[g], graphs[g], thetas[g]) for g in range(n_g)])
+        Hm = np.diag(
+            [spa_energy(*models[g], edge_lists[g], thetas[g]) for g in range(n_g)]
+        )
         Sm = np.eye(n_g)
         for a, b in pairs:
             Hm[a, b] = Hm[b, a] = braH[(a, b)](v)
@@ -258,8 +317,8 @@ def multi_spa_readout(
             K = float(cc @ Hm[np.ix_(others, others)] @ cc)
             L = float(cc @ Sm[np.ix_(others, others)] @ cc)
 
-            for m in range(len(graphs[g])):
-                A = _block(models[g], graphs[g], thetas[g], m)
+            for m in range(len(edge_lists[g])):
+                A = _block(models[g], edge_lists[g], thetas[g], m)
                 b = np.zeros(2)
                 s = np.zeros(2)
                 for slot, pin in enumerate((0.0, np.pi)):
@@ -290,4 +349,4 @@ def multi_spa_readout(
     variables = {
         k: float((v + np.pi) % (2 * np.pi) - np.pi) for k, v in variables.items()
     }
-    return variables, energy, coeffs
+    return variables, energy, coeffs, circuits

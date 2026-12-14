@@ -75,17 +75,22 @@ Results are also written to a CSV file (`filename=`).
 
 Builds the same kind of wavefunction as MCVBT, $|\Psi\rangle = \sum_k c_k\, U_k |0\rangle$, without optimizing the circuits:
 
-- the orbitals of each graph are optimized once for an HCB-SPA circuit, and $U_k$ is the SPA circuit followed by the Givens rotation to these orbitals;
+- the orbitals of each graph are optimized for an HCB-SPA circuit (orbital graphs: two rounds around the read-out angles, from a bonding/antibonding pair on each edge; atom graphs: `run_spa` from the CLPOs, see `fastspa`), and $U_k$ is the SPA circuit followed by the Givens rotation to these orbitals;
 - the SPA angles are read out classically with `spa_angles_for_graph` (see `fastspa`), with no VQE;
 - the diagonal elements $\langle U_k|H|U_k\rangle$ come from the $O(N^2)$ hard-core boson model (exact for an SPA state), only the elements between different graphs are simulated (with qulacs);
 - with `iterations > 0` the angles are then refined by coordinate descent, each angle in turn set to its exact minimum, with the orbitals kept fixed.
+
+The graphs are given either as orbital pairs in native orbitals (`graphs`), or as bonds between atoms (`atom_graphs`): `generate_CLPO_molecule_edges(mol, atom_edges=graph)` (see [`orbital_transformations`](../orbital_transformations)) then gives each graph its own CLPOs and their orbital pairs, the edges of the circuit.
 
 ```python
 import sunrise as sun
 
 geometry = "C 0.0 1.397 0.0\nC 1.2098 0.6985 0.0\nC 1.2098 -0.6985 0.0\nC 0.0 -1.397 0.0\nC -1.2098 -0.6985 0.0\nC -1.2098 0.6985 0.0\nH 0.0 2.481 0.0\nH 2.1486 1.2405 0.0\nH 2.1486 -1.2405 0.0\nH 0.0 -2.481 0.0\nH -2.1486 -1.2405 0.0\nH -2.1486 1.2405 0.0"
 mol = sun.Molecule(
-    geometry=geometry, basis_set="sto-3g", active_orbitals=[16, 19, 20, 21, 22, 23]
+    geometry=geometry,
+    basis_set="sto-3g",
+    active_orbitals=[16, 19, 20, 21, 22, 23],
+    backend="pyscf",
 ).use_native_orbitals()  # benzene, pi space
 graphs = [  # the five Rumer structures
     [(0, 1), (2, 3), (4, 5)],
@@ -94,8 +99,12 @@ graphs = [  # the five Rumer structures
     [(0, 3), (1, 2), (4, 5)],
     [(0, 5), (1, 4), (2, 3)],
 ]
-variables, energy, coeffs = sun.multi_spa_readout(mol, graphs, iterations=1)
-print(energy)  # -227.9797 (Hartree), 17 mEh above FCI; 26 mEh with iterations=0
+variables, energy, coeffs, circuits = sun.multi_spa_readout(mol, graphs, iterations=1)
+print(energy)  # -227.9797 (Hartree), 17.3 mEh above FCI; 26.0 mEh with iterations=0
+
+# the same structures as pi double bonds between atoms, through CLPOs
+atom_graphs = [[bond for bond in graph for _ in range(2)] for graph in graphs]
+result = sun.multi_spa_readout(mol, atom_graphs=atom_graphs, iterations=0)
 ```
 
 **See also:** [example](../../../examples/multi_spa_readout/multi_spa_readout_example.py) · [tests](../../../tests/test_multi_spa_readout.py)
