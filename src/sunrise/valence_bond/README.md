@@ -6,7 +6,7 @@ Methods built on SPA-type circuits, which pair up orbitals along the edges of a 
 |---|---|---|
 | `fastspa` | SPA with orbital optimization, with the (HCB) expectation values split into smaller pieces to speed it up | `sun.SPAFP.run_spa` |
 | `MCVBT` | multi-configurational valence bond theory: several graphs combined into one wavefunction | `sun.mcvbt` |
-| `readout` | several SPA circuits combined like in MCVBT, with the angles read out classically instead of optimized | `sun.multi_spa_readout` |
+| `multi_spa_readout` | several SPA circuits combined like in MCVBT, with the angles read out classically instead of optimized | `sun.multi_spa_readout` |
 
 ## fastspa – fast SPA through circuit decomposition
 
@@ -71,7 +71,7 @@ Results are also written to a CSV file (`filename=`).
 
 **Background:** [Kottmann & Scala, *Quantum Algorithmic Approach to Multiconfigurational Valence Bond Theory: Insights from Interpretable Circuit Design*, JCTC 2024](https://doi.org/10.1021/acs.jctc.3c00565) · **See also:** [example](../../../examples/MCVBT/MCVBT_example.py)
 
-## readout – SPA read-out of several graphs
+## multi_spa_readout – SPA read-out of several graphs
 
 Builds the same kind of wavefunction as MCVBT, $|\Psi\rangle = \sum_k c_k\, U_k |0\rangle$, without optimizing the circuits:
 
@@ -98,4 +98,4 @@ variables, energy, coeffs = sun.multi_spa_readout(mol, graphs, iterations=1)
 print(energy)  # -227.9797 (Hartree), 17 mEh above FCI; 26 mEh with iterations=0
 ```
 
-**See also:** [example](../../../examples/readout/multi_spa_readout_example.py) · [tests](../../../tests/test_readout.py)
+**See also:** [example](../../../examples/multi_spa_readout/multi_spa_readout_example.py) · [tests](../../../tests/test_multi_spa_readout.py)
