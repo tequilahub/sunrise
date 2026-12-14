@@ -19,12 +19,9 @@ The iterations stop when the largest slope :math:`|G_{pq}|` is below ``gtol``. W
 the step also uses how the slopes changed in the last ``memory`` steps (L-BFGS started from the
 pair curvatures), which helps when several rotations have to move together.
 
-The integrals come from ``mol.get_cholesky_integrals`` as Cholesky vectors,
-:math:`(pq|rs) = \sum_L B_{Lpq} B_{Lrs}` (``CholeskyTensor``), rotated in every step with
-``CholeskyTensor.transform`` without a four-index transformation. Large molecules store these
-vectors from the start (``sun.Molecule``, automatic above 2 GB of integrals), so no four-index
-tensor is ever built. The angles and the SPA energy are those of
-``sunrise.valence_bond.fastspa``.
+The integrals come from ``mol.get_stored_integrals`` in the form the molecule stores them (for
+large molecules chosen automatically when it is created) and are rotated in every step with
+``g.transform``. The angles and the SPA energy are those of ``sunrise.valence_bond.fastspa``.
 
 Examples
 --------
@@ -84,35 +81,14 @@ def bond_frame(edges, n):
 
 
 class Rotated:
-    """Integrals in the current orbitals, as far as the method needs them.
+    """Integrals in the current orbitals: constant, ``h``, two-body integrals ``g`` and their ``J``, ``K``.
 
-    ``h``, ``J[p, q] = (pp|qq)``, ``K[p, q] = (pq|qp)`` and contractions of the Cholesky vectors
-    ``B[L, p, q]`` of a ``CholeskyTensor``.
+    ``g`` is what ``mol.get_stored_integrals`` gives, rotated with ``g.transform``.
     """
 
-    def __init__(self, const, h, L):
-        self.const, self.h, self.B, self.n = const, h, L.vectors, len(h)
-        self.J, self.K = L.pair_integrals()
-        self.d = np.einsum("Lpp->Lp", self.B)  # (L|pp)
-
-    def coulomb(self, v):
-        """Return ``sum_r v_r (pq|rr)``."""
-        return np.tensordot(self.d @ v, self.B, axes=1)
-
-    def exchange(self, v):
-        """Return ``sum_r v_r (pr|rq)``, one orbital ``r`` at a time (``B[:, r]`` holds ``(L|rp)``)."""
-        return sum(v[r] * self.B[:, r].T @ self.B[:, r] for r in range(self.n))
-
-    def column_coulomb(self, idx):
-        """Return ``(pq|rr)`` with ``r = idx[q]``, zero where ``idx[q] < 0``."""
-        r = np.where(idx >= 0, idx, 0)
-        return np.einsum("Lpq,Lq->pq", self.B, self.d[:, r]) * (idx >= 0)[None, :]
-
-    def column_exchange(self, idx):
-        """Return ``(pr|rq)`` with ``r = idx[q]``, zero where ``idx[q] < 0``."""
-        r = np.where(idx >= 0, idx, 0)
-        X = np.array([self.B[:, r[q]].T @ self.B[:, r[q], q] for q in range(self.n)])
-        return X.T * (idx >= 0)[None, :]
+    def __init__(self, const, h, g):
+        self.const, self.h, self.g = const, h, g
+        self.J, self.K = g.pair_integrals()
 
 
 # =============================================================================
@@ -144,16 +120,17 @@ def pair_readouts(I, st, theta):
     n = st.n
     occ, hop = st.occupations(theta)
     h, J, K, par = I.h, I.J, I.K, st.partner
-    # pair-local columns: the orbital itself, and its bond partner q'
+    # pair-local columns: the orbital itself, and its bond partner q'; orbitals without a
+    # partner take orbital 0, and every term with such a column is multiplied by 0
     cJs, cJp, cXp = (
-        I.column_coulomb(np.arange(n)),
-        I.column_coulomb(par),
-        I.column_exchange(par),
+        I.g.column_coulomb(np.arange(n)),
+        I.g.column_coulomb(np.maximum(par, 0)),
+        I.g.column_exchange(np.maximum(par, 0)),
     )
     occ_par = np.where(par >= 0, occ[np.maximum(par, 0)], 0.0)
     # sums over all other pairs r (not q, not q'):  sum_r n_r (pq|rr),  sum_r n_r (pr|rq)
-    SA = I.coulomb(occ) - occ[None, :] * cJs - occ_par[None, :] * cJp
-    SX = I.exchange(occ) - occ[None, :] * cJs - occ_par[None, :] * cXp
+    SA = I.g.coulomb(occ) - occ[None, :] * cJs - occ_par[None, :] * cJp
+    SX = I.g.exchange(occ) - occ[None, :] * cJs - occ_par[None, :] * cXp
 
     W = st.w * occ[None, :]
     p, q = np.triu_indices(n, 1)
@@ -276,7 +253,7 @@ class Result:
     time : float
         Wall time in seconds.
     time_integrals : float
-        Wall time of ``mol.get_cholesky_integrals``, part of ``time``.
+        Wall time of ``mol.get_stored_integrals``, part of ``time``.
     mol : QuantumChemistryBase
         Input molecule.
     """
@@ -330,7 +307,7 @@ def spa_breathing_orbitals(
     mol : QuantumChemistryBase
         Molecule whose active orbitals the edges refer to (e.g. from
         ``sun.CLPO.generate_CLPO_molecule_edges``). Its integrals come from
-        ``mol.get_cholesky_integrals``.
+        ``mol.get_stored_integrals``.
     edges : list of tuple
         ``(i, j)`` is a bond, ``(i,)`` a lone pair; orbitals in no edge stay empty.
     frame : None, str or numpy.ndarray, optional
@@ -372,7 +349,7 @@ def spa_breathing_orbitals(
     >>> print(res.energy_start, res.energy)
     """
     t0 = time.perf_counter()
-    c, h, L = mol.get_cholesky_integrals()
+    c, h, g = mol.get_stored_integrals()
     t_int = time.perf_counter() - t0
     n = len(h)
     st = Structure(edges, n)
@@ -386,7 +363,7 @@ def spa_breathing_orbitals(
     )
 
     def evaluate(U):
-        I = Rotated(c, U.T @ h @ U, L.transform(U))
+        I = Rotated(c, U.T @ h @ U, g.transform(U))
         model = pair_model(I)
         theta = _readout(*model, bonds, st.lone, sweeps=100)
         return I, theta, spa_energy(*model, c, bonds, theta, st.lone)
