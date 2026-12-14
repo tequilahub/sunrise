@@ -19,11 +19,12 @@ The iterations stop when the largest slope :math:`|G_{pq}|` is below ``gtol``. W
 the step also uses how the slopes changed in the last ``memory`` steps (L-BFGS started from the
 pair curvatures), which helps when several rotations have to move together.
 
-The two-electron integrals are kept as Cholesky vectors,
-:math:`(pq|rs) = \sum_L B_{Lpq} B_{Lrs}`, rotated in every step in :math:`O(N_L N^3)`
-without a four-index transformation. Large molecules come with Cholesky vectors from
-``sun.Molecule`` (automatic above 2 GB of integrals, or ``cholesky_tolerance``), which are
-used directly; no four-index tensor is built then.
+The integrals come from ``mol.get_cholesky_integrals`` as Cholesky vectors,
+:math:`(pq|rs) = \sum_L B_{Lpq} B_{Lrs}` (``CholeskyTensor``), rotated in every step with
+``CholeskyTensor.transform`` without a four-index transformation. Large molecules store these
+vectors from the start (``sun.Molecule``, automatic above 2 GB of integrals), so no four-index
+tensor is ever built. The angles and the SPA energy are those of
+``sunrise.valence_bond.fastspa``.
 
 Examples
 --------
@@ -41,7 +42,7 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.linalg import expm
 
-from sunrise.molecules.qubit_base.chemistry_tools import CholeskyTensor
+from sunrise.valence_bond.fastspa.spa_classical_solver import _readout, spa_energy
 
 
 class Structure:
@@ -82,159 +83,36 @@ def bond_frame(edges, n):
     return B
 
 
-# =============================================================================
-#  integrals: Cholesky vectors
-# =============================================================================
-
-
-def cholesky(M, tol):
-    """Return the pivoted Cholesky vectors ``L`` of a symmetric positive matrix, ``M = L^T L`` to ``tol``."""
-    d = np.diag(M).copy()
-    L = np.zeros((min(len(d), int(25 * np.sqrt(2 * len(d))) + 10), len(d)))
-    k = 0
-    while d.max() > tol:
-        i = int(np.argmax(d))
-        v = (M[i] - L[:k].T @ L[:k, i]) / np.sqrt(d[i])
-        L[k] = v
-        d -= v * v
-        k += 1
-    return L[:k].copy()
-
-
-_BLOCK = 256  # Cholesky vectors per block: bounds the temporary arrays to a block
-
-
-class Integrals:
-    """Integrals in the start orbitals.
-
-    Holds the constant (nuclear repulsion and frozen core), the one-electron matrix ``h`` and the
-    Cholesky vectors ``B[L, p, q]`` of the two-electron integrals.
-    """
-
-    def __init__(self, const, h, B):
-        self.const, self.h, self.B, self.n = float(const), np.asarray(h), B, len(h)
-
-    @classmethod
-    def from_tensor(cls, const, h, g, tol=1e-8):
-        """Build from the two-electron integrals ``g[p, q, r, s] = (pq|rs)`` (small systems)."""
-        n = len(h)
-        return cls(
-            const,
-            h,
-            cholesky(np.asarray(g).reshape(n * n, n * n), tol).reshape(-1, n, n),
-        )
-
-    @classmethod
-    def from_pyscf(cls, pm, C_core, C_act, tol=1e-8, eri=None):
-        """Build from a PySCF molecule and the frozen-core and active orbital coefficients.
-
-        ``eri`` are the AO integrals if they exist already (e.g. ``mf._eri`` of an RHF run). The
-        Cholesky decomposition runs in memory, up to about 170 basis functions.
-        """
-        from pyscf import ao2mo, scf
-        from pyscf.ao2mo import _ao2mo
-
-        if eri is None:
-            eri = pm.intor("int2e", aosym="s8")
-        Dc = C_core @ C_core.T
-        hcore = scf.hf.get_hcore(pm)
-        vj, vk = (
-            scf.hf.dot_eri_dm(eri, Dc, hermi=1)
-            if C_core.shape[1]
-            else (0 * hcore, 0 * hcore)
-        )
-        h_eff = hcore + 2 * vj - vk  # core electrons folded in
-        const = pm.energy_nuc() + np.einsum("ab,ab", Dc, hcore + h_eff)
-        L = cholesky(ao2mo.restore(4, eri, pm.nao), tol)  # AO pairs mu >= nu
-        n = C_act.shape[1]
-        B = _ao2mo.nr_e2(
-            L, np.asarray(C_act, order="F"), (0, n, 0, n), aosym="s2", mosym="s1"
-        )
-        return cls(const, C_act.T @ h_eff @ C_act, B.reshape(-1, n, n))
-
-    @classmethod
-    def from_tequila(cls, mol, tol=1e-8, source="auto"):
-        """Build from a molecule, in its current active orbitals.
-
-        ``source`` is ``"auto"`` for the Cholesky vectors the molecule stores (large molecules, see
-        ``cholesky_tolerance`` of ``sun.Molecule``; ``tol`` is not used) or else its integrals,
-        ``"tensor"`` for its integrals (memory :math:`N^4`), or ``"pyscf"`` to recompute them with
-        PySCF from geometry and basis.
-        """
-        im = mol.integral_manager
-        if source == "auto" and isinstance(im.two_body_integrals, CholeskyTensor):
-            c, h, L = im.get_cholesky_integrals()
-            return cls(c, h, L.vectors)
-        if source in ("auto", "tensor"):
-            c, h, g = mol.get_integrals(ordering="mulliken")
-            return cls.from_tensor(c, h, getattr(g, "elems", g), tol)
-        from pyscf import gto
-
-        p = mol.parameters
-        pm = gto.M(
-            atom=p.get_geometry(),
-            basis=p.basis_set,
-            charge=p.charge,
-            unit="angstrom",
-            verbose=0,
-        )
-        C = np.asarray(im.orbital_coefficients, float)
-        act, core = (
-            list(im.active_space.active_orbitals),
-            list(im.active_space.frozen_reference_orbitals),
-        )
-        return cls.from_pyscf(pm, C[:, core], C[:, act], tol)
-
-    def in_orbitals(self, U):
-        """Return the integrals rotated to the orbitals ``U`` (columns)."""
-        Bp = np.empty((self.n, len(self.B), self.n))
-        for c in range(0, len(self.B), _BLOCK):
-            Bp[:, c : c + _BLOCK] = (U.T @ self.B[c : c + _BLOCK] @ U).transpose(
-                1, 0, 2
-            )
-        return Rotated(self.const, U.T @ self.h @ U, Bp)
-
-
 class Rotated:
     """Integrals in the current orbitals, as far as the method needs them.
 
     ``h``, ``J[p, q] = (pp|qq)``, ``K[p, q] = (pq|qp)`` and contractions of the Cholesky vectors
-    ``Bp[p, L, q]`` (vector ``L``, element ``p q``).
+    ``B[L, p, q]`` of a ``CholeskyTensor``.
     """
 
-    def __init__(self, const, h, Bp):
-        self.const, self.h, self.Bp, self.n = const, h, Bp, len(h)
-        self.d = np.einsum("pLp->Lp", Bp).copy()  # (L|pp)
-        self.J = self.d.T @ self.d
-        self.K = np.einsum("pLq,pLq->pq", Bp, Bp)
+    def __init__(self, const, h, L):
+        self.const, self.h, self.B, self.n = const, h, L.vectors, len(h)
+        self.J, self.K = L.pair_integrals()
+        self.d = np.einsum("Lpp->Lp", self.B)  # (L|pp)
 
     def coulomb(self, v):
         """Return ``sum_r v_r (pq|rr)``."""
-        return np.einsum("pLq,L->pq", self.Bp, self.d @ v)
+        return np.tensordot(self.d @ v, self.B, axes=1)
 
     def exchange(self, v):
-        """Return ``sum_r v_r (pr|rq)``."""
-        X = np.zeros((self.n, self.n))
-        for c in range(0, self.Bp.shape[1], _BLOCK):
-            b = self.Bp[:, c : c + _BLOCK]
-            X += (b * v).reshape(self.n, -1) @ b.reshape(self.n, -1).T
-        return X
-
-    def _column(self, rows, V):
-        rows = np.arange(self.n)[
-            rows
-        ]  # Bp[r] one at a time: Bp[rows] would copy all vectors
-        return np.array([V[:, k] @ self.Bp[r] for k, r in enumerate(rows)]).T
+        """Return ``sum_r v_r (pr|rq)``, one orbital ``r`` at a time (``B[:, r]`` holds ``(L|rp)``)."""
+        return sum(v[r] * self.B[:, r].T @ self.B[:, r] for r in range(self.n))
 
     def column_coulomb(self, idx):
         """Return ``(pq|rr)`` with ``r = idx[q]``, zero where ``idx[q] < 0``."""
         r = np.where(idx >= 0, idx, 0)
-        return self._column(slice(None), self.d[:, r]) * (idx >= 0)[None, :]
+        return np.einsum("Lpq,Lq->pq", self.B, self.d[:, r]) * (idx >= 0)[None, :]
 
     def column_exchange(self, idx):
         """Return ``(pr|rq)`` with ``r = idx[q]``, zero where ``idx[q] < 0``."""
         r = np.where(idx >= 0, idx, 0)
-        return self._column(r, self.Bp[r, :, np.arange(self.n)].T) * (idx >= 0)[None, :]
+        X = np.array([self.B[:, r[q]].T @ self.B[:, r[q], q] for q in range(self.n)])
+        return X.T * (idx >= 0)[None, :]
 
 
 # =============================================================================
@@ -242,33 +120,12 @@ class Rotated:
 # =============================================================================
 
 
-def pair_model(I, st):
-    """Return the pair energies, pair-pair interactions (0 inside a bond) and hoppings."""
-    return 2 * np.diag(I.h) + np.diag(I.J), (4 * I.J - 2 * I.K) * st.w, I.K
-
-
-def readout(I, st, tol=1e-10, max_sweeps=100):
-    """Return the read-out angles, one per bond, iterated bond by bond until converged."""
-    eps, U, t = pair_model(I, st)
-    occ = np.zeros(st.n)
-    occ[st.lone] = 1.0
-    theta = np.zeros(len(st.bonds))
-    for _ in range(max_sweeps):
-        old = theta.copy()
-        for m, (i, j) in enumerate(st.bonds):
-            theta[m] = -np.arctan2(2 * t[i, j], eps[j] - eps[i] + (U[j] - U[i]) @ occ)
-            occ[i], occ[j] = np.cos(theta[m] / 2) ** 2, np.sin(theta[m] / 2) ** 2
-        if np.abs(theta - old).max() < tol:
-            break
-    return theta
-
-
-def spa_energy(I, st, theta):
-    """Return the SPA energy at the angles ``theta``."""
-    eps, U, t = pair_model(I, st)
-    occ, hop = st.occupations(theta)
-    i, j = st.bonds.T
-    return I.const + eps @ occ + 0.5 * occ @ U @ occ + t[i, j] @ hop[i]
+def pair_model(I):
+    """Return the hard-core boson model ``eps, U, hop`` of ``hcb_model`` from the rotated integrals."""
+    U, hop = 2 * (2 * I.J - I.K), I.K.copy()
+    np.fill_diagonal(U, 0.0)
+    np.fill_diagonal(hop, 0.0)
+    return np.diag(I.J) + 2 * np.diag(I.h), U, hop
 
 
 # =============================================================================
@@ -419,9 +276,9 @@ class Result:
     time : float
         Wall time in seconds.
     time_integrals : float
-        Wall time of the Cholesky decomposition, part of ``time``.
-    mol : QuantumChemistryBase, optional
-        Input molecule, None if an ``Integrals`` object was passed.
+        Wall time of ``mol.get_cholesky_integrals``, part of ``time``.
+    mol : QuantumChemistryBase
+        Input molecule.
     """
 
     energy: float
@@ -457,7 +314,6 @@ def spa_breathing_orbitals(
     mol,
     edges,
     frame=None,
-    tol=1e-8,
     gtol=1e-5,
     max_steps=500,
     memory=0,
@@ -471,16 +327,15 @@ def spa_breathing_orbitals(
 
     Parameters
     ----------
-    mol : QuantumChemistryBase or Integrals
+    mol : QuantumChemistryBase
         Molecule whose active orbitals the edges refer to (e.g. from
-        ``sun.CLPO.generate_CLPO_molecule_edges``), or an ``Integrals`` object.
+        ``sun.CLPO.generate_CLPO_molecule_edges``). Its integrals come from
+        ``mol.get_cholesky_integrals``.
     edges : list of tuple
         ``(i, j)`` is a bond, ``(i,)`` a lone pair; orbitals in no edge stay empty.
     frame : None, str or numpy.ndarray, optional
         Start orbitals: None for the orbitals of ``mol``, ``"bond"`` for the bond frame of the edges
         (atom-centred orbitals), or an orthogonal matrix. Default is None.
-    tol : float, optional
-        Threshold of the Cholesky decomposition of the integrals. Default is 1e-8.
     gtol : float, optional
         Stop when the largest slope :math:`|G_{pq}|` is below ``gtol`` (Hartree/rad). Default is 1e-5.
     max_steps : int, optional
@@ -517,14 +372,12 @@ def spa_breathing_orbitals(
     >>> print(res.energy_start, res.energy)
     """
     t0 = time.perf_counter()
-    ints = mol if isinstance(mol, Integrals) else Integrals.from_tequila(mol, tol)
+    c, h, L = mol.get_cholesky_integrals()
     t_int = time.perf_counter() - t0
-    n = ints.n
+    n = len(h)
     st = Structure(edges, n)
-    if (
-        not isinstance(mol, Integrals)
-        and 2 * (len(st.bonds) + len(st.lone)) != mol.n_electrons
-    ):
+    bonds = [tuple(b) for b in st.bonds]
+    if 2 * (len(st.bonds) + len(st.lone)) != mol.n_electrons:
         raise ValueError(f"{len(st.edges)} edges for {mol.n_electrons} electrons")
     U = (
         bond_frame(st.edges, n)
@@ -533,9 +386,10 @@ def spa_breathing_orbitals(
     )
 
     def evaluate(U):
-        I = ints.in_orbitals(U)
-        theta = readout(I, st)
-        return I, theta, spa_energy(I, st, theta)
+        I = Rotated(c, U.T @ h @ U, L.transform(U))
+        model = pair_model(I)
+        theta = _readout(*model, bonds, st.lone, sweeps=100)
+        return I, theta, spa_energy(*model, c, bonds, theta, st.lone)
 
     I, theta, E = evaluate(U)
     res = Result(
@@ -546,7 +400,7 @@ def spa_breathing_orbitals(
         st.edges,
         0,
         0.0,
-        mol=None if isinstance(mol, Integrals) else mol,
+        mol=mol,
     )
     p, q, G, H = pair_slopes(I, st, theta)
     del I  # G and H hold all a step needs: one set of rotated vectors at a time

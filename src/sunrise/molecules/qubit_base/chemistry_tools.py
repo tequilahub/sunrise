@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import os
 import typing
 import warnings
@@ -2009,7 +2010,8 @@ class IntegralManager:
 
         Like ``get_integrals``, with the frozen reference orbitals folded into the constant
         term and the one-body integrals, but no four-index tensor is built: the memory is
-        n_vectors * n**2.
+        n_vectors * n**2. Exact integrals (small molecules, no ``cholesky_tolerance``) are
+        decomposed first with ``CholeskyTensor.from_dense``.
 
         Parameters
         ----------
@@ -2022,16 +2024,11 @@ class IntegralManager:
             ``(c, h, L)``: constant term (float), one-body integrals of the active orbitals
             (numpy.ndarray) and their two-body integrals (CholeskyTensor).
 
-        Raises
-        ------
-        TequilaException
-            If the two-body integrals are not stored as Cholesky vectors (``cholesky_tolerance``).
         """
-        L = self.two_body_integrals
-        if not isinstance(L, CholeskyTensor):
-            raise TequilaException(
-                "get_cholesky_integrals: the two-body integrals are not stored as Cholesky vectors"
-            )
+        g = self.two_body_integrals
+        if not isinstance(g, CholeskyTensor):
+            # a copy: reorder works in place
+            g = CholeskyTensor.from_dense(copy.copy(g).reorder(to="chem").elems)
         if orbital_coefficients is None:
             orbital_coefficients = self.orbital_coefficients
         frozen, active = [], list(range(orbital_coefficients.shape[1]))
@@ -2040,7 +2037,7 @@ class IntegralManager:
             active = list(self._active_space.active_orbitals)
         Cf = orbital_coefficients[:, frozen]
         Ca = orbital_coefficients[:, active]
-        L = L.vectors
+        L = g.vectors
         # Fock operator of the frozen orbitals: h + 2 J - K (matrix products, einsum would copy L)
         X = L @ Cf
         Xt = X.transpose(1, 0, 2).reshape(len(Cf), -1)
@@ -2051,7 +2048,7 @@ class IntegralManager:
         c = self.constant_term + float(
             numpy.einsum("xc, xy, yc ->", Cf, self.one_body_integrals + F, Cf)
         )
-        return c, Ca.T @ F @ Ca, self.two_body_integrals.transform(Ca)
+        return c, Ca.T @ F @ Ca, g.transform(Ca)
 
     def _get_transformed_one_body_integrals(
         self, orbital_coefficients=None, verify=True

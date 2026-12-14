@@ -2118,8 +2118,8 @@ class QuantumChemistryBase:
     def get_cholesky_integrals(self, *args, **kwargs):
         """Return the constant part, the one-body integrals and the two-body integrals as Cholesky vectors.
 
-        Like ``get_integrals``, but without building the four-index tensor; only for molecules
-        that store a ``CholeskyTensor`` (see ``cholesky_tolerance``).
+        Like ``get_integrals``, but without building the four-index tensor when the molecule
+        stores a ``CholeskyTensor`` (see ``cholesky_tolerance``); exact integrals are decomposed.
 
         Returns
         -------

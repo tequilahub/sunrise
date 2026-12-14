@@ -3,7 +3,7 @@
 CLPO orbitals give the edges (C-C and C-H bonds) and the start orbitals; the angles and the
 orbital rotations then follow from read-outs, without simulating a circuit. With 348 basis
 functions the molecule stores its integrals as Cholesky vectors, which the method uses directly.
-The run takes about 15 minutes and 13 GB of memory (75 steps, -234.210299 -> -234.560252).
+The run takes about 13 minutes and 13 GB of memory (75 steps, -234.210299 -> -234.560252).
 Use basis_set="cc-pvdz" (about 30 s, 2 GB) or "sto-3g" (a few seconds) for a quick run.
 """
 
