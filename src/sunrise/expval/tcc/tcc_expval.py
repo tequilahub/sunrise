@@ -79,7 +79,7 @@ class TCCBraket:
     Raises
     ------
     TequilaException
-        If the bra or ket has a gate that is not an excitation: ``Phase`` (also in ``FSwap`` and
+        If the bra or ket has a gate that is not an excitation: ``Phase`` (also in ``FSwap``, ``PairFSwap`` and
         ``Givens``) or ``GenericFermionicOperation``.
 
     Attributes
@@ -277,7 +277,7 @@ class TCCBraket:
         if isinstance(bra, FCircuit):
             for gate in bra.gates:
                 # tcc reads an (i, i) "excitation" as its gradient phase exp(i*theta*P0), not as n_i
-                if gate.indices is None or gate.name in ("Ph", "FSwap"):
+                if gate.indices is None or gate.name in ("Ph", "FSwap", "PairFSwap"):
                     raise TequilaException(
                         f"tcc only supports excitation gates, use another backend for {gate.name}"
                     )
@@ -310,7 +310,7 @@ class TCCBraket:
         if isinstance(ket, FCircuit):
             for gate in ket.gates:
                 # tcc reads an (i, i) "excitation" as its gradient phase exp(i*theta*P0), not as n_i
-                if gate.indices is None or gate.name in ("Ph", "FSwap"):
+                if gate.indices is None or gate.name in ("Ph", "FSwap", "PairFSwap"):
                     raise TequilaException(
                         f"tcc only supports excitation gates, use another backend for {gate.name}"
                     )
