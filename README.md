@@ -21,9 +21,10 @@ conda create -n tq-sun python=3.12
 conda activate tq-sun
 ```
 
-Install the latest release from PyPI:
+Install the latest release from PyPI, with pip or uv:
 ```bash
 pip install project-sunrise
+uv pip install project-sunrise
 ```
 
 or the latest version from GitHub (the default branch, `master`):
