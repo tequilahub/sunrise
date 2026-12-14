@@ -80,6 +80,14 @@ def generate_MEAO_molecule(
 
     Notes
     -----
+    ``minao`` is a template, not the basis of the calculation. PySCF's ``"minao"`` is a minimal basis of
+    free-atom orbitals (one function per occupied atomic shell, e.g. 1s for H and 1s, 2s, 2p for C, N, O, but
+    only 1s, 2s for Li and Be), so it is not STO-3G, which is only taken where ``"minao"`` lacks shells. For each
+    template orbital the closest orbital of the basis of ``mol`` consistent with the occupied Hartree-Fock
+    orbitals is built: these are the intrinsic atomic orbitals (IAOs). The MEAO code then mixes the IAOs on each
+    atom to maximize their entanglement. The template thus fixes how many MEAOs there are and which atomic
+    orbital each one roughly is, but the MEAOs are made of the functions of the basis of ``mol``.
+
     The basis set of ``mol`` is never shrunk: ``minao`` only sets the number of MEAOs (one per orbital of
     the minimal reference basis), and the rest of the space is filled by their orthonormal complement. For
     N2 in cc-pVDZ, for example, the 28 orbitals are 10 MEAOs and 18 complement orbitals. The new orbitals
