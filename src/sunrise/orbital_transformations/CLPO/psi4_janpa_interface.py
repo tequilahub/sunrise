@@ -223,7 +223,9 @@ def generate_CLPO_molecule_edges_psi4(
         spin-averaged density. Default is False, which raises for UHF orbitals.
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
-        ``wfn`` (custom Psi4 wavefunction) is currently not supported: it fails for Psi4 molecules and is ignored for others.
+        ``wfn``: a Psi4 wavefunction of ``mol`` to use instead of the Hartree-Fock one (that of a Psi4
+        molecule, or a new SCF run otherwise); the result is then the responsibility of the user (JANPA
+        only considers HF or MP2 references). With ``use_mp2``, it is the reference of the MP2 run.
         With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
@@ -254,28 +256,23 @@ def generate_CLPO_molecule_edges_psi4(
     the frozen core), otherwise the index in the full CLPO list.
     """
 
-    # TODO: support a custom wfn (check kwargs.pop("wfn") first) and fix use_mp2 on psi4 molecules
-    # (psi4mol is undefined there, use molecule=wfn.molecule())
     legacy_edges = kwargs.pop("edges", None)  # former name of atom_edges
     if legacy_edges is not None:
         if atom_edges is not None:
             raise TypeError("pass atom_edges or edges, not both")
         atom_edges = legacy_edges
 
-    if not hasattr(mol, "ref_wfn"):  # its not a psi4 base
+    wfn = kwargs.pop("wfn", getattr(mol, "ref_wfn", None))
+    if wfn is None:  # no custom wfn and not a psi4 molecule
         psi4mol = psi4.geometry(mol.parameters.get_geometry_string(ghost="psi4"))
         psi4mol.set_multiplicity(mol.parameters.multiplicity)
         psi4mol.set_molecular_charge(mol.parameters.charge)
         psi4.activate(psi4mol)
         _, wfn = psi4.energy(name="scf", return_wfn=True, molecule=psi4mol)
-    elif "wfn" in kwargs:
-        wfn = getattr(kwargs, "wfn", None)
-    else:
-        wfn = getattr(mol, "ref_wfn", None)
 
     if use_mp2:
         _, wfn = psi4.energy(
-            name="mp2", return_wfn=True, molecule=psi4mol, guess_wfn=wfn
+            name="mp2", return_wfn=True, molecule=wfn.molecule(), ref_wfn=wfn
         )
 
     custom_edges = None
@@ -366,7 +363,9 @@ def generate_HAO_molecule_psi4(
         Only for a UHF Psi4 wavefunction (Psi4 option ``reference uhf``): if True, build one set of HAOs from the
         spin-averaged density. Default is False, which raises for UHF orbitals.
     **kwargs
-        ``wfn`` (custom Psi4 wavefunction) is currently not supported and is ignored.
+        ``wfn``: a Psi4 wavefunction of ``mol`` to use instead of the Hartree-Fock one (that of a Psi4
+        molecule, or a new SCF run otherwise); the result is then the responsibility of the user (JANPA
+        only considers HF or MP2 references). With ``use_mp2``, it is the reference of the MP2 run.
         With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
@@ -385,20 +384,17 @@ def generate_HAO_molecule_psi4(
         If the wavefunction is UHF and ``spin_average`` is False.
     """
 
-    # TODO: support a custom wfn (check kwargs.pop("wfn") first) and fix use_mp2 on psi4 molecules
-    # (psi4mol is undefined there, use molecule=wfn.molecule())
-    if not hasattr(mol, "ref_wfn"):  # its not a psi4 base
+    wfn = kwargs.pop("wfn", getattr(mol, "ref_wfn", None))
+    if wfn is None:  # no custom wfn and not a psi4 molecule
         psi4mol = psi4.geometry(mol.parameters.get_geometry_string(ghost="psi4"))
         psi4mol.set_multiplicity(mol.parameters.multiplicity)
         psi4mol.set_molecular_charge(mol.parameters.charge)
         psi4.activate(psi4mol)
         _, wfn = psi4.energy(name="scf", return_wfn=True, molecule=psi4mol)
-    else:
-        wfn = getattr(mol, "ref_wfn", None)
 
     if use_mp2:
         _, wfn = psi4.energy(
-            name="mp2", return_wfn=True, molecule=psi4mol, guess_wfn=wfn
+            name="mp2", return_wfn=True, molecule=wfn.molecule(), ref_wfn=wfn
         )
 
     aho_to_ao_full, _, _, _, hao_edges = _run_janpa_pipeline(
@@ -511,7 +507,9 @@ def generate_CLPO_molecule_psi4(
         spin-averaged density. Default is False, which raises for UHF orbitals.
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
-        ``wfn`` (custom Psi4 wavefunction) is currently not supported: it fails for Psi4 molecules and is ignored for others.
+        ``wfn``: a Psi4 wavefunction of ``mol`` to use instead of the Hartree-Fock one (that of a Psi4
+        molecule, or a new SCF run otherwise); the result is then the responsibility of the user (JANPA
+        only considers HF or MP2 references). With ``use_mp2``, it is the reference of the MP2 run.
         With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
