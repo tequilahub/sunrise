@@ -38,6 +38,7 @@ rotated in every step, O(N_L N^3); no four-index transformation.
 
 Needs numpy and scipy; pyscf for molecules with more than 60 orbitals.
 """
+
 import itertools
 import time
 from dataclasses import dataclass, field
@@ -54,12 +55,14 @@ class Structure:
         self.edges = [tuple(int(p) for p in e) for e in edges]
         if any(len(e) > 2 for e in self.edges):
             raise ValueError("only edges with one or two orbitals")
-        self.bonds = np.array([e for e in self.edges if len(e) == 2], int).reshape(-1, 2)
+        self.bonds = np.array([e for e in self.edges if len(e) == 2], int).reshape(
+            -1, 2
+        )
         self.lone = np.array([e[0] for e in self.edges if len(e) == 1], int)
-        self.partner = np.full(n, -1)                       # the other orbital of a bond
+        self.partner = np.full(n, -1)  # the other orbital of a bond
         self.partner[self.bonds[:, 0]] = self.bonds[:, 1]
         self.partner[self.bonds[:, 1]] = self.bonds[:, 0]
-        self.w = 1.0 - np.eye(n)                            # 0 inside an orbital or a bond
+        self.w = 1.0 - np.eye(n)  # 0 inside an orbital or a bond
         self.w[self.bonds[:, 0], self.bonds[:, 1]] = 0.0
         self.w[self.bonds[:, 1], self.bonds[:, 0]] = 0.0
 
@@ -85,6 +88,7 @@ def bond_frame(edges, n):
 # =============================================================================
 #  integrals: Cholesky vectors
 # =============================================================================
+
 
 def cholesky(M, tol):
     """pivoted Cholesky decomposition of a symmetric positive matrix:
@@ -112,7 +116,11 @@ class Integrals:
     def from_tensor(cls, const, h, g, tol=1e-8):
         """from the two-electron integrals g[p,q,r,s] = (pq|rs) (small systems)"""
         n = len(h)
-        return cls(const, h, cholesky(np.asarray(g).reshape(n * n, n * n), tol).reshape(-1, n, n))
+        return cls(
+            const,
+            h,
+            cholesky(np.asarray(g).reshape(n * n, n * n), tol).reshape(-1, n, n),
+        )
 
     @classmethod
     def from_pyscf(cls, pm, C_core, C_act, tol=1e-8, eri=None):
@@ -121,16 +129,23 @@ class Integrals:
         The Cholesky decomposition runs in memory: up to about 170 basis functions."""
         from pyscf import ao2mo, scf
         from pyscf.ao2mo import _ao2mo
+
         if eri is None:
             eri = pm.intor("int2e", aosym="s8")
         Dc = C_core @ C_core.T
         hcore = scf.hf.get_hcore(pm)
-        vj, vk = scf.hf.dot_eri_dm(eri, Dc, hermi=1) if C_core.shape[1] else (0 * hcore, 0 * hcore)
-        h_eff = hcore + 2 * vj - vk                         # core electrons folded in
+        vj, vk = (
+            scf.hf.dot_eri_dm(eri, Dc, hermi=1)
+            if C_core.shape[1]
+            else (0 * hcore, 0 * hcore)
+        )
+        h_eff = hcore + 2 * vj - vk  # core electrons folded in
         const = pm.energy_nuc() + np.einsum("ab,ab", Dc, hcore + h_eff)
-        L = cholesky(ao2mo.restore(4, eri, pm.nao), tol)    # AO pairs mu >= nu
+        L = cholesky(ao2mo.restore(4, eri, pm.nao), tol)  # AO pairs mu >= nu
         n = C_act.shape[1]
-        B = _ao2mo.nr_e2(L, np.asarray(C_act, order="F"), (0, n, 0, n), aosym="s2", mosym="s1")
+        B = _ao2mo.nr_e2(
+            L, np.asarray(C_act, order="F"), (0, n, 0, n), aosym="s2", mosym="s1"
+        )
         return cls(const, C_act.T @ h_eff @ C_act, B.reshape(-1, n, n))
 
     @classmethod
@@ -143,11 +158,21 @@ class Integrals:
             c, h, g = mol.get_integrals(ordering="mulliken")
             return cls.from_tensor(c, h, getattr(g, "elems", g), tol)
         from pyscf import gto
+
         p = mol.parameters
-        pm = gto.M(atom=p.get_geometry(), basis=p.basis_set, charge=p.charge, unit="angstrom", verbose=0)
+        pm = gto.M(
+            atom=p.get_geometry(),
+            basis=p.basis_set,
+            charge=p.charge,
+            unit="angstrom",
+            verbose=0,
+        )
         im = mol.integral_manager
         C = np.asarray(im.orbital_coefficients, float)
-        act, core = list(im.active_space.active_orbitals), list(im.active_space.frozen_reference_orbitals)
+        act, core = (
+            list(im.active_space.active_orbitals),
+            list(im.active_space.frozen_reference_orbitals),
+        )
         return cls.from_pyscf(pm, C[:, core], C[:, act], tol)
 
     def in_orbitals(self, U):
@@ -165,7 +190,7 @@ class Rotated:
 
     def __init__(self, const, h, Bp):
         self.const, self.h, self.Bp, self.n = const, h, Bp, len(h)
-        self.d = np.einsum("pLp->Lp", Bp).copy()                    # (L|pp)
+        self.d = np.einsum("pLp->Lp", Bp).copy()  # (L|pp)
         self.J = self.d.T @ self.d
         self.K = np.einsum("pLq,pLq->pq", Bp, Bp)
 
@@ -194,6 +219,7 @@ class Rotated:
 # =============================================================================
 #  read-out of the angles and energy
 # =============================================================================
+
 
 def pair_model(I, st):
     """pair energy eps_p, pair-pair interaction U_pq (0 inside a bond), hopping t_pq"""
@@ -226,6 +252,7 @@ def spa_energy(I, st, theta):
 #  read-out of the pair rotations
 # =============================================================================
 
+
 def pair_readouts(I, st, theta):
     """-> p, q, E:  E(x)[k] = all energy terms that contain orbital p[k] or q[k]
     after the rotation p -> c p - s q, q -> s p + c q (c, s = cos x, sin x) at
@@ -237,7 +264,11 @@ def pair_readouts(I, st, theta):
     occ, hop = st.occupations(theta)
     h, J, K, par = I.h, I.J, I.K, st.partner
     # pair-local columns: the orbital itself, and its bond partner q'
-    cJs, cJp, cXp = I.column_coulomb(np.arange(n)), I.column_coulomb(par), I.column_exchange(par)
+    cJs, cJp, cXp = (
+        I.column_coulomb(np.arange(n)),
+        I.column_coulomb(par),
+        I.column_exchange(par),
+    )
     occ_par = np.where(par >= 0, occ[np.maximum(par, 0)], 0.0)
     # sums over all other pairs r (not q, not q'):  sum_r n_r (pq|rr),  sum_r n_r (pr|rq)
     SA = I.coulomb(occ) - occ[None, :] * cJs - occ_par[None, :] * cJp
@@ -248,23 +279,40 @@ def pair_readouts(I, st, theta):
     Wpq, Wqp = W[p, q], W[q, p]
     WJ, WK, WJx, WKx = (W * J).sum(1), (W * K).sum(1), W @ J, W @ K
     Jpp, Jqq, Jpq, Kpq = J[p, p], J[q, q], J[p, q], K[p, q]
-    Apqp, Apqq = cJs[q, p], cJs[p, q]                               # (pp|pq), (qq|pq)
-    sJp = (WJ[p] - Wpq * Jpq, SA[q, p] - Wpq * Apqq, WJx[p, q] - Wpq * Jqq)    # c^2, -2cs, s^2
+    Apqp, Apqq = cJs[q, p], cJs[p, q]  # (pp|pq), (qq|pq)
+    sJp = (
+        WJ[p] - Wpq * Jpq,
+        SA[q, p] - Wpq * Apqq,
+        WJx[p, q] - Wpq * Jqq,
+    )  # c^2, -2cs, s^2
     sKp = (WK[p] - Wpq * Kpq, SX[q, p] - Wpq * Apqq, WKx[p, q] - Wpq * Jqq)
-    sJq = (WJx[q, p] - Wqp * Jpp, SA[p, q] - Wqp * Apqp, WJ[q] - Wqp * Jpq)    # s^2, +2cs, c^2
+    sJq = (
+        WJx[q, p] - Wqp * Jpp,
+        SA[p, q] - Wqp * Apqp,
+        WJ[q] - Wqp * Jpq,
+    )  # s^2, +2cs, c^2
     sKq = (WKx[q, p] - Wqp * Jpp, SX[p, q] - Wqp * Apqp, WK[q] - Wqp * Kpq)
 
-    val = {(0, 0): Jpp, (2, 2): Jqq, (0, 2): Jpq, (2, 0): Jpq, (1, 1): Kpq,
-           (0, 1): Apqp, (1, 0): Apqp, (2, 1): Apqq, (1, 2): Apqq}
-    blk = np.empty((len(p), 2, 2, 2, 2))                            # integrals of p and q alone
+    val = {
+        (0, 0): Jpp,
+        (2, 2): Jqq,
+        (0, 2): Jpq,
+        (2, 0): Jpq,
+        (1, 1): Kpq,
+        (0, 1): Apqp,
+        (1, 0): Apqp,
+        (2, 1): Apqq,
+        (1, 2): Apqq,
+    }
+    blk = np.empty((len(p), 2, 2, 2, 2))  # integrals of p and q alone
     for a, b, c, d in itertools.product((0, 1), repeat=4):
         blk[:, a, b, c, d] = val[(a + b, c + d)]
     rp, rq = par[p], par[q]
-    same = rp == q                                                  # p, q are one bond
-    vp, vq = (rp >= 0) & ~same, (rq >= 0) & ~same                   # p (q) has another partner
+    same = rp == q  # p, q are one bond
+    vp, vq = (rp >= 0) & ~same, (rq >= 0) & ~same  # p (q) has another partner
     rp, rq = np.where(vp, rp, 0), np.where(vq, rq, 0)
     n_p, n_q = occ[p], occ[q]
-    Xp, Xq = cXp[q, p], cXp[p, q]                                   # (pp'|p'q), (pq'|q'q)
+    Xp, Xq = cXp[q, p], cXp[p, q]  # (pp'|p'q), (pq'|q'q)
 
     def E(x):
         c, s = np.cos(x), np.sin(x)
@@ -276,19 +324,25 @@ def pair_readouts(I, st, theta):
         Kp = c * c * sKp[0] - 2 * c * s * sKp[1] + s * s * sKp[2]
         Jq = s * s * sJq[0] + 2 * c * s * sJq[1] + c * c * sJq[2]
         Kq = s * s * sKq[0] + 2 * c * s * sKq[1] + c * c * sKq[2]
-        e = n_p * (2 * hp + b[:, 0, 0, 0, 0] + 4 * Jp - 2 * Kp)      # pair on p
-        e += n_q * (2 * hq + b[:, 1, 1, 1, 1] + 4 * Jq - 2 * Kq)     # pair on q
-        e += Wpq * n_p * (4 * b[:, 0, 0, 1, 1] - 2 * b[:, 0, 1, 1, 0])   # pairs on p and q
-        e += same * hop[p] * b[:, 0, 1, 1, 0]                        # hopping inside the bonds
+        e = n_p * (2 * hp + b[:, 0, 0, 0, 0] + 4 * Jp - 2 * Kp)  # pair on p
+        e += n_q * (2 * hq + b[:, 1, 1, 1, 1] + 4 * Jq - 2 * Kq)  # pair on q
+        e += (
+            Wpq * n_p * (4 * b[:, 0, 0, 1, 1] - 2 * b[:, 0, 1, 1, 0])
+        )  # pairs on p and q
+        e += same * hop[p] * b[:, 0, 1, 1, 0]  # hopping inside the bonds
         e += vp * hop[p] * (c * c * K[p, rp] - 2 * c * s * Xp + s * s * K[q, rp])
         e += vq * hop[q] * (s * s * K[p, rq] + 2 * c * s * Xq + c * c * K[q, rq])
         return e
+
     return p, q, E
 
 
 _X5 = np.arange(5) * np.pi / 5
-_FOURIER = np.linalg.inv(np.array([[1, np.cos(2 * x), np.sin(2 * x), np.cos(4 * x), np.sin(4 * x)]
-                                   for x in _X5]))
+_FOURIER = np.linalg.inv(
+    np.array(
+        [[1, np.cos(2 * x), np.sin(2 * x), np.cos(4 * x), np.sin(4 * x)] for x in _X5]
+    )
+)
 
 
 def pair_slopes(I, st, theta):
@@ -301,6 +355,7 @@ def pair_slopes(I, st, theta):
 # =============================================================================
 #  the method
 # =============================================================================
+
 
 def _direction(G, Hc, S, Y):
     """-G/Hc; with stored steps S and slope changes Y the L-BFGS direction that
@@ -318,16 +373,16 @@ def _direction(G, Hc, S, Y):
 
 @dataclass
 class Result:
-    energy: float                 # SPA energy with breathing orbitals
-    energy_start: float           # SPA energy in the start orbitals
-    angles: np.ndarray            # read-out angles, one per bond (edge order)
-    U: np.ndarray                 # orbitals (columns) in the orbitals of the input
+    energy: float  # SPA energy with breathing orbitals
+    energy_start: float  # SPA energy in the start orbitals
+    angles: np.ndarray  # read-out angles, one per bond (edge order)
+    U: np.ndarray  # orbitals (columns) in the orbitals of the input
     edges: list
-    steps: int                    # energy evaluations after the start
-    slope: float                  # largest |G_pq| at the end
-    history: list = field(default_factory=list)       # (step, t, energy, accepted)
+    steps: int  # energy evaluations after the start
+    slope: float  # largest |G_pq| at the end
+    history: list = field(default_factory=list)  # (step, t, energy, accepted)
     time: float = 0.0
-    time_integrals: float = 0.0   # Cholesky decomposition, part of time
+    time_integrals: float = 0.0  # Cholesky decomposition, part of time
     mol: object = None
 
     @property
@@ -339,12 +394,26 @@ class Result:
     def variables(self):
         """angles as variables of mol.make_ansatz(name="SPA", edges=edges)"""
         import tequila as tq
+
         bonds = [e for e in self.edges if len(e) == 2]
-        return {tq.assign_variable((e, "D", None)): float(t) for e, t in zip(bonds, self.angles)}
+        return {
+            tq.assign_variable((e, "D", None)): float(t)
+            for e, t in zip(bonds, self.angles)
+        }
 
 
-def spa_breathing_orbitals(mol, edges, frame=None, tol=1e-8, gtol=1e-5, max_steps=500,
-                           memory=0, cap=0.35, h_min=0.02, verbose=False):
+def spa_breathing_orbitals(
+    mol,
+    edges,
+    frame=None,
+    tol=1e-8,
+    gtol=1e-5,
+    max_steps=500,
+    memory=0,
+    cap=0.35,
+    h_min=0.02,
+    verbose=False,
+):
     """SPA energy of one structure with read-out angles and breathing orbitals.
 
     mol        tequila molecule (edges in its active orbitals) or an Integrals object
@@ -363,10 +432,16 @@ def spa_breathing_orbitals(mol, edges, frame=None, tol=1e-8, gtol=1e-5, max_step
     t_int = time.perf_counter() - t0
     n = ints.n
     st = Structure(edges, n)
-    if not isinstance(mol, Integrals) and 2 * (len(st.bonds) + len(st.lone)) != mol.n_electrons:
+    if (
+        not isinstance(mol, Integrals)
+        and 2 * (len(st.bonds) + len(st.lone)) != mol.n_electrons
+    ):
         raise ValueError(f"{len(st.edges)} edges for {mol.n_electrons} electrons")
-    U = bond_frame(st.edges, n) if isinstance(frame, str) else (
-        np.eye(n) if frame is None else np.asarray(frame, float))
+    U = (
+        bond_frame(st.edges, n)
+        if isinstance(frame, str)
+        else (np.eye(n) if frame is None else np.asarray(frame, float))
+    )
 
     def evaluate(U):
         I = ints.in_orbitals(U)
@@ -374,16 +449,27 @@ def spa_breathing_orbitals(mol, edges, frame=None, tol=1e-8, gtol=1e-5, max_step
         return I, theta, spa_energy(I, st, theta)
 
     I, theta, E = evaluate(U)
-    res = Result(E, E, theta, U, st.edges, 0, 0.0, mol=None if isinstance(mol, Integrals) else mol)
+    res = Result(
+        E,
+        E,
+        theta,
+        U,
+        st.edges,
+        0,
+        0.0,
+        mol=None if isinstance(mol, Integrals) else mol,
+    )
     p, q, G, H = pair_slopes(I, st, theta)
     t, fails, k, retry, S, Y = 1.0, 0, 0, False, [], []
     if verbose:
-        print(f"  start      E = {E:.8f}  largest slope {np.abs(G).max():.1e}", flush=True)
+        print(
+            f"  start      E = {E:.8f}  largest slope {np.abs(G).max():.1e}", flush=True
+        )
     while k < max_steps and np.abs(G).max() >= gtol and fails < 12:
         k += 1
         Hc = np.maximum(np.abs(H), h_min)
-        d = _direction(G, Hc, S, Y)                        # -G/H: every rotation to its own minimum
-        if G @ d >= 0:                                     # memory misleads: forget it
+        d = _direction(G, Hc, S, Y)  # -G/H: every rotation to its own minimum
+        if G @ d >= 0:  # memory misleads: forget it
             S, Y, d = [], [], -G / Hc
         slope = G @ d
         if S and not retry:
@@ -393,7 +479,7 @@ def spa_breathing_orbitals(mol, edges, frame=None, tol=1e-8, gtol=1e-5, max_step
         kappa[p, q] = t * d
         U_new = U @ expm(kappa - kappa.T)
         I_new, th_new, E_new = evaluate(U_new)
-        curv = (E_new - E - slope * t) / t ** 2            # parabola through E, slope, E_new
+        curv = (E_new - E - slope * t) / t**2  # parabola through E, slope, E_new
         t_best = -slope / (2 * curv) if curv > 0 else 3 * t
         ok = E_new < E
         res.history.append((k, t, E_new, ok))
@@ -409,9 +495,22 @@ def spa_breathing_orbitals(mol, edges, frame=None, tol=1e-8, gtol=1e-5, max_step
             if fails >= 4:
                 S, Y = [], []
         if verbose:
-            print("  step {:3d}  t = {:.3f}  E = {:.8f}  largest slope {:.1e}  {}".format(
-                k, res.history[-1][1], E_new, np.abs(G).max(), "" if ok else "(uphill, discarded)"),
-                flush=True)
-    res.energy, res.angles, res.U, res.steps, res.slope = E, theta, U, k, float(np.abs(G).max())
+            print(
+                "  step {:3d}  t = {:.3f}  E = {:.8f}  largest slope {:.1e}  {}".format(
+                    k,
+                    res.history[-1][1],
+                    E_new,
+                    np.abs(G).max(),
+                    "" if ok else "(uphill, discarded)",
+                ),
+                flush=True,
+            )
+    res.energy, res.angles, res.U, res.steps, res.slope = (
+        E,
+        theta,
+        U,
+        k,
+        float(np.abs(G).max()),
+    )
     res.time, res.time_integrals = time.perf_counter() - t0, t_int
     return res
