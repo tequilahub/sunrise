@@ -294,7 +294,7 @@ _FOURIER = np.linalg.inv(np.array([[1, np.cos(2 * x), np.sin(2 * x), np.cos(4 * 
 def pair_slopes(I, st, theta):
     """slope G_pq and curvature H_pq of every pair rotation from five read-outs"""
     p, q, E = pair_readouts(I, st, theta)
-    a0, a2, b2, a4, b4 = _FOURIER @ np.array([E(x) for x in _X5])
+    _, a2, b2, a4, b4 = _FOURIER @ np.array([E(x) for x in _X5])
     return p, q, 2 * b2 + 4 * b4, -4 * a2 - 16 * a4
 
 
@@ -364,7 +364,7 @@ def spa_breathing_orbitals(mol, edges, frame=None, tol=1e-8, gtol=1e-5, max_step
     n = ints.n
     st = Structure(edges, n)
     if not isinstance(mol, Integrals) and 2 * (len(st.bonds) + len(st.lone)) != mol.n_electrons:
-        raise ValueError("{} edges for {} electrons".format(len(st.edges), mol.n_electrons))
+        raise ValueError(f"{len(st.edges)} edges for {mol.n_electrons} electrons")
     U = bond_frame(st.edges, n) if isinstance(frame, str) else (
         np.eye(n) if frame is None else np.asarray(frame, float))
 
@@ -378,7 +378,7 @@ def spa_breathing_orbitals(mol, edges, frame=None, tol=1e-8, gtol=1e-5, max_step
     p, q, G, H = pair_slopes(I, st, theta)
     t, fails, k, retry, S, Y = 1.0, 0, 0, False, [], []
     if verbose:
-        print("  start      E = {:.8f}  largest slope {:.1e}".format(E, np.abs(G).max()), flush=True)
+        print(f"  start      E = {E:.8f}  largest slope {np.abs(G).max():.1e}", flush=True)
     while k < max_steps and np.abs(G).max() >= gtol and fails < 12:
         k += 1
         Hc = np.maximum(np.abs(H), h_min)
