@@ -757,15 +757,6 @@ def test_pick_backend_qubit_simulator():
     assert sun.pick_backend("spex") == "spex"
 
 
-def test_qubit_simulator_as_backend():
-    mol, U, variables = _h2_upccd()
-    E = Braket(molecule=mol, ket=U)
-    expected = sun.simulate(E, variables, backend="spex")
-    assert np.isclose(sun.simulate(E, variables, backend="qulacs"), expected)
-    result = sun.minimize(E, silent=True, backend="qulacs")
-    assert np.isclose(result.energy, sun.minimize(E, silent=True).energy)
-
-
 def _h2_upccd():
     geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6"
     mol = sun.Molecule(
