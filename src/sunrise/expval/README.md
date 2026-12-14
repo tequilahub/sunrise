@@ -21,6 +21,10 @@ Everything needed to evaluate $\langle\psi|H|\psi\rangle$ (and overlaps $\langle
 
 - `minimize` – optimize the circuit parameters; `save_to="run"` writes the history and the final variables (load them back with `sun.Variables.load("run_variables.json")`, needs tequilahub/tequila#482).
 - `optimize_orbitals` – orbital optimization around a fixed circuit, a cheap way to boost compact ansätze such as SPA ([Mizukami et al., PRR 2020](https://doi.org/10.1103/PhysRevResearch.2.033421)).
+- `spa_breathing_orbitals` – SPA energy of one structure (CLPO edges) with read-out angles and breathing orbitals:
+  no circuit is simulated, the pair angles and orbital rotations follow from integrals alone, so molecules with
+  hundreds of orbitals are feasible (Cholesky vectors, PySCF above 60 orbitals). `res.molecule` and `res.variables`
+  give the SPA circuit of the result. See the [example](../../../examples/spa_breathing_orbitals/cyclohexane.py).
 - noise and devices (optional) – `noise` and `device` (with `samples`) run on the `tequila` backend with a tequila
   qubit simulator. Install `pip install qiskit-aer` (recommended, picked first); `cirq` (`cirq-core cirq-google`),
   `pyquil` (with Rigetti's qvm and quilc) or `qibo` also work, picked in this order or chosen with `backend=`.
@@ -58,4 +62,4 @@ print(result.energy, opt.energy)  # -1.8637 -1.8659 (Hartree)
 noisy = sun.simulate(E, result.variables, samples=1000, noise=BitFlip(0.01, 1))
 ```
 
-**See also:** [tests](../../../tests/test_fermionic_expval.py) · [mixed qubit/fermionic tests](../../../tests/test_mixed_expval.py)
+**See also:** [tests](../../../tests/test_fermionic_expval.py) · [breathing orbitals tests](../../../tests/test_spa_breathing_orbitals.py) · [mixed qubit/fermionic tests](../../../tests/test_mixed_expval.py)

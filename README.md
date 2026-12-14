@@ -11,7 +11,7 @@ They can be simulated with fermionic backends or compiled to qubit circuits for 
 - **Molecules** of three natures: qubit (tequila circuits), fermionic and hybrid (some orbitals as hard-core bosons), with integrals from PySCF, Psi4 or MADNESS.
 - **Fermionic circuits** and ansätze such as SPA, UpCCGSD and UCCSD.
 - **Expectation values** and minimization with fermionic backends (spex, FQE, TenCirChem, ffsim) or tequila.
-- **Orbitals**: orbital optimization, localized bond orbitals (CLPO, HAO, also from UHF references with `spin_average=True`), maximally entangled atomic orbitals (MEAO) and automatic SPA edges.
+- **Orbitals**: orbital optimization (also for SPA without simulating circuits, `spa_breathing_orbitals`), localized bond orbitals (CLPO, HAO, also from UHF references with `spin_average=True`), maximally entangled atomic orbitals (MEAO) and automatic SPA edges.
 - Orbital correlation measures, symmetry adaptation, optimized measurements and circuit drawing.
 
 # Installation
@@ -101,7 +101,7 @@ Each module in [`src/sunrise`](src/sunrise) has a short README with an introduct
 | [utils](src/sunrise/utils) | internal helpers |
 
 # Examples
-The [examples](examples/) folder has scripts for most modules, for instance the [hybrid molecule](examples/hybrid_molecule/README_example.py), [CLPO orbitals](examples/CLPO_orbitals), [ADAPT](examples/ADAPT), the [circuit visualizer](examples/circuit_visualizer) and the [valence bond embedding](examples/VB_embedding/embedding.py).
+The [examples](examples/) folder has scripts for most modules, for instance the [hybrid molecule](examples/hybrid_molecule/README_example.py), [CLPO orbitals](examples/CLPO_orbitals), [SPA breathing orbitals](examples/spa_breathing_orbitals/cyclohexane.py), [ADAPT](examples/ADAPT), the [circuit visualizer](examples/circuit_visualizer) and the [valence bond embedding](examples/VB_embedding/embedding.py).
 
 # Documentation
 The documentation is at [tequilahub.github.io/sunrise](https://tequilahub.github.io/sunrise/), with the release (`stable`) and the development (`devel`) version.

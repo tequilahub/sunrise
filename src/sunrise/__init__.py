@@ -43,6 +43,7 @@ from sunrise.fermionic_operations.circuit import FCircuit
 from sunrise.expval.minimize import grad, minimize, simulate
 from tequila.objective.objective import Variables
 from sunrise.expval.orbital_optimizer import optimize_orbitals
+from sunrise.expval.spa_breathing_orbitals import spa_breathing_orbitals
 from sunrise import graphical
 from sunrise.expval import (
     Fidelity,
@@ -123,5 +124,6 @@ __all__ = [
     "show_available_modules",
     "show_supported_modules",
     "simulate",
+    "spa_breathing_orbitals",
     "utils",
 ]

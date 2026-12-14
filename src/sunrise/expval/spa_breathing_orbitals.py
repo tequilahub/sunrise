@@ -1,42 +1,35 @@
-"""
-spa_breathing_orbitals.py -- SPA with read-out angles and breathing orbitals
+r"""SPA energy of one structure with read-out angles and breathing orbitals.
 
-One structure (graph) of electron pairs, one SPA state in the orbitals U.
-Pair of the bond e = (i, j):  cos(theta_e/2) |ii> + sin(theta_e/2) |jj>.
-Angles and orbitals follow from read-outs alone; nothing is optimised
-numerically and no circuit is evaluated.
+One structure (graph) of electron pairs gives one SPA state in the orbitals ``U``; the pair
+of the bond ``e = (i, j)`` is :math:`\cos(\theta_e/2)|ii\rangle + \sin(\theta_e/2)|jj\rangle`.
+Angles and orbitals follow from read-outs alone: nothing is optimized numerically and no
+circuit is simulated. One iteration is
 
-    1. angles     theta_e = -atan2(2 t_ij, dE_e), bond by bond until converged
-    2. pairs      the energy of a rotation of two orbitals (p, q) by x, at fixed
-                  angles, is exactly
-                      E_pq(x) = a0 + a2 cos 2x + b2 sin 2x + a4 cos 4x + b4 sin 4x .
-                  Five read-outs per pair give its slope and curvature at x = 0:
-                      G_pq = 2 b2 + 4 b4 ,      H_pq = -4 a2 - 16 a4
-    3. step       kappa_pq = -t G_pq / H_pq ,   U <- U exp(kappa)
-                  every rotation aims at the minimum of its own parabola
-                  (step length lambda_pq = t / H_pq)
-    4. factor t   t = 1 at the start; after every step t becomes the minimum of
-                  the parabola through the energy before, its slope and the
-                  energy after the step.  An uphill step is discarded.
-    repeat 1-4 until the largest slope |G_pq| is below gtol
+1. angles: :math:`\theta_e = -\mathrm{atan2}(2 t_{ij}, \Delta E_e)`, bond by bond until converged;
+2. pairs: at fixed angles, the energy of a rotation of two orbitals ``(p, q)`` by ``x`` is exactly
+   :math:`E_{pq}(x) = a_0 + a_2 \cos 2x + b_2 \sin 2x + a_4 \cos 4x + b_4 \sin 4x`.
+   Five read-outs per pair give its slope :math:`G_{pq} = 2 b_2 + 4 b_4` and curvature
+   :math:`H_{pq} = -4 a_2 - 16 a_4` at ``x = 0``;
+3. step: :math:`\kappa_{pq} = -t G_{pq} / H_{pq}` and :math:`U \leftarrow U \exp(\kappa)`, every
+   rotation aims at the minimum of its own parabola;
+4. factor ``t``: 1 at the start, after every step the minimum of the parabola through the energy
+   before, its slope and the energy after the step. An uphill step is discarded.
 
-Option memory > 0: the step also uses how the slopes changed in the last
-`memory` steps (L-BFGS started from the pair curvatures).  This helps when
-several rotations have to move together, which single-pair curvatures cannot
-see (2a-2b_end: 33 instead of about 200 evaluations).
+The iterations stop when the largest slope :math:`|G_{pq}|` is below ``gtol``. With ``memory > 0``
+the step also uses how the slopes changed in the last ``memory`` steps (L-BFGS started from the
+pair curvatures), which helps when several rotations have to move together.
 
-Integrals: Cholesky vectors, (pq|rs) = sum_L B[L,p,q] B[L,r,s].  They are
-rotated in every step, O(N_L N^3); no four-index transformation.
+The two-electron integrals are kept as Cholesky vectors,
+:math:`(pq|rs) = \sum_L B_{Lpq} B_{Lrs}`, rotated in every step in :math:`O(N_L N^3)`
+without a four-index transformation. Molecules with more than 60 orbitals need PySCF.
 
-    from spa_breathing_orbitals import spa_breathing_orbitals
-    res = spa_breathing_orbitals(mol, edges)             # mol: tequila molecule
-    res = spa_breathing_orbitals(mol, edges, frame="bond")   # atom-centred start orbitals
-    res.energy, res.angles, res.U, res.steps
-
-    U_c = res.molecule.make_ansatz(name="SPA", edges=edges)   # the circuit of the result
-    tq.simulate(tq.ExpectationValue(U_c, res.molecule.make_hamiltonian()), res.variables)
-
-Needs numpy and scipy; pyscf for molecules with more than 60 orbitals.
+Examples
+--------
+>>> mol, edges = sun.CLPO.generate_CLPO_molecule_edges(mol)
+>>> res = sun.spa_breathing_orbitals(mol, edges)
+>>> res.energy, res.angles, res.U, res.steps
+>>> U = res.molecule.make_ansatz(name="SPA", edges=edges)  # the circuit of the result
+>>> sun.simulate(sun.ExpectationValue(U=U, mol=res.molecule), variables=res.variables)
 """
 
 import itertools
@@ -48,7 +41,7 @@ from scipy.linalg import expm
 
 
 class Structure:
-    """edges: (i, j) a bond, (i,) a lone pair; orbitals in no edge are empty"""
+    """Bonds ``(i, j)`` and lone pairs ``(i,)`` of one structure; orbitals in no edge are empty."""
 
     def __init__(self, edges, n):
         self.n = n
@@ -67,7 +60,7 @@ class Structure:
         self.w[self.bonds[:, 1], self.bonds[:, 0]] = 0.0
 
     def occupations(self, theta):
-        """pair occupation n_p of every orbital and sin(theta) of its bond"""
+        """Return the pair occupation of every orbital and sin(theta) of its bond."""
         occ, hop = np.zeros(self.n), np.zeros(self.n)
         occ[self.lone] = 1.0
         i, j = self.bonds.T
@@ -77,7 +70,7 @@ class Structure:
 
 
 def bond_frame(edges, n):
-    """(phi_i + phi_j)/sqrt2 in column i, (phi_j - phi_i)/sqrt2 in column j"""
+    """Return the bond frame: ``(phi_i + phi_j)/sqrt(2)`` in column i, ``(phi_j - phi_i)/sqrt(2)`` in column j."""
     B, r = np.eye(n), np.sqrt(0.5)
     for e in edges:
         if len(e) == 2:
@@ -91,8 +84,7 @@ def bond_frame(edges, n):
 
 
 def cholesky(M, tol):
-    """pivoted Cholesky decomposition of a symmetric positive matrix:
-    M = L^T L with every element exact to tol.  -> L (vectors, dimension)"""
+    """Return the pivoted Cholesky vectors ``L`` of a symmetric positive matrix, ``M = L^T L`` to ``tol``."""
     d = np.diag(M).copy()
     L = np.zeros((min(len(d), int(25 * np.sqrt(2 * len(d))) + 10), len(d)))
     k = 0
@@ -106,15 +98,18 @@ def cholesky(M, tol):
 
 
 class Integrals:
-    """Integrals in the start orbitals: constant (nuclear repulsion and frozen
-    core), one-electron matrix h and Cholesky vectors B[L, p, q]."""
+    """Integrals in the start orbitals.
+
+    Holds the constant (nuclear repulsion and frozen core), the one-electron matrix ``h`` and the
+    Cholesky vectors ``B[L, p, q]`` of the two-electron integrals.
+    """
 
     def __init__(self, const, h, B):
         self.const, self.h, self.B, self.n = float(const), np.asarray(h), B, len(h)
 
     @classmethod
     def from_tensor(cls, const, h, g, tol=1e-8):
-        """from the two-electron integrals g[p,q,r,s] = (pq|rs) (small systems)"""
+        """Build from the two-electron integrals ``g[p, q, r, s] = (pq|rs)`` (small systems)."""
         n = len(h)
         return cls(
             const,
@@ -124,9 +119,11 @@ class Integrals:
 
     @classmethod
     def from_pyscf(cls, pm, C_core, C_act, tol=1e-8, eri=None):
-        """from a pyscf molecule and orbital coefficients (frozen core, active).
-        eri: AO integrals if they exist already (e.g. mf._eri of an RHF run).
-        The Cholesky decomposition runs in memory: up to about 170 basis functions."""
+        """Build from a PySCF molecule and the frozen-core and active orbital coefficients.
+
+        ``eri`` are the AO integrals if they exist already (e.g. ``mf._eri`` of an RHF run). The
+        Cholesky decomposition runs in memory, up to about 170 basis functions.
+        """
         from pyscf import ao2mo, scf
         from pyscf.ao2mo import _ao2mo
 
@@ -150,10 +147,12 @@ class Integrals:
 
     @classmethod
     def from_tequila(cls, mol, tol=1e-8, source="auto"):
-        """from a tequila molecule, in its current (active) orbitals.
-        source "tensor": integrals from tequila (any molecule, memory N^4);
-        "pyscf": recomputed with pyscf from geometry and basis (large molecules);
-        "auto": tensor up to 60 orbitals, else pyscf."""
+        """Build from a molecule, in its current active orbitals.
+
+        ``source`` is ``"tensor"`` for the integrals of the molecule (memory :math:`N^4`), ``"pyscf"``
+        to recompute them with PySCF from geometry and basis (large molecules), or ``"auto"`` for
+        ``"tensor"`` up to 60 orbitals and ``"pyscf"`` above.
+        """
         if source == "tensor" or (source == "auto" and mol.n_orbitals <= 60):
             c, h, g = mol.get_integrals(ordering="mulliken")
             return cls.from_tensor(c, h, getattr(g, "elems", g), tol)
@@ -176,7 +175,7 @@ class Integrals:
         return cls.from_pyscf(pm, C[:, core], C[:, act], tol)
 
     def in_orbitals(self, U):
-        """rotate h and the vectors to the orbitals U (columns)"""
+        """Return the integrals rotated to the orbitals ``U`` (columns)."""
         n = self.n
         T = (self.B.reshape(-1, n) @ U).reshape(-1, n, n)
         Bp = (U.T @ T.transpose(1, 0, 2).reshape(n, -1)).reshape(n, -1, n)
@@ -184,9 +183,11 @@ class Integrals:
 
 
 class Rotated:
-    """All the method needs in the current orbitals, each an N x N matrix:
-    h, J_pq = (pp|qq), K_pq = (pq|qp), and four contractions of the vectors
-    Bp[p, L, q] (= vector L, element p q)."""
+    """Integrals in the current orbitals, as far as the method needs them.
+
+    ``h``, ``J[p, q] = (pp|qq)``, ``K[p, q] = (pq|qp)`` and contractions of the Cholesky vectors
+    ``Bp[p, L, q]`` (vector ``L``, element ``p q``).
+    """
 
     def __init__(self, const, h, Bp):
         self.const, self.h, self.Bp, self.n = const, h, Bp, len(h)
@@ -195,23 +196,23 @@ class Rotated:
         self.K = np.einsum("pLq,pLq->pq", Bp, Bp)
 
     def coulomb(self, v):
-        """sum_r v_r (pq|rr)"""
+        """Return ``sum_r v_r (pq|rr)``."""
         return np.einsum("pLq,L->pq", self.Bp, self.d @ v)
 
     def exchange(self, v):
-        """sum_r v_r (pr|rq)"""
+        """Return ``sum_r v_r (pr|rq)``."""
         return (self.Bp * v).reshape(self.n, -1) @ self.Bp.reshape(self.n, -1).T
 
     def _column(self, rows, V):
         return np.matmul(V.T[:, None, :], self.Bp[rows])[:, 0, :].T
 
     def column_coulomb(self, idx):
-        """(pq|rr) with r = idx[q]; zero where idx[q] < 0"""
+        """Return ``(pq|rr)`` with ``r = idx[q]``, zero where ``idx[q] < 0``."""
         r = np.where(idx >= 0, idx, 0)
         return self._column(slice(None), self.d[:, r]) * (idx >= 0)[None, :]
 
     def column_exchange(self, idx):
-        """(pr|rq) with r = idx[q]; zero where idx[q] < 0"""
+        """Return ``(pr|rq)`` with ``r = idx[q]``, zero where ``idx[q] < 0``."""
         r = np.where(idx >= 0, idx, 0)
         return self._column(r, self.Bp[r, :, np.arange(self.n)].T) * (idx >= 0)[None, :]
 
@@ -222,11 +223,12 @@ class Rotated:
 
 
 def pair_model(I, st):
-    """pair energy eps_p, pair-pair interaction U_pq (0 inside a bond), hopping t_pq"""
+    """Return the pair energies, pair-pair interactions (0 inside a bond) and hoppings."""
     return 2 * np.diag(I.h) + np.diag(I.J), (4 * I.J - 2 * I.K) * st.w, I.K
 
 
 def readout(I, st, tol=1e-10, max_sweeps=100):
+    """Return the read-out angles, one per bond, iterated bond by bond until converged."""
     eps, U, t = pair_model(I, st)
     occ = np.zeros(st.n)
     occ[st.lone] = 1.0
@@ -242,6 +244,7 @@ def readout(I, st, tol=1e-10, max_sweeps=100):
 
 
 def spa_energy(I, st, theta):
+    """Return the SPA energy at the angles ``theta``."""
     eps, U, t = pair_model(I, st)
     occ, hop = st.occupations(theta)
     i, j = st.bonds.T
@@ -254,12 +257,13 @@ def spa_energy(I, st, theta):
 
 
 def pair_readouts(I, st, theta):
-    """-> p, q, E:  E(x)[k] = all energy terms that contain orbital p[k] or q[k]
-    after the rotation p -> c p - s q, q -> s p + c q (c, s = cos x, sin x) at
-    fixed angles, exact for every x.  Only integrals with p or q change:
-        (p'p'|rr) = c^2 (pp|rr) - 2cs (pq|rr) + s^2 (qq|rr)
-        (p'r|rp') = c^2 (pr|rp) - 2cs (pr|rq) + s^2 (qr|rq)        (q' likewise)
-    and the integrals of p and q alone are rotated directly."""
+    """Return ``p, q, E`` with ``E(x)[k]`` the energy terms that contain orbital ``p[k]`` or ``q[k]``.
+
+    ``E`` is evaluated after the rotation ``p -> c p - s q``, ``q -> s p + c q`` (``c, s = cos x, sin x``)
+    at fixed angles, exactly for every ``x``. Only integrals with ``p`` or ``q`` change, e.g.
+    ``(p'p'|rr) = c^2 (pp|rr) - 2cs (pq|rr) + s^2 (qq|rr)``; the integrals of ``p`` and ``q`` alone
+    are rotated directly.
+    """
     n = st.n
     occ, hop = st.occupations(theta)
     h, J, K, par = I.h, I.J, I.K, st.partner
@@ -346,7 +350,7 @@ _FOURIER = np.linalg.inv(
 
 
 def pair_slopes(I, st, theta):
-    """slope G_pq and curvature H_pq of every pair rotation from five read-outs"""
+    """Return ``p, q``, the slope ``G`` and the curvature ``H`` of every pair rotation from five read-outs."""
     p, q, E = pair_readouts(I, st, theta)
     _, a2, b2, a4, b4 = _FOURIER @ np.array([E(x) for x in _X5])
     return p, q, 2 * b2 + 4 * b4, -4 * a2 - 16 * a4
@@ -358,8 +362,7 @@ def pair_slopes(I, st, theta):
 
 
 def _direction(G, Hc, S, Y):
-    """-G/Hc; with stored steps S and slope changes Y the L-BFGS direction that
-    starts from the pair curvatures Hc"""
+    """Return ``-G/Hc``, or with stored steps ``S`` and slope changes ``Y`` the L-BFGS direction from ``Hc``."""
     q, alphas = G.copy(), []
     for s, y in zip(reversed(S), reversed(Y)):
         a = (s @ q) / (y @ s)
@@ -373,26 +376,54 @@ def _direction(G, Hc, S, Y):
 
 @dataclass
 class Result:
-    energy: float  # SPA energy with breathing orbitals
-    energy_start: float  # SPA energy in the start orbitals
-    angles: np.ndarray  # read-out angles, one per bond (edge order)
-    U: np.ndarray  # orbitals (columns) in the orbitals of the input
+    """Result of ``spa_breathing_orbitals``.
+
+    Attributes
+    ----------
+    energy : float
+        SPA energy with breathing orbitals.
+    energy_start : float
+        SPA energy in the start orbitals.
+    angles : numpy.ndarray
+        Read-out angles, one per bond, in the order of the edges.
+    U : numpy.ndarray
+        Final orbitals (columns) in the orbitals of the input molecule.
+    edges : list of tuple
+        The edges of the structure.
+    steps : int
+        Energy evaluations after the start.
+    slope : float
+        Largest slope :math:`|G_{pq}|` at the end.
+    history : list of tuple
+        ``(step, t, energy, accepted)`` of every step.
+    time : float
+        Wall time in seconds.
+    time_integrals : float
+        Wall time of the Cholesky decomposition, part of ``time``.
+    mol : QuantumChemistryBase, optional
+        Input molecule, None if an ``Integrals`` object was passed.
+    """
+
+    energy: float
+    energy_start: float
+    angles: np.ndarray
+    U: np.ndarray
     edges: list
-    steps: int  # energy evaluations after the start
-    slope: float  # largest |G_pq| at the end
-    history: list = field(default_factory=list)  # (step, t, energy, accepted)
+    steps: int
+    slope: float
+    history: list = field(default_factory=list)
     time: float = 0.0
-    time_integrals: float = 0.0  # Cholesky decomposition, part of time
+    time_integrals: float = 0.0
     mol: object = None
 
     @property
     def molecule(self):
-        """the tequila molecule in the final orbitals"""
+        """QuantumChemistryBase: the input molecule in the final orbitals."""
         return self.mol.transform_orbitals(self.U)
 
     @property
     def variables(self):
-        """angles as variables of mol.make_ansatz(name="SPA", edges=edges)"""
+        """dict: the angles as variables of ``mol.make_ansatz(name="SPA", edges=edges)``."""
         import tequila as tq
 
         bonds = [e for e in self.edges if len(e) == 2]
@@ -414,18 +445,56 @@ def spa_breathing_orbitals(
     h_min=0.02,
     verbose=False,
 ):
-    """SPA energy of one structure with read-out angles and breathing orbitals.
+    """Compute the SPA energy of one structure with read-out angles and breathing orbitals.
 
-    mol        tequila molecule (edges in its active orbitals) or an Integrals object
-    frame      None: orbitals of mol (e.g. CLPO); "bond": bond frame of the edges
-               (atom-centred orbitals); or an orthogonal matrix
-    tol        threshold of the Cholesky decomposition of the integrals
-    gtol       stop when the largest slope |G_pq| is below gtol (Eh/rad)
-    max_steps  energy evaluations at most (max_steps=1: a single step)
-    memory     0: kappa_pq = -t G_pq / H_pq (the method as described);
-               m > 0: L-BFGS with the last m steps on top of it
-    cap        largest rotation angle of one step (rad)
-    h_min      smallest curvature used for the step
+    See the module docstring for the method.
+
+    Parameters
+    ----------
+    mol : QuantumChemistryBase or Integrals
+        Molecule whose active orbitals the edges refer to (e.g. from
+        ``sun.CLPO.generate_CLPO_molecule_edges``), or an ``Integrals`` object.
+    edges : list of tuple
+        ``(i, j)`` is a bond, ``(i,)`` a lone pair; orbitals in no edge stay empty.
+    frame : None, str or numpy.ndarray, optional
+        Start orbitals: None for the orbitals of ``mol``, ``"bond"`` for the bond frame of the edges
+        (atom-centred orbitals), or an orthogonal matrix. Default is None.
+    tol : float, optional
+        Threshold of the Cholesky decomposition of the integrals. Default is 1e-8.
+    gtol : float, optional
+        Stop when the largest slope :math:`|G_{pq}|` is below ``gtol`` (Hartree/rad). Default is 1e-5.
+    max_steps : int, optional
+        Largest number of energy evaluations. Default is 500.
+    memory : int, optional
+        0 for the step :math:`-t G_{pq} / H_{pq}`, ``m > 0`` for L-BFGS with the last ``m`` steps on
+        top of it. Default is 0.
+    cap : float, optional
+        Largest rotation angle of one step (rad). Default is 0.35.
+    h_min : float, optional
+        Smallest curvature used for the step. Default is 0.02.
+    verbose : bool, optional
+        Print the energy of every step. Default is False.
+
+    Returns
+    -------
+    Result
+        Energy, angles, orbitals and convergence data.
+
+    Raises
+    ------
+    ValueError
+        If the edges do not hold all the electrons of ``mol``, or an edge has more than two orbitals.
+
+    See Also
+    --------
+    optimize_orbitals : Orbital optimization around a general circuit with PySCF CASSCF.
+
+    Examples
+    --------
+    >>> mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
+    >>> mol, edges = sun.CLPO.generate_CLPO_molecule_edges(mol)
+    >>> res = sun.spa_breathing_orbitals(mol, edges)
+    >>> print(res.energy_start, res.energy)
     """
     t0 = time.perf_counter()
     ints = mol if isinstance(mol, Integrals) else Integrals.from_tequila(mol, tol)
@@ -495,14 +564,10 @@ def spa_breathing_orbitals(
             if fails >= 4:
                 S, Y = [], []
         if verbose:
+            status = "" if ok else "(uphill, discarded)"
             print(
-                "  step {:3d}  t = {:.3f}  E = {:.8f}  largest slope {:.1e}  {}".format(
-                    k,
-                    res.history[-1][1],
-                    E_new,
-                    np.abs(G).max(),
-                    "" if ok else "(uphill, discarded)",
-                ),
+                f"  step {k:3d}  t = {res.history[-1][1]:.3f}  E = {E_new:.8f}"
+                f"  largest slope {np.abs(G).max():.1e}  {status}",
                 flush=True,
             )
     res.energy, res.angles, res.U, res.steps, res.slope = (
