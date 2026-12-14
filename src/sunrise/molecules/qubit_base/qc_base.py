@@ -33,6 +33,7 @@ from sunrise.symmetry_adaptation.point_group_representation import (
 from .chemistry_tools import (
     ActiveSpaceData,
     Amplitudes,
+    CholeskyTensor,
     ClosedShellAmplitudes,
     FermionicGateImpl,
     IntegralManager,
@@ -214,7 +215,10 @@ class QuantumChemistryBase:
             active_orbitals=active_orbitals,
             transformation=transformation,
             orbital_type=molecule.integral_manager._orbital_type,
-            basis_convention=molecule.integral_manager._basis_convention,
+            # from_tequila also receives tequila molecules, whose integral manager has no _basis_convention
+            basis_convention=getattr(
+                molecule.integral_manager, "_basis_convention", None
+            ),
             parameters=parameters,
             reference_orbitals=molecule.integral_manager.active_space.reference_orbitals,
             **kwargs,
@@ -326,9 +330,13 @@ class QuantumChemistryBase:
             if backend_data is not None:
                 f["backend_data"] = json.dumps(to_json_data(backend_data))
             f["one_body_integrals"] = manager.one_body_integrals
-            f["two_body_integrals"] = manager.two_body_integrals.reorder(
-                to="chem"
-            ).elems
+            g = manager.two_body_integrals
+            if isinstance(g, CholeskyTensor):
+                f["two_body_integrals"] = g.vectors
+                if g.tolerance is not None:
+                    f["two_body_integrals"].attrs["cholesky_tolerance"] = g.tolerance
+            else:
+                f["two_body_integrals"] = g.reorder(to="chem").elems
             f["overlap_integrals"] = manager.overlap_integrals
             f["orbital_coefficients"] = manager.orbital_coefficients
 
@@ -900,7 +908,9 @@ class QuantumChemistryBase:
         Override this in derived classes. The base class requires the keyword arguments
         ``one_body_integrals`` (matrix), ``two_body_integrals`` (NBodyTensor or
         numpy.ndarray with four indices, openfermion ordering) and optionally
-        ``nuclear_repulsion`` (constant part of the Hamiltonian).
+        ``nuclear_repulsion`` (constant part of the Hamiltonian). With ``cholesky_tolerance``
+        (float, e.g. 1e-8) only the Cholesky vectors of the two-body integrals are kept,
+        see ``CholeskyTensor``; a ``CholeskyTensor`` given as ``two_body_integrals`` is kept as it is.
         """
 
         n_electrons = self.parameters.total_n_electrons
@@ -914,15 +924,25 @@ class QuantumChemistryBase:
         two_body_integrals = kwargs["two_body_integrals"]
         kwargs.pop("two_body_integrals")
 
-        if not isinstance(two_body_integrals, NBodyTensor):
-            # assuming two_body_integrals are given in openfermion ordering
-            ordering = None  # will be auto-detected
-            if "ordering" in kwargs:
-                ordering = kwargs["ordering"]
-                kwargs.pop("ordering")  # let's not confuse the IntegralManager
-            two_body_integrals = NBodyTensor(two_body_integrals, ordering=ordering)
+        if not isinstance(two_body_integrals, CholeskyTensor):
+            if not isinstance(two_body_integrals, NBodyTensor):
+                # assuming two_body_integrals are given in openfermion ordering
+                ordering = None  # will be auto-detected
+                if "ordering" in kwargs:
+                    ordering = kwargs["ordering"]
+                    kwargs.pop("ordering")  # let's not confuse the IntegralManager
+                if hasattr(two_body_integrals, "elems"):
+                    # another NBodyTensor class, e.g. tequila's
+                    ordering = ordering or two_body_integrals.ordering
+                    two_body_integrals = two_body_integrals.elems
+                two_body_integrals = NBodyTensor(two_body_integrals, ordering=ordering)
 
-        two_body_integrals = two_body_integrals.reorder(to="chem")
+            two_body_integrals = two_body_integrals.reorder(to="chem")
+            cholesky_tolerance = kwargs.pop("cholesky_tolerance", None)
+            if cholesky_tolerance:
+                two_body_integrals = CholeskyTensor.from_dense(
+                    two_body_integrals.elems, tolerance=cholesky_tolerance
+                )
 
         constant_part = 0.0
         if "constant_term" in kwargs:
@@ -1085,16 +1105,33 @@ class QuantumChemistryBase:
         inplace : bool, optional
             Update the current molecule instead of returning a new one. Default is False.
         core : list of int, optional
-            Core orbitals (frozen, doubly occupied), given in the currently used orbitals
-            of the molecule (see ``print_basis_info``). Default is inherited from the
-            active space of the integral manager. If given, the active native orbitals
-            are chosen by their smallest overlap with the core orbitals.
+            Core orbitals, taken out of the active space and doubly occupied, on top of the
+            frozen orbitals of the molecule. Given as indices in its active space (see
+            ``print_basis_info``). The electron count is kept: a core orbital that is empty
+            in Hartree-Fock takes the electrons of the highest occupied active orbital.
+            Default is the frozen orbitals of the molecule.
+        frozen : list of int, optional
+            Keyword argument. Orbitals taken out of the active space, like ``core``, but
+            occupied as in Hartree-Fock: occupied ones stay doubly occupied, virtual ones
+            stay frozen but empty. If ``frozen`` or ``core`` is given, the active native
+            orbitals are chosen by their smallest overlap with the orbitals taken out. An
+            orbital given in both ``frozen`` and ``core`` is core.
         active : list of int, optional
-            Keyword argument. Active orbitals in the native orbital basis. Default is all
-            orbitals, or the ``N-len(core)`` orbitals with smallest overlap with ``core``
-            if ``core`` is given. For H, He, H, ``active=[0, 1, 2]`` selects the three
-            atomic 1s orbitals; with ``core=[0]`` and no ``active``, ``active=[0, 2]`` is
-            selected, since the He 1s orbital overlaps most with the lowest HF orbital.
+            Keyword argument. Active orbitals, given as indices in the active space of the
+            default native molecule (``use_native_orbitals()`` without ``frozen``, ``core``
+            and ``active``), so they can be picked from its ``print_basis_info`` or orbital
+            plots. Default is all of them, or the orbitals with smallest overlap with
+            ``frozen`` and ``core`` if given; with only ``active`` the orbitals taken out
+            are chosen among all orbitals and occupied as in Hartree-Fock. Without a frozen
+            core these are the indices of the full native basis: for H, He, H,
+            ``active=[0, 1, 2]`` selects the three atomic 1s orbitals; with ``core=[0]`` and
+            no ``active``, ``active=[0, 2]`` is selected, since the He 1s orbital overlaps
+            most with the lowest HF orbital.
+        unfreeze : list of int, optional
+            Keyword argument. Frozen orbitals of the molecule, given by their index in the
+            full orbital list, that join its active space before ``frozen``, ``core`` and
+            ``active`` are applied, so the active-space indices count them too. Default is
+            none.
         reference_orbitals : list of int, optional
             Keyword argument. Doubly occupied orbitals, ``N//2`` entries (N = total
             number of electrons). Sets the number of electrons in the active space.
@@ -2011,15 +2048,17 @@ class QuantumChemistryBase:
 
         # integrate with QubitEncoding at some point
         n_orbitals = self.n_orbitals
-        c, obt, tbt = self.get_integrals()
-        h = numpy.zeros(shape=[n_orbitals] * 2)
-        g = numpy.zeros(shape=[n_orbitals] * 2)
-        for p in range(n_orbitals):
-            h[p, p] += 2 * obt[p, p]
-            for q in range(n_orbitals):
-                h[p, q] += +tbt.elems[p, p, q, q]
-                if p != q:
-                    g[p, q] += 2 * tbt.elems[p, q, q, p] - tbt.elems[p, q, p, q]
+        # only J = (pp|qq) and K = (pq|qp) enter
+        if isinstance(self.integral_manager.two_body_integrals, CholeskyTensor):
+            c, obt, L = self.integral_manager.get_cholesky_integrals()
+            J, K = L.pair_integrals()
+        else:
+            c, obt, tbt = self.get_integrals()
+            J = numpy.einsum("pqqp -> pq", tbt.elems)
+            K = numpy.einsum("ppqq -> pq", tbt.elems)
+        h = numpy.diag(2 * numpy.diag(obt)) + K
+        g = 2 * J - K
+        numpy.fill_diagonal(g, 0.0)
 
         if "TAPEREDBINARY" in self.transformation.name.upper():
             return hcb_ham_tapered()
@@ -2070,6 +2109,24 @@ class QuantumChemistryBase:
             kwargs["ordering"] = kwargs["two_body_ordering"]
 
         return self.integral_manager.get_integrals(*args, **kwargs)
+
+    def get_cholesky_integrals(self, *args, **kwargs):
+        """Return the constant part, the one-body integrals and the two-body integrals as Cholesky vectors.
+
+        Like ``get_integrals``, but without building the four-index tensor; only for molecules
+        that store a ``CholeskyTensor`` (see ``cholesky_tolerance``).
+
+        Returns
+        -------
+        tuple
+            ``(c, h, L)``, see ``IntegralManager.get_cholesky_integrals``.
+
+        Examples
+        --------
+        >>> c, h1, L = mol.get_cholesky_integrals()
+        >>> J, K = L.pair_integrals()
+        """
+        return self.integral_manager.get_cholesky_integrals(*args, **kwargs)
 
     def compute_one_body_integrals(self):
         """Return the one-body integrals."""
@@ -3816,12 +3873,30 @@ class QuantumChemistryBase:
 
         # Build operator lists
         qops = []
+        sparse_hcb = use_hcb and evaluate and get_rdm2
         if spin_free and not use_hcb:
             qops += _build_1bdy_operators_spinfree() if get_rdm1 else []
             qops += _build_2bdy_operators_spinfree() if get_rdm2 else []
         elif use_hcb:
             qops += _build_1bdy_operators_hcb() if get_rdm1 else []
-            qops += _build_2bdy_operators_hcb() if get_rdm2 else []
+            if sparse_hcb:
+                # pair states: only <pp|rr>, <pq|pq> and <pq|qp> are non-zero, ~3 n**2 / 2
+                # operators instead of n**4 / 4 (mostly zero) ones
+                n = n_MOs
+                idx2 = numpy.array(
+                    [(p, p, r, r) for p in range(n) for r in range(p + 1)]
+                    + [(p, q, p, q) for p in range(n) for q in range(p)]
+                    + [(p, q, q, p) for p in range(n) for q in range(p)]
+                )
+                scale = 1 if self.transformation.up_then_down else 2
+                qops += [
+                    _get_hcb_op(
+                        ((scale * p, 1), (scale * q, 1), (scale * r, 0), (scale * s, 0))
+                    )
+                    for p, q, r, s in idx2
+                ]
+            else:
+                qops += _build_2bdy_operators_hcb() if get_rdm2 else []
         else:
             if use_hcb:
                 raise TequilaException(
@@ -3888,7 +3963,14 @@ class QuantumChemistryBase:
         evals_1, evals_2 = evals[:len_1], evals[len_1:]
         # Build matrices using the expectation values
         self._rdm1 = _assemble_rdm1(evals_1, rdm1=rdm1) if get_rdm1 else self._rdm1
-        if spin_free or use_hcb:
+        if sparse_hcb:
+            self._rdm2 = numpy.zeros([n_MOs] * 4)
+            e = numpy.asarray(evals_2, dtype=float)
+            p, q, r, s = idx2.T
+            # symmetries pqrs = rspq = qpsr = srqp
+            for i in ((p, q, r, s), (r, s, p, q), (q, p, s, r), (s, r, q, p)):
+                self._rdm2[i] = e
+        elif spin_free or use_hcb:
             self._rdm2 = (
                 _assemble_rdm2_spinfree(evals_2, rdm2=rdm2) if get_rdm2 else self._rdm2
             )

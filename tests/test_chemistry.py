@@ -15,6 +15,7 @@ import sunrise as sun
 import sunrise.molecules.qubit_base as qc
 import sunrise.molecules.qubit_base.chemistry_tools
 import sunrise.molecules.qubit_base.qc_base as qcb
+from sunrise.molecules.qubit_base.chemistry_tools import CholeskyTensor
 
 HAS_PYSCF = "pyscf" in qc.INSTALLED_QCHEMISTRY_BACKENDS
 HAS_PSI4 = "psi4" in qc.INSTALLED_QCHEMISTRY_BACKENDS
@@ -1262,6 +1263,80 @@ def test_native_active_space(system, core):
     assert numpy.allclose(eival, eival1)
 
 
+@pytest.mark.skipif(
+    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
+)
+def test_native_active_space_frozen_core():
+    # frozen, core and active are indices in the active space: no frozen_core=False molecule needed
+    geometry = "H 0.0 0.0 0.0\nBe 0.0 0.0 1.3\nH 0.0 0.0 2.6"
+    fc = sun.Molecule(geometry=geometry, units="angstrom", basis_set="sto-3g")
+    full = sun.Molecule(
+        geometry=geometry, units="angstrom", basis_set="sto-3g", frozen_core=False
+    )
+    im = fc.integral_manager
+    act_tot = [o.idx_total for o in im.orbitals if o.idx is not None]
+    assert act_tot == [1, 2, 3, 4, 5, 6]
+    default = sun.orbital_transformations.get_active(
+        im.orbital_coefficients,
+        sun.orbital_transformations.loewdin.get_native_coefficients(im),
+        im.overlap_integrals,
+        act_tot,
+    )
+    pairs = [
+        (fc.use_native_orbitals(core=[1]), full.use_native_orbitals(core=[0, 2])),
+        (
+            fc.use_native_orbitals(active=[0, 1, 2, 3, 4]),
+            full.use_native_orbitals(active=default[:5]),
+        ),
+        # unfreeze shrinks the frozen core
+        (fc.use_native_orbitals(unfreeze=[0]), full.use_native_orbitals()),
+        (
+            fc.use_native_orbitals(unfreeze=[0], core=[0, 2]),
+            full.use_native_orbitals(core=[0, 2]),
+        ),
+    ]
+    for new, old in pairs:
+        assert numpy.allclose(
+            new.integral_manager.orbital_coefficients,
+            old.integral_manager.orbital_coefficients,
+        )
+        assert numpy.isclose(new.compute_energy("fci"), old.compute_energy("fci"))
+    # orbital 3 of the active space (4 in total) is virtual in Hartree-Fock:
+    # frozen keeps it empty, core keeps it doubly occupied and takes two active electrons
+    empty = fc.use_native_orbitals(frozen=[3])
+    occupied = fc.use_native_orbitals(core=[3])
+    for mol in (empty, occupied):
+        frozen = [o.idx_total for o in mol.integral_manager.orbitals if o.idx is None]
+        assert frozen == [0, 4]
+    assert empty.n_electrons == 4
+    assert occupied.n_electrons == 2
+    assert 4 in [o.idx_total for o in occupied.integral_manager.reference_orbitals]
+    # indices in any order and repeated; an orbital in both frozen and core is core
+    same = [
+        (
+            fc.use_native_orbitals(frozen=[3, 1, 3]),
+            fc.use_native_orbitals(frozen=[1, 3]),
+        ),
+        (fc.use_native_orbitals(core=[3, 1, 1]), fc.use_native_orbitals(core=[1, 3])),
+        (
+            fc.use_native_orbitals(frozen=[1, 3], core=[3]),
+            fc.use_native_orbitals(frozen=[1], core=[3]),
+        ),
+        (
+            fc.use_native_orbitals(active=[4, 0, 2, 1, 3, 0]),
+            fc.use_native_orbitals(active=[0, 1, 2, 3, 4]),
+        ),
+    ]
+    for new, old in same:
+        assert numpy.allclose(
+            new.integral_manager.orbital_coefficients,
+            old.integral_manager.orbital_coefficients,
+        )
+        assert [o.idx_total for o in new.integral_manager.reference_orbitals] == [
+            o.idx_total for o in old.integral_manager.reference_orbitals
+        ]
+
+
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
 def test_crosscheck_mp2():
@@ -1782,10 +1857,11 @@ def test_hao_molecule_edges_pyscf():
     hao, edges = sun.CLPO.generate_HAO_molecule_edges(mol)
     assert edges == [(0, 2), (1, 3)]
     ref = sun.CLPO.generate_HAO_molecule(mol)
-    assert numpy.allclose(
-        hao.integral_manager.orbital_coefficients,
-        ref.integral_manager.orbital_coefficients,
-    )
+    # same orbitals up to order and sign: the two Be hybrids are equivalent, and two HF runs
+    # (multithreaded BLAS) can swap them, so each orbital must match one of the other set
+    c, c_ref = (m.integral_manager.orbital_coefficients for m in (hao, ref))
+    overlap = abs(c.T @ mol.integral_manager.overlap_integrals @ c_ref)
+    assert numpy.allclose(overlap.max(axis=1), 1.0, atol=1.0e-4)
     _, edges = mol.use_HAO_orbitals_and_edges()
     assert edges == [(0, 2), (1, 3)]
 
@@ -2166,3 +2242,76 @@ def test_nbody_tensor_getitem_setitem():
     g[1] = 0.0
     assert numpy.allclose(g.elems[1], 0.0)
     assert numpy.allclose(g.elems[0, 1, 2, 3], 5.0)
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in qc.INSTALLED_QCHEMISTRY_BACKENDS if b != "madness"]
+)
+def test_cholesky_integrals(backend, tmp_path, monkeypatch):
+    geometry = "O 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59"
+    kwargs = {
+        "geometry": geometry,
+        "basis_set": "6-31g",
+        "active_orbitals": [1, 2, 3, 4, 5, 6],
+    }
+    if backend == "base":
+        # dense integrals given directly are decomposed
+        skip_if_not_installed("pyscf")
+        c, h, g = sun.Molecule(**kwargs, backend="pyscf").get_integrals(
+            ignore_active_space=True
+        )
+        kwargs.update(one_body_integrals=h, two_body_integrals=g, nuclear_repulsion=c)
+    skip_if_not_installed(backend)
+    exact = sun.Molecule(**kwargs, backend=backend)
+    mol = sun.Molecule(**kwargs, backend=backend, cholesky_tolerance=1e-8)
+    # Cholesky vectors are stored, not the four-index tensor
+    L = mol.integral_manager.two_body_integrals
+    assert isinstance(L, CholeskyTensor)
+    assert L.tolerance == 1e-8
+    assert numpy.allclose(
+        L.to_dense().elems, exact.integral_manager.two_body_integrals.elems, atol=1e-6
+    )
+    c, h, g = mol.get_integrals()
+    c0, h0, g0 = exact.get_integrals()
+    assert numpy.isclose(c, c0, atol=1e-6)
+    assert numpy.allclose(h, h0, atol=1e-6)
+    assert numpy.allclose(g.elems, g0.elems, atol=1e-6)
+    # same integrals without the four-index tensor
+    c1, h1, L = mol.get_cholesky_integrals()
+    assert numpy.isclose(c1, c)
+    assert numpy.allclose(h1, h)
+    g = mol.get_integrals(ordering="chem")[2].elems
+    assert numpy.allclose(L.to_dense().elems, g)
+    J, K = L.pair_integrals()
+    assert numpy.allclose(J, numpy.einsum("ppqq -> pq", g))
+    assert numpy.allclose(K, numpy.einsum("pqqp -> pq", g))
+    H = mol.make_hardcore_boson_hamiltonian() - exact.make_hardcore_boson_hamiltonian()
+    assert all(abs(x) < 1e-6 for x in H.simplify(0.0).values())
+    if backend == "pyscf":
+        for method in ["hf", "mp2", "cisd", "ccsd"]:
+            assert numpy.isclose(
+                mol.compute_energy(method), exact.compute_energy(method), atol=1e-6
+            )
+    loaded = save_and_load(mol, tmp_path, monkeypatch)
+    assert numpy.allclose(loaded.get_integrals(ordering="chem")[2].elems, g)
+    assert loaded.integral_manager.two_body_integrals.tolerance == 1e-8
+
+
+@pytest.mark.parametrize("backend", ["pyscf", "psi4"])
+def test_cholesky_automatic(backend, monkeypatch):
+    skip_if_not_installed(backend)
+    kwargs = {
+        "geometry": "H 0 0 0\nH 0 0 0.74",
+        "basis_set": "sto-3g",
+        "backend": backend,
+    }
+    # small molecules keep the exact integrals
+    small = sun.Molecule(**kwargs).integral_manager.two_body_integrals
+    assert not isinstance(small, CholeskyTensor)
+    # above the threshold the Cholesky vectors are stored, unless switched off
+    monkeypatch.setattr(CholeskyTensor, "auto_bytes", 0.0)
+    with pytest.warns(tq.TequilaWarning, match="Cholesky"):
+        mol = sun.Molecule(**kwargs)
+    assert isinstance(mol.integral_manager.two_body_integrals, CholeskyTensor)
+    exact = sun.Molecule(**kwargs, cholesky_tolerance=False)
+    assert not isinstance(exact.integral_manager.two_body_integrals, CholeskyTensor)

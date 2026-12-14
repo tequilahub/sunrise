@@ -7,11 +7,11 @@ arbitrary operator, and is the engine behind ``TCCBraket``.
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from copy import deepcopy
 from functools import partial
 from numbers import Number
 from time import time
-from typing import Callable
 
 import numpy as np
 import pandas as pd

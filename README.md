@@ -49,6 +49,9 @@ pip install -e .
 
 `sun.show_available_modules()` lists the installed ones.
 
+Noisy and device simulations are optional too: they need a tequila qubit simulator with noise, e.g.
+`pip install qiskit-aer`, see [expval](src/sunrise/expval).
+
 ## MEAO orbitals
 `use_MEAO_orbitals` needs the [MEAO](https://github.com/schilling-group/MEAO) package, which is not installed with sunrise:
 ```bash
@@ -114,4 +117,4 @@ make html SPHINXOPTS="-W --keep-going"
 and open `docs/_build/html/index.html`. The options are the ones CI uses: any warning, for instance a broken docstring, fails the build.
 
 # License
-This project is licensed under the [MIT License](LICENSE). JANPA, used for the CLPO orbitals, comes with [janpa-py](https://github.com/davibinco/janpa-py), which lists its own citation requirements.
+This project is licensed under the [MIT License](LICENSE). JANPA, used for the CLPO orbitals, comes with [janpa-py](https://github.com/tequilahub/janpa-py), which lists its own citation requirements.

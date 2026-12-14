@@ -36,10 +36,10 @@ jobs:
           python-version: '3.12'
       - name: Install LaTeX for the formulas (imgmath)
         run: sudo apt-get update && sudo apt-get install -y texlive-latex-base texlive-latex-extra dvisvgm
-      - name: Install the dependencies (sunrise itself is imported from each checkout, see docs/conf.py)
+      - name: Install sunrise and its dependencies (the docs still import sunrise from each checkout, see docs/conf.py)
         run: |
           python -m pip install --upgrade pip
-          pip install -r ../devel/requirements.txt "sphinx>=9,<10" furo "myst-parser>=5,<6"
+          pip install ../devel "sphinx>=9,<10" furo "myst-parser>=5,<6"
           # the TCC backend subclasses tencirchem, which cannot be mocked (psi4, fqe, ffsim and MEAO are)
           pip install git+https://github.com/davibinco/TenCirChem-NG.git
       - name: Build the devel documentation

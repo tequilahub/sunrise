@@ -1,6 +1,7 @@
 from math import pi
 
 import tequila as tq
+from openfermion import FermionOperator
 
 import sunrise as sun
 
@@ -24,6 +25,14 @@ circuit += sun.gates.FermionicExcitation(
 circuit += sun.gates.UR(0, 1, variables="c")  # Orbital Rotator
 circuit += sun.gates.UC(1, 3, variables="d")  # Pair Correlator
 
+# Fermionic SWAPs (crossed spin triangles) and a gate with a custom generator (a box labelled F)
+circuit += sun.gates.FSwap(0, 2)  # up spins of orbitals 0 and 1
+circuit += sun.gates.PairFSwap(2, 3)  # orbitals 2 and 3, both spins
+hopping = FermionOperator("1^ 3") + FermionOperator(
+    "3^ 1"
+)  # down spins of orbitals 0 and 1
+circuit += sun.gates.GenericFermionicOperation(hopping, variables="e")
+
 # Raw Tequila Gate
 circuit += tq.gates.Y([0, 3])
 
@@ -39,7 +48,7 @@ circuit.export_to("basic_hybrid_spatial.pdf", show_spatial_orbitals=True, select
 circuit.export_to("basic_symbolic.pdf", style={"parametrized": "blue"})
 
 # Map variables to numeric values and plot with a color range
-variables = {"a": 0, "b": pi / 4, "c": pi / 2, "d": pi}
+variables = {"a": 0, "b": pi / 4, "c": pi / 2, "d": pi, "e": 3 * pi / 4}
 numeric_circuit = circuit.map_variables(variables)
 numeric_circuit.export_to(
     "basic_numeric.pdf", style={"color_range": ["#00FF6A", "red"]}

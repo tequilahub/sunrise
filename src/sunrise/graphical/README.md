@@ -3,6 +3,7 @@
 Draws tequila and sunrise circuits as publication-quality figures using [qpic](https://github.com/qpic/qpic) (LaTeX/TikZ under the hood).
 
 - `draw(circuit, ...)` – render a circuit; it can show it in **spin** or **spatial-orbital** view, with symbolic or numeric angles, and group gates into named blocks.
+- Each fermionic gate has its own symbol: triangles for the spins of excitations, hexagons for pairs, circles for `UR`, squares for `Phase`, crossed spin triangles for `FSwap` and a box labelled $\mathcal{F}$ for `GenericFermionicOperation` (a box labelled G is a gate that is not fermionic).
 - `qpic_to_pdf`, `qpic_to_png` – convert an existing `.qpic` file, with `qpic_visualization.qpic_to_matplotlib` as fallback when qpic is missing.
 
 <p align="center"><img src="../fermionic_operations/example_circuit.png" width="320" alt="SPA circuit"/></p>

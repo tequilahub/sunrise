@@ -4,11 +4,10 @@
 set -ex
 if [ -n "$1" ]; then source "$1/etc/profile.d/conda.sh"; else eval "$(conda shell.bash hook)"; fi
 conda env remove -y -n sunrise-bench || true
-conda create -y -n sunrise-bench python=3.11
+conda create -y -n sunrise-bench python=3.12
 conda activate sunrise-bench
 cd "$(dirname "$0")/../.."
 python -m pip install --upgrade pip
-pip install -r requirements.txt
 pip install fqe --no-deps
 pip install git+https://github.com/davibinco/TenCirChem-NG.git
 pip install ffsim

@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import sys
+import math
 from copy import deepcopy
 
 import networkx as nx
 import tequila as tq
-
-sys.setrecursionlimit(10000)
 
 
 def make_decomposed_clusters(
@@ -130,6 +128,12 @@ def decompose(
     tq.QTensor
         One-dimensional tensor with one factorized objective per Hamiltonian.
 
+    Notes
+    -----
+    Each cluster is a single expectation value that returns all its local Pauli strings
+    at once, so analytic gradients (``tq.grad``) are not available. Minimize with
+    finite differences, e.g. ``gradient="2-point"``.
+
     Examples
     --------
     >>> from sunrise.valence_bond.fastspa import decompose
@@ -149,20 +153,25 @@ def decompose(
 
     clusters = make_decomposed_clusters(U, grouping)
     circuits = make_decomposed_circuits(U, clusters=clusters)
+    circuit_qubits = [set(u.qubits) for u in circuits]
     qubits_in_clusters = set()
     for c in clusters:
         for q in c:
             qubits_in_clusters.add(q)
     for k, Ha in enumerate(HH):
         paulis = Ha.paulistrings
-        total_expval = 0.0
+        constant = 0.0
+        # local Pauli strings of each cluster: str -> (position, PauliString)
+        local = [{} for _ in circuits]
+        # each term is (c_k, [(cluster, position of P_k,i), ...])
+        terms = []
         if not len(paulis):
             continue
 
         for ps in paulis:
             # constant part of Ha
             if len(ps.qubits) == 0:
-                total_expval += float(ps.coeff.real)
+                constant += float(ps.coeff.real)
                 continue
 
             # check if any ps.qubits are not inside clusters
@@ -174,31 +183,50 @@ def decompose(
             if any(ps[q] != "Z" for q in unused_qubits):
                 continue
 
-            Pk_expval = float(ps.coeff.real)
-
-            # split ps across circuit clusters and multiply local expectation values
+            # split ps across circuit clusters
             #    <P_k>_U --> c_k <P_k,0>_U0 * <P_k,1>_U1 * <P_k,2>_U2 ...
-            for i, u in enumerate(circuits):
-                Pki = {q: ps[q] for q in ps.qubits if q in u.qubits}
+            factors = []
+            for i, u_qubits in enumerate(circuit_qubits):
+                Pki = {q: ps[q] for q in ps.qubits if q in u_qubits}
 
                 if len(Pki) == 0:
                     continue
 
-                # create a specific key for this local ps on this sub-circuit
-                # and use it to avoid double evaluations
+                # identical local strings on a cluster are evaluated only once
                 Pki = tq.PauliString(Pki)
-                key = (str(Pki), i)
+                key = str(Pki)
+                if key not in local[i]:
+                    local[i][key] = (len(local[i]), Pki)
+                factors.append((i, local[i][key][0]))
+            terms.append((float(ps.coeff.real), factors))
 
-                if key in all_expvals:
-                    Pki_expval = all_expvals[key]
-                else:
-                    Hi = tq.QubitHamiltonian.from_paulistrings(Pki)
-                    Pki_expval = tq.ExpectationValue(H=Hi, U=u)
-                    all_expvals[key] = Pki_expval
+        # one expectation value per cluster returning all its local strings at once:
+        # the cluster circuit is stored and simulated once instead of once per string
+        args = []
+        position = {}
+        for i, u in enumerate(circuits):
+            if not local[i]:
+                continue
+            key = (i, tuple(local[i]))
+            if key not in all_expvals:
+                Hi = [
+                    tq.QubitHamiltonian.from_paulistrings(p)
+                    for _, p in local[i].values()
+                ]
+                all_expvals[key] = tq.ExpectationValue(H=Hi, U=u, shape=[len(Hi)]).args[
+                    0
+                ]
+            position[i] = len(args)
+            args.append(all_expvals[key])
+        terms = [(c, [(position[i], j) for i, j in f]) for c, f in terms]
 
-                Pk_expval *= Pki_expval
+        # a single flat transformation instead of one nested Objective per sum and product,
+        # which needed a large recursion limit and copied all arguments at each step
+        #    <H>_U --> c_0 + \sum_k c_k <P_k>_U
+        def energy(*values, constant=constant, terms=terms):
+            return constant + sum(
+                c * math.prod((values[i][j] for i, j in f), start=1.0) for c, f in terms
+            )
 
-            # <H>_U --> c_0 + \sum_k <P_k>_U
-            total_expval += Pk_expval
-        X[k] = total_expval
+        X[k] = tq.Objective(args=args, transformation=energy)
     return X

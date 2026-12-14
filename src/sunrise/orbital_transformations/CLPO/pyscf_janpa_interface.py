@@ -215,7 +215,7 @@ def generate_CLPO_molecule_edges_pyscf(
         ``pyscf_object`` (a PySCF mean-field object) or the three of ``mo_coeff``, ``mo_occ``
         and ``mo_energy`` replace the internal PySCF Hartree-Fock run. The result is then
         the responsibility of the user, JANPA only considers HF or MP2 references.
-        With ``use_active``, ``core`` and ``active`` (orbital indices in the full space) are passed
+        With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
     Returns
@@ -391,7 +391,7 @@ def generate_HAO_molecule_pyscf(
         ``pyscf_object`` (a PySCF mean-field object) or the three of ``mo_coeff``, ``mo_occ``
         and ``mo_energy`` replace the internal PySCF Hartree-Fock run. The result is then
         the responsibility of the user, JANPA only considers HF or MP2 references.
-        With ``use_active``, ``core`` and ``active`` (orbital indices in the full space) are passed
+        With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
     Returns
@@ -574,7 +574,7 @@ def generate_CLPO_molecule_pyscf(
         ``pyscf_object`` (a PySCF mean-field object) or the three of ``mo_coeff``, ``mo_occ``
         and ``mo_energy`` replace the internal PySCF Hartree-Fock run. The result is then
         the responsibility of the user, JANPA only considers HF or MP2 references.
-        With ``use_active``, ``core`` and ``active`` (orbital indices in the full space) are passed
+        With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
         on to the orbital transformation, see ``sunrise.orbital_transformations.transform``.
 
     Returns
