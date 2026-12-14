@@ -9,16 +9,18 @@ class BraKetQulacs:
     Speedup of underlying simulation
     Limitations: Only Qulacs can be backend, not differentiable at the moment
     """
-    def __init__(self, bra,ket,H):
+
+    def __init__(self, bra, ket, H):
         # translate tq -> qulacs
-        E1 = tq.compile(tq.ExpectationValue(U=bra,H=H), backend="qulacs")
-        E2 = tq.compile(tq.ExpectationValue(U=ket,H=H), backend="qulacs")
+        E1 = tq.compile(tq.ExpectationValue(U=bra, H=H), backend="qulacs")
+        E2 = tq.compile(tq.ExpectationValue(U=ket, H=H), backend="qulacs")
         # extract qulacs structures
         self.bra = E1.get_expectationvalues()[0]._U
         self.ket = E2.get_expectationvalues()[0]._U
         self.H = E1.get_expectationvalues()[0]._H[0]
         self.n_qubits = ket.n_qubits
         self.is_overlap = H.n_qubits == 0
+
     def __call__(self, variables, *args, **kwargs):
         # call qulacs structures
         # similar as tequila would, but exploits storing wavefunctions
@@ -35,7 +37,7 @@ class BraKetQulacs:
         else:
             result = self.H.get_transition_amplitude(state_bra, state_ket)
 
-        result=result.real
+        result = result.real
         return result
 
 
@@ -115,6 +117,7 @@ def _block(model, edges, theta, m, n):
 #  generalised eigenproblem and the one-edge minimiser
 # ==========================================================================
 
+
 def _gem(Hm, Sm, s_thresh=1e-8):
     """Lowest root of Hc = lambda Sc by canonical orthogonalisation.
 
@@ -137,8 +140,8 @@ def _solve_edge(A, b, s, cg, K, L, grid, u):
 
     on a grid, then one parabolic step for the precision.
     """
-    num = cg ** 2 * np.einsum("an,ab,bn->n", u, A, u) + 2.0 * cg * (b @ u) + K
-    den = cg ** 2 + 2.0 * cg * (s @ u) + L
+    num = cg**2 * np.einsum("an,ab,bn->n", u, A, u) + 2.0 * cg * (b @ u) + K
+    den = cg**2 + 2.0 * cg * (s @ u) + L
     ok = den > 1e-10
     if not ok.any():
         return None
@@ -148,8 +151,13 @@ def _solve_edge(A, b, s, cg, K, L, grid, u):
         y0, y1, y2 = E[k - 1], E[k], E[k + 1]
         curv = y0 - 2.0 * y1 + y2
         if abs(curv) > 1e-14:
-            return float(np.clip(grid[k] + 0.5 * (y0 - y2) / curv
-                                 * (grid[1] - grid[0]), -np.pi, np.pi))
+            return float(
+                np.clip(
+                    grid[k] + 0.5 * (y0 - y2) / curv * (grid[1] - grid[0]),
+                    -np.pi,
+                    np.pi,
+                )
+            )
     return float(grid[k])
 
 
@@ -157,8 +165,17 @@ def _solve_edge(A, b, s, cg, K, L, grid, u):
 #  the solver
 # ==========================================================================
 
-def solve_mcvb(mol, graphs, iterations=20, sweeps=2, n_grid=2001,
-               tol=1e-10, c_min=1e-3, verbose=True):
+
+def solve_mcvb(
+    mol,
+    graphs,
+    iterations=20,
+    sweeps=2,
+    n_grid=2001,
+    tol=1e-10,
+    c_min=1e-3,
+    verbose=True,
+):
     """Returns (variables, energy, coeffs)."""
     n = mol.n_orbitals
     H = mol.make_hamiltonian()
@@ -189,23 +206,35 @@ def solve_mcvb(mol, graphs, iterations=20, sweeps=2, n_grid=2001,
         for k, param_key in enumerate(U.make_parameter_map()):
             var_dict[param_key] = vars[k]
 
-        opt = tq.quantumchemistry.optimize_orbitals(mol, circuit=U.map_variables(var_dict), use_hcb=True,
-                                                    initial_guess=fixed, silent=True)
-        vars = spa_angles_for_graph(mol.transform_orbitals(opt.mo_coeff), g, sweeps=sweeps)
+        opt = tq.quantumchemistry.optimize_orbitals(
+            mol,
+            circuit=U.map_variables(var_dict),
+            use_hcb=True,
+            initial_guess=fixed,
+            silent=True,
+        )
+        vars = spa_angles_for_graph(
+            mol.transform_orbitals(opt.mo_coeff), g, sweeps=sweeps
+        )
 
         var_dict = {}
         for k, param_key in enumerate(U.make_parameter_map()):
             var_dict[param_key] = vars[k]
 
-        opt = tq.quantumchemistry.optimize_orbitals(mol, circuit=U.map_variables(var_dict), use_hcb=True,
-                                                    initial_guess=opt.mo_coeff, silent=True)
+        opt = tq.quantumchemistry.optimize_orbitals(
+            mol,
+            circuit=U.map_variables(var_dict),
+            use_hcb=True,
+            initial_guess=opt.mo_coeff,
+            silent=True,
+        )
 
         M = np.asarray(opt.mo_coeff, dtype=float)
 
-
-        circuits.append(mol.make_ansatz(name="SPA", edges=g, label=f"G{i}")
-                        + mol.get_givens_circuit(unitary=M))
-
+        circuits.append(
+            mol.make_ansatz(name="SPA", edges=g, label=f"G{i}")
+            + mol.get_givens_circuit(unitary=M)
+        )
 
         # Note here we read the SPA vars out twice. first with the assumptions that orbitals are rotated by pi/2 and then with the optimized orbitals
         # Such that the approximation is more accurate...
@@ -223,14 +252,19 @@ def solve_mcvb(mol, graphs, iterations=20, sweeps=2, n_grid=2001,
             print(f"G{i} {g}   orbital-opt E = {opt.energy:+.10f}")
 
     # ---- cross terms only: the diagonal comes from the O(n^2) model --------
-    braH = {(a, b): BraKetQulacs(circuits[a], circuits[b], H)
-            for a in range(n_g) for b in range(a + 1, n_g)}
-    braS = {(a, b): BraKetQulacs(circuits[a], circuits[b], tq.paulis.I())
-            for a in range(n_g) for b in range(a + 1, n_g)}
+    braH = {
+        (a, b): BraKetQulacs(circuits[a], circuits[b], H)
+        for a in range(n_g)
+        for b in range(a + 1, n_g)
+    }
+    braS = {
+        (a, b): BraKetQulacs(circuits[a], circuits[b], tq.paulis.I())
+        for a in range(n_g)
+        for b in range(a + 1, n_g)
+    }
 
     def assemble(v):
-        Hm = np.diag([_energy(models[g], graphs[g], thetas[g], n)
-                      for g in range(n_g)])
+        Hm = np.diag([_energy(models[g], graphs[g], thetas[g], n) for g in range(n_g)])
         Sm = np.eye(n_g)
         for a in range(n_g):
             for b in range(a + 1, n_g):
@@ -253,7 +287,7 @@ def solve_mcvb(mol, graphs, iterations=20, sweeps=2, n_grid=2001,
 
         for g in range(n_g):
             cg = coeffs[g]
-            if abs(cg) < c_min:                  # flat direction
+            if abs(cg) < c_min:  # flat direction
                 continue
             others = [h for h in range(n_g) if h != g]
             cc = coeffs[others]
@@ -276,19 +310,20 @@ def solve_mcvb(mol, graphs, iterations=20, sweeps=2, n_grid=2001,
                     thetas[g][m] = th
                     variables[keys[g][m]] = th
 
-            Hm, Sm = assemble(variables)         # Gauss-Seidel across graphs
+            Hm, Sm = assemble(variables)  # Gauss-Seidel across graphs
             energy, coeffs = _gem(Hm, Sm)
 
         if energy < best[1]:
             best = (dict(variables), energy, coeffs.copy())
         if verbose:
-            print(f"iter {it:3d}   E = {energy:+.10f}   dE = {abs(energy - previous):.2e}   c = {np.round(coeffs, 4)}")
+            print(
+                f"iter {it:3d}   E = {energy:+.10f}   dE = {abs(energy - previous):.2e}   c = {np.round(coeffs, 4)}"
+            )
         if abs(energy - previous) < tol:
             break
 
     variables, energy, coeffs = best
-    variables = {k: float((v + np.pi) % (2 * np.pi) - np.pi)
-                 for k, v in variables.items()}
+    variables = {
+        k: float((v + np.pi) % (2 * np.pi) - np.pi) for k, v in variables.items()
+    }
     return variables, energy, coeffs
-
-
