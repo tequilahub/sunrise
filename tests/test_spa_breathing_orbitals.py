@@ -60,3 +60,21 @@ def test_spa_breathing_orbitals_edges():
     mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g")
     with pytest.raises(ValueError):
         sun.spa_breathing_orbitals(mol, [(0, 1), (0,)])  # 4 electrons on 2
+
+
+def test_spa_breathing_orbitals_cholesky():
+    # stored Cholesky vectors (used for large molecules) give the result of the exact integrals
+    geom = "O 0.00000 0.00000 0.11779\nH 0.00000 0.75545 -0.47116\nH 0.00000 -0.75545 -0.47116"
+    res = []
+    for tolerance in [False, 1e-10]:
+        mol = sun.Molecule(
+            geometry=geom,
+            basis_set="6-31g",
+            backend="pyscf",
+            units="a",
+            cholesky_tolerance=tolerance,
+        )
+        mol, edges = sun.CLPO.generate_CLPO_molecule_edges(mol)
+        res.append(sun.spa_breathing_orbitals(mol, edges))
+    assert isclose(res[0].energy_start, res[1].energy_start, atol=1e-7)
+    assert isclose(res[0].energy, res[1].energy, atol=1e-6)

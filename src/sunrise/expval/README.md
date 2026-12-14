@@ -23,7 +23,7 @@ Everything needed to evaluate $\langle\psi|H|\psi\rangle$ (and overlaps $\langle
 - `optimize_orbitals` – orbital optimization around a fixed circuit, a cheap way to boost compact ansätze such as SPA ([Mizukami et al., PRR 2020](https://doi.org/10.1103/PhysRevResearch.2.033421)).
 - `spa_breathing_orbitals` – SPA energy of one structure (CLPO edges) with read-out angles and breathing orbitals:
   no circuit is simulated, the pair angles and orbital rotations follow from integrals alone, so molecules with
-  hundreds of orbitals are feasible (Cholesky vectors, PySCF above 60 orbitals). `res.molecule` and `res.variables`
+  hundreds of orbitals are feasible (with the Cholesky vectors `sun.Molecule` stores for large molecules). `res.molecule` and `res.variables`
   give the SPA circuit of the result. See the [example](../../../examples/spa_breathing_orbitals/cyclohexane.py).
 - noise and devices (optional) – `noise` and `device` (with `samples`) run on the `tequila` backend with a tequila
   qubit simulator. Install `pip install qiskit-aer` (recommended, picked first); `cirq` (`cirq-core cirq-google`),

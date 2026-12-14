@@ -21,7 +21,9 @@ pair curvatures), which helps when several rotations have to move together.
 
 The two-electron integrals are kept as Cholesky vectors,
 :math:`(pq|rs) = \sum_L B_{Lpq} B_{Lrs}`, rotated in every step in :math:`O(N_L N^3)`
-without a four-index transformation. Molecules with more than 60 orbitals need PySCF.
+without a four-index transformation. Large molecules come with Cholesky vectors from
+``sun.Molecule`` (automatic above 2 GB of integrals, or ``cholesky_tolerance``), which are
+used directly; no four-index tensor is built then.
 
 Examples
 --------
@@ -38,6 +40,8 @@ from dataclasses import dataclass, field
 
 import numpy as np
 from scipy.linalg import expm
+
+from sunrise.molecules.qubit_base.chemistry_tools import CholeskyTensor
 
 
 class Structure:
@@ -97,6 +101,9 @@ def cholesky(M, tol):
     return L[:k].copy()
 
 
+_BLOCK = 256  # Cholesky vectors per block: bounds the temporary arrays to a block
+
+
 class Integrals:
     """Integrals in the start orbitals.
 
@@ -149,11 +156,16 @@ class Integrals:
     def from_tequila(cls, mol, tol=1e-8, source="auto"):
         """Build from a molecule, in its current active orbitals.
 
-        ``source`` is ``"tensor"`` for the integrals of the molecule (memory :math:`N^4`), ``"pyscf"``
-        to recompute them with PySCF from geometry and basis (large molecules), or ``"auto"`` for
-        ``"tensor"`` up to 60 orbitals and ``"pyscf"`` above.
+        ``source`` is ``"auto"`` for the Cholesky vectors the molecule stores (large molecules, see
+        ``cholesky_tolerance`` of ``sun.Molecule``; ``tol`` is not used) or else its integrals,
+        ``"tensor"`` for its integrals (memory :math:`N^4`), or ``"pyscf"`` to recompute them with
+        PySCF from geometry and basis.
         """
-        if source == "tensor" or (source == "auto" and mol.n_orbitals <= 60):
+        im = mol.integral_manager
+        if source == "auto" and isinstance(im.two_body_integrals, CholeskyTensor):
+            c, h, L = im.get_cholesky_integrals()
+            return cls(c, h, L.vectors)
+        if source in ("auto", "tensor"):
             c, h, g = mol.get_integrals(ordering="mulliken")
             return cls.from_tensor(c, h, getattr(g, "elems", g), tol)
         from pyscf import gto
@@ -166,7 +178,6 @@ class Integrals:
             unit="angstrom",
             verbose=0,
         )
-        im = mol.integral_manager
         C = np.asarray(im.orbital_coefficients, float)
         act, core = (
             list(im.active_space.active_orbitals),
@@ -176,9 +187,11 @@ class Integrals:
 
     def in_orbitals(self, U):
         """Return the integrals rotated to the orbitals ``U`` (columns)."""
-        n = self.n
-        T = (self.B.reshape(-1, n) @ U).reshape(-1, n, n)
-        Bp = (U.T @ T.transpose(1, 0, 2).reshape(n, -1)).reshape(n, -1, n)
+        Bp = np.empty((self.n, len(self.B), self.n))
+        for c in range(0, len(self.B), _BLOCK):
+            Bp[:, c : c + _BLOCK] = (U.T @ self.B[c : c + _BLOCK] @ U).transpose(
+                1, 0, 2
+            )
         return Rotated(self.const, U.T @ self.h @ U, Bp)
 
 
@@ -201,10 +214,17 @@ class Rotated:
 
     def exchange(self, v):
         """Return ``sum_r v_r (pr|rq)``."""
-        return (self.Bp * v).reshape(self.n, -1) @ self.Bp.reshape(self.n, -1).T
+        X = np.zeros((self.n, self.n))
+        for c in range(0, self.Bp.shape[1], _BLOCK):
+            b = self.Bp[:, c : c + _BLOCK]
+            X += (b * v).reshape(self.n, -1) @ b.reshape(self.n, -1).T
+        return X
 
     def _column(self, rows, V):
-        return np.matmul(V.T[:, None, :], self.Bp[rows])[:, 0, :].T
+        rows = np.arange(self.n)[
+            rows
+        ]  # Bp[r] one at a time: Bp[rows] would copy all vectors
+        return np.array([V[:, k] @ self.Bp[r] for k, r in enumerate(rows)]).T
 
     def column_coulomb(self, idx):
         """Return ``(pq|rr)`` with ``r = idx[q]``, zero where ``idx[q] < 0``."""
@@ -529,6 +549,7 @@ def spa_breathing_orbitals(
         mol=None if isinstance(mol, Integrals) else mol,
     )
     p, q, G, H = pair_slopes(I, st, theta)
+    del I  # G and H hold all a step needs: one set of rotated vectors at a time
     t, fails, k, retry, S, Y = 1.0, 0, 0, False, [], []
     if verbose:
         print(
@@ -554,8 +575,8 @@ def spa_breathing_orbitals(
         res.history.append((k, t, E_new, ok))
         if ok:
             G_old = G
-            U, I, theta, E = U_new, I_new, th_new, E_new
-            p, q, G, H = pair_slopes(I, st, theta)
+            U, theta, E = U_new, th_new, E_new
+            p, q, G, H = pair_slopes(I_new, st, theta)
             if memory and (t * d) @ (G - G_old) > 1e-14:
                 S, Y = (S + [t * d])[-memory:], (Y + [G - G_old])[-memory:]
             t, fails, retry = float(np.clip(t_best, 0.3 * t, 3 * t)), 0, False
@@ -563,6 +584,7 @@ def spa_breathing_orbitals(
             t, fails, retry = max(min(t_best, 0.5 * t), 0.1 * t), fails + 1, True
             if fails >= 4:
                 S, Y = [], []
+        del I_new
         if verbose:
             status = "" if ok else "(uphill, discarded)"
             print(
