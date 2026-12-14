@@ -134,12 +134,9 @@ The same is available as molecule method for all natures: `mol.use_MEAO_orbitals
 
 ```python
 mol = sun.Molecule(geometry="Be 0 0 0\nH 0 0 1.3\nH 0 0 -1.3", basis_set="sto-3g")
-meao_mol = mol.use_MEAO_orbitals()  # no parameter needed: "minao", with "sto-3g" on Be
-sun.plot_MO(meao_mol, filename="BeH2_MEAO")  # look at the orbitals
-
-# minao can still be chosen, for all elements or per element
-meao_mol = mol.use_MEAO_orbitals(minao="sto-3g")
-meao_mol = mol.use_MEAO_orbitals(minao={"Be": "sto-3g", "H": "minao"})
+mol = mol.use_MEAO_orbitals()  # minao: "minao", with "sto-3g" on Be
+# or with a chosen reference basis, e.g. mol.use_MEAO_orbitals(minao="sto-3g")
+sun.plot_MO(mol, filename="BeH2_MEAO")  # look at the orbitals
 ```
 
 **See also:** [CLPO example](../../../examples/CLPO_orbitals/clpo_example.py) · [UHF CLPO example](../../../examples/CLPO_orbitals/clpo_uhf_example.py) · [HAO example](../../../examples/Hybrid_Atomic_Orbitals/HAO.py) · [tests](../../../tests/test_chemistry.py)
