@@ -34,7 +34,7 @@ except ImportError:
 
 def generate_MEAO_molecule(
     mol: QuantumChemistryBase,
-    minao: str = "minao",
+    minao: str | None = None,
     silent: bool = True,
     use_active: bool = True,
     **kwargs,
@@ -52,8 +52,8 @@ def generate_MEAO_molecule(
     minao : str or dict, optional
         Reference basis defining the IAOs, as in the examples of MEAO (the basis of the molecule can be
         larger, e.g. cc-pVDZ). Any basis accepted by PySCF, a name or a dict with one basis per element.
-        The PySCF ``"minao"`` has no p shell on s-block atoms (e.g. Be in BeH2), ``"sto-3g"`` can be used
-        there. Default is ``"minao"``.
+        By default the PySCF ``"minao"`` of the MEAO examples, with ``"sto-3g"`` on the elements where
+        ``"minao"`` has fewer shells, e.g. no 2p on Be (BeH2) or Li.
     silent : bool
         If True, suppress the output of the MEAO optimization.
     use_active : bool
@@ -91,7 +91,8 @@ def generate_MEAO_molecule(
     Examples
     --------
     >>> mol = sun.Molecule(geometry="Be 0 0 0\nH 0 0 1.3\nH 0 0 -1.3", basis_set="sto-3g")
-    >>> mol = sun.MEAO.generate_MEAO_molecule(mol, minao="sto-3g")
+    >>> meao_mol = sun.MEAO.generate_MEAO_molecule(mol)  # minao is {"Be": "sto-3g", "H": "minao"}
+    >>> meao_mol = sun.MEAO.generate_MEAO_molecule(mol, minao="sto-3g")  # or chosen
     """
     if MEAO is None:
         raise TequilaException(
@@ -100,6 +101,16 @@ def generate_MEAO_molecule(
         )
 
     pfmol = MoleculeToPyscf(mol)
+    if minao is None:
+        # "minao" as in the MEAO examples, "sto-3g" on the elements where it has more shells (e.g. 2p on Be)
+        n = {
+            b: [a[3] - a[2] for a in iao.reference_mol(pfmol, b).aoslice_by_atom()]
+            for b in ("minao", "sto-3g")
+        }
+        minao = {
+            pfmol.atom_pure_symbol(i): "sto-3g" if s > m else "minao"
+            for i, (m, s) in enumerate(zip(n["minao"], n["sto-3g"]))
+        }
     if "pyscf_object" in kwargs:
         mf = kwargs.pop("pyscf_object")
     else:
