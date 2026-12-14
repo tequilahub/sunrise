@@ -747,7 +747,14 @@ def test_pick_backend_samples_noise(fake_noise_simulator):
     assert sun.pick_backend(device="some_device") == "tequila"
     assert sun.pick_backend("tequila", samples=100) == "tequila"
     with pytest.raises(tq.TequilaException):
-        sun.pick_backend("qulacs")
+        sun.pick_backend("not_a_backend")
+
+
+def test_pick_backend_qubit_simulator():
+    # the name of a tequila qubit simulator selects the tequila fermionic backend, spex stays fermionic
+    assert sun.pick_backend("qulacs") == "tequila"
+    assert sun.pick_backend("QULACS", samples=100) == "tequila"
+    assert sun.pick_backend("spex") == "spex"
 
 
 def _h2_upccd():

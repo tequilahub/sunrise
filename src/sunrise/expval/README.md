@@ -10,7 +10,7 @@ Everything needed to evaluate $\langle\psi|H|\psi\rangle$ (and overlaps $\langle
   | `tcc` | [TenCirChem](https://github.com/tencent-quantum-lab/TenCirChem) |
   | `fqe` | [OpenFermion-FQE](https://github.com/quantumlib/OpenFermion-FQE) |
   | `ffsim` | [ffsim](https://github.com/qiskit-community/ffsim) dense CI vectors, gates and operators must conserve N and S_z |
-  | `tequila` | maps to qubits and uses any [tequila](https://github.com/tequilahub/tequila) simulator |
+  | any [tequila](https://github.com/tequilahub/tequila) simulator (`qulacs`, `qiskit`, ...) | maps to qubits and runs on that simulator; `tequila` picks tequila's default; the qubit spex is `tequila-spex` |
 
   spex is installed with sunrise; `pip install fqe` and `pip install ffsim` add FQE and ffsim. For TenCirChem-NG
   use our fork, `pip install git+https://github.com/davibinco/TenCirChem-NG.git`: the official installation command
@@ -25,7 +25,7 @@ Everything needed to evaluate $\langle\psi|H|\psi\rangle$ (and overlaps $\langle
   no circuit is simulated, the pair angles and orbital rotations follow from integrals alone, so molecules with
   hundreds of orbitals are feasible (with the Cholesky vectors `sun.Molecule` stores for large molecules). `res.molecule` and `res.variables`
   give the SPA circuit of the result. See the [example](../../../examples/spa_breathing_orbitals/cyclohexane.py).
-- noise and devices (optional) – `noise` and `device` (with `samples`) run on the `tequila` backend with a tequila
+- noise and devices (optional) – `noise` and `device` (with `samples`) run on a tequila
   qubit simulator. Install `pip install qiskit-aer` (recommended, picked first); `cirq` (`cirq-core cirq-google`),
   `pyquil` (with Rigetti's qvm and quilc) or `qibo` also work, picked in this order or chosen with `backend=`.
   `device=` needs `backend=` too: e.g. `device="fake_manila"` (any fake IBM device, `pip install qiskit-ibm-runtime`)
@@ -45,7 +45,7 @@ HF = mol.prepare_reference()
 E = sun.Braket(ket=U, mol=mol)  # <U|H|U>: the Hamiltonian is the default operator
 result = sun.minimize(
     E, silent=True, backend="fqe"
-)  # or "spex", "tcc", "ffsim", "tequila"
+)  # or "spex", "tcc", "ffsim", "qulacs"
 wfn = sun.simulate(U, variables=result.variables, backend="spex")  # final wavefunction
 
 S = sun.Braket(ket=U, bra=HF, operator="I", mol=mol)  # overlap <HF|U>

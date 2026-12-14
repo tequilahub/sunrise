@@ -241,7 +241,7 @@ def optimize_orbitals(
                 fbackend = kwargs["backend"]
                 kwargs.pop("backend")
             else:
-                fbackend = pick_backend()
+                fbackend = pick_backend(kwargs.get("backend"))
             if "backend" in kwargs:
                 backend = kwargs["backend"]
                 kwargs.pop("backend")
