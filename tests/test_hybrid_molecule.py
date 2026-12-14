@@ -291,12 +291,8 @@ def test_encodings(transformation, encoding):
         transformation=transformation,
         **encoding,
     )
-    # BravyiKitaevTree and BravyiKitaevFast have no hcb_to_me
-    name = (
-        "SPA"
-        if transformation in ("BravyiKitaevTree", "BravyiKitaevFast")
-        else "UpCCGSD"
-    )
+    # BravyiKitaevFast has no hcb_to_me
+    name = "SPA" if transformation == "BravyiKitaevFast" else "UpCCGSD"
     U_jw = mol_jw.make_ansatz(name)
     variables = {k: 0.1 * (i + 1) for i, k in enumerate(U_jw.extract_variables())}
     E_jw = tq.simulate(

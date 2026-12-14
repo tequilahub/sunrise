@@ -1517,6 +1517,30 @@ def test_bravyi_kitaev_tree_me_to_jw(transformation):
     assert numpy.allclose(U @ H @ U.conj().T, H_jw)
 
 
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+def test_tapered_bravyi_kitaev_me_to_jw():
+    # me_to_jw turns the Hamiltonian, with the tapered qubits in |00>, into the Jordan-Wigner one
+    # in the sector of the up and total electron parity of the molecule
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"
+    mol, jw = [
+        sun.Molecule(
+            geometry=geometry, basis_set="sto-3g", backend="pyscf", transformation=t
+        )
+        for t in ["TaperedBravyiKitaev", "JordanWigner"]
+    ]
+    n = 2 * mol.n_orbitals
+    U = mol.transformation.me_to_jw()
+    U.n_qubits = n
+    U = U.to_matrix()
+    H = numpy.kron(mol.make_hamiltonian().to_matrix(), numpy.diag([1, 0, 0, 0]))
+    bits = (numpy.arange(2**n)[:, None] >> numpy.arange(n)[::-1]) & 1  # qubit 0 first
+    sector = (bits[:, 0::2].sum(1) % 2 == 0) & (
+        bits.sum(1) % 2 == 0
+    )  # 2 up, 4 electrons
+    H_jw = jw.make_hamiltonian().to_matrix() * numpy.outer(sector, sector)
+    assert numpy.allclose(U @ H @ U.conj().T, H_jw)
+
+
 @pytest.mark.skipif(
     condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
 )
