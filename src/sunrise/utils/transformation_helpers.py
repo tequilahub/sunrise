@@ -12,7 +12,6 @@ if TYPE_CHECKING:
     from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
 
 
-# This is really inefficient but will work for now
 @dataclass
 class FermionicSWAP:
     """Build fermionic swap circuits for a molecule with qubits ordered as [up0, down0, up1, down1, ...].
@@ -81,7 +80,10 @@ class FermionicSWAP:
         Notes
         -----
         Assumes the qubits are ordered as [up0, down0, up1, down1, ...], so that the spin-up and
-        spin-down qubits of each orbital are adjacent. Written by Francisco Javier Del Arco Santos.
+        spin-down qubits of each orbital are adjacent. Each spin component is swapped directly, with
+        the Jordan-Wigner sign of the modes in between as CZs: about ``4 * |j - i| + 6`` two-qubit
+        gates, instead of the ``16 * |j - i| - 8`` of a network of adjacent swaps. The order of ``i``
+        and ``j`` does not matter. Written by Francisco Javier Del Arco Santos.
 
         Examples
         --------
@@ -92,19 +94,17 @@ class FermionicSWAP:
 
         >>> U = FermionicSWAP(mol).f_swap(0, 3)
         """
+        i, j = min(i, j), max(i, j)
         U = tequila.QCircuit()
-        for k in range(i, j):
+        if i == j:
+            return U
+        for p, q in [(2 * i, 2 * j), (2 * i + 1, 2 * j + 1)]:
+            # f(p, q) swaps the modes with the sign of a double occupation, the CZs between the CNOTs
+            # add the Jordan-Wigner sign (-1)^N of the modes in between when only one of p, q is occupied
             U += (
-                self.f(2 * k + 1, 2 * (k + 1))
-                + self.f(2 * k, 2 * k + 1)
-                + self.f(2 * (k + 1), 2 * (k + 1) + 1)
-                + self.f(2 * k + 1, 2 * (k + 1))
-            )
-        for k in range(i, j - 1)[::-1]:
-            U += (
-                self.f(2 * k + 1, 2 * (k + 1))
-                + self.f(2 * k, 2 * k + 1)
-                + self.f(2 * (k + 1), 2 * (k + 1) + 1)
-                + self.f(2 * k + 1, 2 * (k + 1))
+                self.f(p, q)
+                + tequila.gates.CNOT(control=p, target=q)
+                + tequila.gates.Z(target=list(range(p + 1, q)), control=q)
+                + tequila.gates.CNOT(control=p, target=q)
             )
         return U
