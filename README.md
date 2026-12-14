@@ -26,9 +26,14 @@ Install the latest release from PyPI:
 pip install project-sunrise
 ```
 
-or the latest version from GitHub (`@devel` for the most recent updates):
+or the latest version from GitHub (the default branch, `master`):
 ```bash
 pip install git+https://github.com/tequilahub/sunrise.git
+```
+
+For the most recent updates, install the `devel` branch:
+```bash
+pip install git+https://github.com/tequilahub/sunrise.git@devel
 ```
 
 For development, clone the repository and install it in editable mode:
