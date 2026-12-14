@@ -80,6 +80,12 @@ def generate_MEAO_molecule(
 
     Notes
     -----
+    The basis set of ``mol`` is never shrunk: ``minao`` only sets the number of MEAOs (one per orbital of
+    the minimal reference basis), and the rest of the space is filled by their orthonormal complement. For
+    N2 in cc-pVDZ, for example, the 28 orbitals are 10 MEAOs and 18 complement orbitals. The new orbitals
+    are a rotation of the old ones, so the Hamiltonian is unchanged. A smaller space, e.g. only the MEAOs as
+    active orbitals, has to be chosen afterwards.
+
     With a frozen core, which is the default of ``Molecule``, the core MEAOs are replaced by the canonical core
     orbitals of ``mol`` (kept frozen) and the valence MEAOs are made orthogonal to them. The valence MEAOs
     (e.g. the bonding hybrids) are then practically the same as those of the original MEAO code (which uses
