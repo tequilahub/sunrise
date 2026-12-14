@@ -1,7 +1,6 @@
 import numpy as np
 import tequila as tq
-
-from spa_readout import spa_angles_for_graph, hcb_model, _qubit_map
+from spa_readout import _qubit_map, hcb_model, spa_angles_for_graph
 
 
 class BraKetQulacs:
@@ -56,7 +55,7 @@ def _model(molx, n):
     qubits, pos = _qubit_map(Hh)
     eps, U, hop, skipped = hcb_model(Hh, len(qubits), pos)
     if skipped:
-        print("warning: {} Pauli term(s) outside the HCB structure".format(skipped))
+        print(f"warning: {skipped} Pauli term(s) outside the HCB structure")
     cI = sum(complex(c).real for key, c in Hh.items() if len(key) == 0)
     shift = cI - 0.5 * eps.sum() - 0.25 * np.triu(U, 1).sum()
     return shift, eps, U, hop
@@ -184,7 +183,7 @@ def solve_mcvb(mol, graphs, iterations=20, sweeps=2, n_grid=2001,
 
         vars = spa_angles_for_graph(mol.transform_orbitals(fixed), g, sweeps=sweeps)
 
-        U = mol.make_ansatz(name="HCB-SPA", edges=g, label="G{}".format(i))
+        U = mol.make_ansatz(name="HCB-SPA", edges=g, label=f"G{i}")
 
         var_dict = {}
         for k, param_key in enumerate(U.make_parameter_map()):
@@ -204,7 +203,7 @@ def solve_mcvb(mol, graphs, iterations=20, sweeps=2, n_grid=2001,
         M = np.asarray(opt.mo_coeff, dtype=float)
 
 
-        circuits.append(mol.make_ansatz(name="SPA", edges=g, label="G{}".format(i))
+        circuits.append(mol.make_ansatz(name="SPA", edges=g, label=f"G{i}")
                         + mol.get_givens_circuit(unitary=M))
 
 
@@ -221,7 +220,7 @@ def solve_mcvb(mol, graphs, iterations=20, sweeps=2, n_grid=2001,
         models.append(_model(molM, n))
 
         if verbose:
-            print("G{} {}   orbital-opt E = {:+.10f}".format(i, g, opt.energy))
+            print(f"G{i} {g}   orbital-opt E = {opt.energy:+.10f}")
 
     # ---- cross terms only: the diagonal comes from the O(n^2) model --------
     braH = {(a, b): BraKetQulacs(circuits[a], circuits[b], H)
@@ -243,7 +242,7 @@ def solve_mcvb(mol, graphs, iterations=20, sweeps=2, n_grid=2001,
     energy, coeffs = _gem(Hm, Sm)
     best = (dict(variables), energy, coeffs.copy())
     if verbose:
-        print("read-out   E = {:+.10f}   c = {}".format(energy, np.round(coeffs, 4)))
+        print(f"read-out   E = {energy:+.10f}   c = {np.round(coeffs, 4)}")
 
     grid = np.linspace(-np.pi, np.pi, n_grid)
     u = np.stack([np.cos(grid / 2.0), np.sin(grid / 2.0)])
@@ -283,8 +282,7 @@ def solve_mcvb(mol, graphs, iterations=20, sweeps=2, n_grid=2001,
         if energy < best[1]:
             best = (dict(variables), energy, coeffs.copy())
         if verbose:
-            print("iter {:3d}   E = {:+.10f}   dE = {:.2e}   c = {}"
-                  .format(it, energy, abs(energy - previous), np.round(coeffs, 4)))
+            print(f"iter {it:3d}   E = {energy:+.10f}   dE = {abs(energy - previous):.2e}   c = {np.round(coeffs, 4)}")
         if abs(energy - previous) < tol:
             break
 

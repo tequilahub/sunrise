@@ -1,7 +1,7 @@
 import time
+
 import numpy as np
 import tequila as tq
-
 from mcvb_readout import solve_mcvb
 
 geometry="""
@@ -51,7 +51,7 @@ def main():
     mol = tq.Molecule(geometry=geometry, basis_set="sto-3g", active_orbitals =[16, 19, 20, 21, 22, 23]).use_native_orbitals()
 
 
-    H = mol.make_hamiltonian()
+    mol.make_hamiltonian()
     e_fci = mol.compute_energy("fci")
 
     U = mol.make_ansatz(name="HCB-SPA", edges=GRAPHS[0])
@@ -69,9 +69,8 @@ def main():
     print("opt SPA", res.energy)
     print("opt SPA error", (res.energy-e_fci)*1000)
 
-    print("benzol, sto-3g, {} orbitals, {} graphs"
-          .format(mol.n_orbitals, len(GRAPHS)))
-    print("FCI  {:+.10f}\n".format(e_fci))
+    print(f"benzol, sto-3g, {mol.n_orbitals} orbitals, {len(GRAPHS)} graphs")
+    print(f"FCI  {e_fci:+.10f}\n")
 
     # ---- old method, fixed rotations --------------------------------------
 
@@ -90,8 +89,7 @@ def main():
     print("{:<16} {:>16} {:>12} {:>10}".format("", "E / Ha", "err / mEh", "t / s"))
     print("-" * 58)
     for name, e, c, t in runs:
-        print("{:<16} {:+16.10f} {:12.3f} {:10.2f}"
-              .format(name, e, (e - e_fci) * 1e3, t))
+        print(f"{name:<16} {e:+16.10f} {(e - e_fci) * 1e3:12.3f} {t:10.2f}")
     print("-" * 58)
 
 

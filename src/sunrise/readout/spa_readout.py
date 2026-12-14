@@ -70,8 +70,8 @@ def spa_angles_for_graph(mol, graph, sweeps=2, warn=True):
 
     eps, U, hop, skipped = hcb_model(H, n, pos)
     if warn and skipped:
-        print("warning: {} Pauli term(s) outside the HCB structure "
-              "(eps/U/hop model may be incomplete)".format(skipped))
+        print(f"warning: {skipped} Pauli term(s) outside the HCB structure "
+              "(eps/U/hop model may be incomplete)")
 
     I = np.array([e[0] for e in edges])
     J = np.array([e[1] for e in edges])
