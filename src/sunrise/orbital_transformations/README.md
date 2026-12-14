@@ -126,14 +126,20 @@ pip install "MEAO @ git+https://github.com/schilling-group/MEAO"
 
 | Function | Returns |
 |---|---|
-| `generate_MEAO_molecule(mol, minao="minao")` | molecule in MEAO basis; for basis sets larger than `minao` the MEAOs are completed by their orthonormal complement |
+| `generate_MEAO_molecule(mol, minao=None)` | molecule in MEAO basis; for basis sets larger than `minao` the MEAOs are completed by their orthonormal complement |
+
+The reference basis `minao` of the MEAOs does not need to be chosen: by default it is PySCF's `"minao"`, as in the examples of MEAO, with `"sto-3g"` on the elements where `"minao"` has fewer shells (e.g. no 2p on Be or Li). It can still be passed, as a basis name or a dict with one basis per element.
 
 The same is available as molecule method for all natures: `mol.use_MEAO_orbitals()`. With a frozen core (the default) the core MEAOs are replaced by the canonical core orbitals; use `frozen_core=False` to get exactly the orbitals of the original code.
 
 ```python
 mol = sun.Molecule(geometry="Be 0 0 0\nH 0 0 1.3\nH 0 0 -1.3", basis_set="sto-3g")
-mol = mol.use_MEAO_orbitals(minao="sto-3g")  # PySCF's "minao" has no p shell on Be
-sun.plot_MO(mol, filename="BeH2_MEAO")  # look at the orbitals
+meao_mol = mol.use_MEAO_orbitals()  # no parameter needed: "minao", with "sto-3g" on Be
+sun.plot_MO(meao_mol, filename="BeH2_MEAO")  # look at the orbitals
+
+# minao can still be chosen, for all elements or per element
+meao_mol = mol.use_MEAO_orbitals(minao="sto-3g")
+meao_mol = mol.use_MEAO_orbitals(minao={"Be": "sto-3g", "H": "minao"})
 ```
 
 **See also:** [CLPO example](../../../examples/CLPO_orbitals/clpo_example.py) · [UHF CLPO example](../../../examples/CLPO_orbitals/clpo_uhf_example.py) · [HAO example](../../../examples/Hybrid_Atomic_Orbitals/HAO.py) · [tests](../../../tests/test_chemistry.py)

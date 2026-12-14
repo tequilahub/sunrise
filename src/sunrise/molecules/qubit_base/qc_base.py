@@ -1426,7 +1426,7 @@ class QuantumChemistryBase:
             Update the current molecule instead of returning a new one. Default is False.
         **kwargs
             Passed on to ``generate_MEAO_molecule``, e.g. ``minao`` (the reference basis of the MEAOs,
-            default ``"minao"``) or ``pyscf_object``.
+            by default ``"minao"``, with ``"sto-3g"`` where it lacks shells, e.g. 2p on Be) or ``pyscf_object``.
 
         Returns
         -------
