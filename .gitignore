@@ -79,7 +79,8 @@ instance/
 
 # Sphinx documentation
 docs/_build/
-
+graphify-out/
+graphify-out/*
 # PyBuilder
 .pybuilder/
 target/
@@ -226,9 +227,106 @@ __marimo__/
 
 .DS_Store
 
-sunrise/miscellaneous/CLPO/benchmark/
-
 erik/
 erik/*
 *.data
 *.molden
+# scratch files written by the chemistry tests (psi4/pyscf/madness)
+*.hdf5
+*.out
+*.clean
+timer.dat
+/tests/data/test_wfn.npy
+/tests/1/
+# madness files (integrals, pno info, restart data, orbitals and input)
+*_gtensor.npy
+*_htensor.npy
+*_f12tensor.npy
+*tensor.bin
+*_pnoinfo.txt
+*.00000
+mad.*
+nemo_iterations
+*.cube
+/tests/input
+# circuits drawn with sun.draw() without a filename
+sunrise_draw_*.png
+# precomputed madness data the tests read
+!/tests/data/f12/*
+!/tests/data/madness/*
+# copy of tests/data that the psi4 CI workflow makes at the repository root
+/data/
+
+# AI coding agent configuration files #
+#######################################
+# Personal/local config — not shared with the project.
+# Remove entries below if the project decides to check in shared
+# project-wide instructions (e.g. a team CLAUDE.md or AGENTS.md).
+
+# Claude Code (Anthropic)
+CLAUDE.md
+CLAUDE.local.md
+.claude/
+.claudeignore
+
+# AGENTS.md (cross-tool standard: Codex, Cursor, Cline, Windsurf, etc.)
+AGENTS.md
+AGENTS.override.md
+
+# OpenAI Codex
+.codex/
+
+# Cursor
+.cursorrules
+.cursorignore
+.cursor/
+
+# Windsurf / Codeium
+.windsurfrules
+.windsurf/
+.codeiumignore
+
+# Warp
+WARP.md
+
+# Google Gemini CLI
+GEMINI.md
+.gemini/
+.geminiignore
+
+# Google Jules
+JULES.md
+
+# JetBrains Junie
+.junie/
+
+# Cline
+.clinerules
+.clinerules/
+
+# Roo Code
+.roorules
+.roo/
+
+# KiloCode
+.kilocoderules
+.kilocode/
+
+# Aider
+.aider*
+.aider.conf.yml
+
+# Continue.dev
+.continue/
+
+# Generic / cross-tool AI ignore files
+.aiignore
+.aiexclude
+.uignore
+# Sphinx documentation
+docs/_build/
+docs/generated/
+docs/_readme.md
+docs/modules/
+_site/
+docs/_main_api.rst

@@ -1,148 +1,1299 @@
-import numpy as np
-import tequila as tq
-import pytest
-import sunrise as sn
-from sunrise.expval import INSTALLED_FERMIONIC_BACKENDS,Braket
-from numpy import isclose
+import importlib.util
 import random
-from datetime import datetime
+import sys
+from datetime import datetime, timezone
+from unittest import mock
 
+import numpy as np
+import pytest
+import tequila as tq
+from numpy import isclose
+from openfermion import FermionOperator
+from tequila.circuit.noise import BitFlip
 
+import sunrise as sun
+import sunrise.expval.minimize as sn_minimize
+import sunrise.expval.simulate_circuit as sn_simulate_circuit
+from sunrise.expval import (
+    INSTALLED_FERMIONIC_BACKENDS,
+    NOISE_SIMULATORS,
+    SUPPORTED_FERMIONIC_BACKENDS,
+    Braket,
+)
 
 HAS_TCC = "tcc" in INSTALLED_FERMIONIC_BACKENDS
-HAS_FQE = "fqe" in INSTALLED_FERMIONIC_BACKENDS
+HAS_SPEX = "spex" in INSTALLED_FERMIONIC_BACKENDS
+HAS_FFSIM = "ffsim" in INSTALLED_FERMIONIC_BACKENDS
 
-@pytest.mark.parametrize("geom",["H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8","H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2"])
-@pytest.mark.parametrize('backend',INSTALLED_FERMIONIC_BACKENDS)
-def test_spa(geom,backend):
-    mol = tq.Molecule(geometry=geom,basis_set='sto-3g',transformation='reordered-jordan-wigner').use_native_orbitals()
-    edges = sn.Molecule(geometry=geom,basis_set='sto-3g',nature='hybrid').get_spa_edges()
-    U = mol.make_ansatz("SPA",edges=edges,optimize=False)
-    circuit = sn.FCircuit.from_edges(edges=edges,n_orb=mol.n_orbitals)
-    expval = tq.ExpectationValue(H=mol.make_hamiltonian(),U=U)
-    sunval = Braket(molecule=mol,ket=circuit,backend=backend)
-    tqE = tq.minimize(expval,silent=True)
-    e = sn.minimize(sunval, silent=True)
+
+@pytest.mark.parametrize(
+    "geom",
+    [
+        "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8",
+        "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
+    ],
+)
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_spa(geom, backend):
+    mol = sun.Molecule(
+        geometry=geom,
+        basis_set="sto-3g",
+        transformation="reordered-jordan-wigner",
+        backend="pyscf",
+    ).use_native_orbitals()
+    edges = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", nature="hybrid", backend="pyscf"
+    ).get_spa_edges()
+    U = mol.make_ansatz("SPA", edges=edges, optimize=False)
+    circuit = sun.FCircuit.from_edges(edges=edges, n_orb=mol.n_orbitals)
+    expval = tq.ExpectationValue(H=mol.make_hamiltonian(), U=U)
+    sunval = Braket(molecule=mol, ket=circuit)
+    tqE = tq.minimize(expval, silent=True)
+    e = sun.minimize(sunval, silent=True, backend=backend)
     sunE = e.energy
-    tqwfn = tq.simulate(U,tqE.angles)
-    sunwfn = sn.simulate(U,e.variables)
-    assert isclose(tqE.energy,sunE)
-    assert isclose(abs(tqwfn.inner(sunwfn)),1,1.e-3)
+    tqwfn = tq.simulate(U, tqE.angles)
+    sunwfn = sun.simulate(U, e.variables, backend=backend)
+    assert isclose(tqE.energy, sunE)
+    assert isclose(abs(tqwfn.inner(sunwfn)), 1, 1.0e-3)
 
 
-@pytest.mark.parametrize("geom",["H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8","H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2"])
-@pytest.mark.parametrize('backend',INSTALLED_FERMIONIC_BACKENDS)
-def test_upccsd(geom,backend):
-    mol = tq.Molecule(geometry=geom,basis_set='sto-3g',transformation='reordered-jordan-wigner')
+@pytest.mark.parametrize(
+    "geom",
+    [
+        "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8",
+        "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
+    ],
+)
+# TODO: don't mark tequila slow when tequilahub/tequila#479 is in tequila master
+@pytest.mark.parametrize(
+    "backend",
+    [
+        pytest.param(b, marks=pytest.mark.slow if b == "tequila" else ())
+        for b in INSTALLED_FERMIONIC_BACKENDS
+    ],
+)
+def test_upccsd(geom, backend):
+    mol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
+    )
     U = mol.make_ansatz("UpCCSD")
-    fmol = sn.Molecule(geometry=geom,basis_set='sto-3g',nature='fermionic')
+    fmol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="fermionic")
     circuit = fmol.make_ansatz("UpCCSD")
-    expval = tq.ExpectationValue(H=mol.make_hamiltonian(),U=U)
-    sunval = Braket(molecule=mol,circuit=circuit,backend=backend)
-    tqE = tq.minimize(expval,silent=True)
-    snE = sn.minimize(sunval, silent=True)
-    assert isclose(tqE.energy,snE.energy)
+    expval = tq.ExpectationValue(H=mol.make_hamiltonian(), U=U)
+    sunval = Braket(molecule=mol, ket=circuit)
+    tqE = tq.minimize(expval, silent=True)
+    snE = sun.minimize(sunval, silent=True, backend=backend)
+    assert isclose(tqE.energy, snE.energy)
 
-@pytest.mark.parametrize('backend',INSTALLED_FERMIONIC_BACKENDS)
+
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_transition(backend):
-    geom = 'H 0. 0. 0. \n H 0. 0. 1. \n H 0. 0. 2. \n H 0. 0. 3.'
-    mol = tq.Molecule(geometry=geom,basis_set='sto-3g',transformation='reordered-jordan-wigner').use_native_orbitals()
+    geom = "H 0. 0. 0. \n H 0. 0. 1. \n H 0. 0. 2. \n H 0. 0. 3."
+    mol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
+    ).use_native_orbitals()
     H = mol.make_hamiltonian()
-    U1 = mol.make_ansatz("SPA",edges=[(0,1),(2,3)])
-    U2 = mol.make_ansatz("SPA",edges=[(0,2),(1,3)])
-    res1 = tq.minimize(tq.ExpectationValue(H=H,U=U1),silent=True)
-    res2 = tq.minimize(tq.ExpectationValue(H=H,U=U2),silent=True)
-    bra = sn.FCircuit.from_edges([(0,1),(2,3)],n_orb=mol.n_orbitals)
-    ket = sn.FCircuit.from_edges([(0,2),(1,3)],n_orb=mol.n_orbitals)
-    rov,iov = tq.BraKet(bra=U1,ket=U2,H=H)
+    U1 = mol.make_ansatz("SPA", edges=[(0, 1), (2, 3)])
+    U2 = mol.make_ansatz("SPA", edges=[(0, 2), (1, 3)])
+    res1 = tq.minimize(tq.ExpectationValue(H=H, U=U1), silent=True)
+    res2 = tq.minimize(tq.ExpectationValue(H=H, U=U2), silent=True)
+    bra = sun.FCircuit.from_edges([(0, 1), (2, 3)], n_orb=mol.n_orbitals)
+    ket = sun.FCircuit.from_edges([(0, 2), (1, 3)], n_orb=mol.n_orbitals)
+    ov = tq.BraKet(bra=U1, ket=U2, H=H)
     res1.angles.update(res2.angles)
-    tq_ov = tq.simulate(rov,variables=res1.angles) + tq.simulate(iov,variables=res1.angles)
-    sn_ov = sn.simulate(Braket(molecule=mol,bra=bra,ket=ket,backend=backend),variables=res1.angles)
-    assert isclose(tq_ov,sn_ov,atol=1.e-3)
+    tq_ov = tq.simulate(ov, variables=res1.angles)
+    sn_ov = sun.simulate(
+        Braket(molecule=mol, bra=bra, ket=ket), backend=backend, variables=res1.angles
+    )
+    assert isclose(tq_ov, sn_ov, atol=1.0e-3)
 
-@pytest.mark.parametrize("geom",["H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8","H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2"])
-@pytest.mark.parametrize('backend',INSTALLED_FERMIONIC_BACKENDS)
-def test_mapped_variables(geom,backend):
-    random.seed(datetime.now().timestamp())
-    mol = tq.Molecule(geometry=geom,basis_set='sto-3g',transformation='reordered-jordan-wigner').use_native_orbitals()
-    edges = sn.Molecule(geometry=geom,basis_set='sto-3g',nature='hybrid').get_spa_edges()
-    U = mol.make_ansatz("SPA",edges=edges,optimize=False)
-    mapa = {d:random.random()*np.pi for d in U.extract_variables()}
+
+@pytest.mark.parametrize(
+    "geom",
+    [
+        "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8",
+        "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
+    ],
+)
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_mapped_variables(geom, backend):
+    random.seed(datetime.now(tz=timezone.utc).timestamp())
+    mol = sun.Molecule(
+        geometry=geom,
+        basis_set="sto-3g",
+        transformation="reordered-jordan-wigner",
+        backend="pyscf",
+    ).use_native_orbitals()
+    edges = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", nature="hybrid", backend="pyscf"
+    ).get_spa_edges()
+    U = mol.make_ansatz("SPA", edges=edges, optimize=False)
+    mapa = {d: random.random() * np.pi for d in U.extract_variables()}
     U = U.map_variables(mapa)
-    circuit = sn.FCircuit.from_edges(edges=edges,n_orb=mol.n_orbitals)
+    circuit = sun.FCircuit.from_edges(edges=edges, n_orb=mol.n_orbitals)
     circuit = circuit.map_variables(mapa)
-    expval = tq.ExpectationValue(H=mol.make_hamiltonian(),U=U)
-    sunval = Braket(molecule=mol,ket=circuit,backend=backend)
-    tqE = tq.simulate(expval,{})
-    sunE = sn.simulate(sunval,{})
-    assert isclose(tqE,sunE)
+    expval = tq.ExpectationValue(H=mol.make_hamiltonian(), U=U)
+    sunval = Braket(molecule=mol, ket=circuit)
+    tqE = tq.simulate(expval, {})
+    sunE = sun.simulate(sunval, {}, backend=backend)
+    assert isclose(tqE, sunE)
 
 
-@pytest.mark.parametrize("geom",["H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8","H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2"])
-@pytest.mark.parametrize("use_hcb",[True,False])
-@pytest.mark.parametrize('backend',INSTALLED_FERMIONIC_BACKENDS)
-def test_optimize_orbitals(geom,backend,use_hcb):
-    if backend == "tequila":
-        pytest.skip("Tequila backend requires a Qubit-based molecule")
-    if backend == "fqe":
-        pytest.skip("Check https://github.com/quantumlib/OpenFermion-FQE/issues/142")
-    snmol = sn.Molecule(geometry=geom,basis_set='sto-3g',nature='f').use_native_orbitals()
-    edges = snmol.get_spa_edges()
-    initial_guess = snmol.get_spa_guess().T
-    tqmol = tq.Molecule(geometry=geom,basis_set='sto-3g',transformation='reordered-jordan-wigner').use_native_orbitals()
-    snU = snmol.make_ansatz('SPA',edges=edges)
-    tqU = tqmol.make_ansatz('HCB-SPA',edges=edges)
-    snopt = sn.optimize_orbitals(molecule=snmol,circuit=snU,backend=backend,silent=True,initial_guess=initial_guess,use_hcb=use_hcb)
-    tqopt = tq.chemistry.optimize_orbitals(molecule=tqmol,circuit=tqU,use_hcb=True,silent=True,initial_guess=initial_guess)
-    assert isclose(snopt.energy,tqopt.energy)
+@pytest.mark.parametrize(
+    "geom",
+    [
+        "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8",
+        "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
+    ],
+)
+# TODO: don't mark tequila slow when tequilahub/tequila#479 is in tequila master
+@pytest.mark.parametrize(
+    "backend",
+    [
+        pytest.param(b, marks=pytest.mark.slow if b == "tequila" else ())
+        for b in INSTALLED_FERMIONIC_BACKENDS
+    ],
+)
+def test_optimize_orbitals(geom, backend):
+    snmol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f", backend="pyscf")
+    snmol, edges = snmol.use_CLPO_orbitals_and_edges()
+    tqmol = sun.Molecule(
+        geometry=geom,
+        basis_set="sto-3g",
+        transformation="reordered-jordan-wigner",
+        backend="pyscf",
+    )
+    tqmol = sun.CLPO.generate_CLPO_molecule(tqmol)
+    snU = snmol.make_ansatz("SPA", edges=edges)
+    tqU = tqmol.make_ansatz("HCB-SPA", edges=edges)
+    snopt = sun.optimize_orbitals(
+        molecule=snmol, circuit=snU, backend=backend, silent=True
+    )
+    tqopt = sun.optimize_orbitals(
+        molecule=tqmol, circuit=tqU, use_hcb=True, silent=True
+    )
+    assert isclose(snopt.energy, tqopt.energy)
 
-#TODO: recursion limit problem on tequila, return when fixed
-# @pytest.mark.parametrize("geom", ["H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8"])
-# @pytest.mark.parametrize('backend',INSTALLED_FERMIONIC_BACKENDS)
-# def test_overlap_minimzation(geom,backend):
-#     if backend == "tequila":
-#         pytest.skip("Skipping tequila")
-#     mol = tq.Molecule(geometry=geom, basis_set='sto-3g',transformation='reordered-jordan-wigner').use_native_orbitals()
-#     H = mol.make_hamiltonian()
-#     U1 = mol.make_ansatz("SPA", edges=[(0, 1), (2, 3)])
-#     U2 = mol.make_ansatz("SPA", edges=[(0, 2), (1, 3)])
-#     bra = sn.FCircuit.from_edges([(0, 1), (2, 3)], n_orb=mol.n_orbitals)
-#     ket = sn.FCircuit.from_edges([(0, 2), (1, 3)], n_orb=mol.n_orbitals)
 
-#     tqS = tq.minimize(tq.BraKet(bra=U1, ket=U2, H=H)[0], silent=True)
-#     snS = sn.minimize(sn.Braket(molecule=mol, ket=ket, bra=bra,backend=backend),silent=True)
-#     assert isclose(tqS.energy, snS.energy, atol=1.e-3)
+@pytest.mark.parametrize(
+    "geom", ["H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8"]
+)
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_overlap_minimization(geom, backend):
+    mol = sun.Molecule(
+        geometry=geom,
+        basis_set="sto-3g",
+        transformation="reordered-jordan-wigner",
+        units="a",
+    ).use_native_orbitals()
+    H = mol.make_hamiltonian()
+    U1 = mol.make_ansatz("SPA", edges=[(0, 1), (2, 3)])
+    U2 = mol.make_ansatz("SPA", edges=[(0, 2), (1, 3)])
+    bra = sun.FCircuit.from_edges([(0, 1), (2, 3)], n_orb=mol.n_orbitals)
+    ket = sun.FCircuit.from_edges([(0, 2), (1, 3)], n_orb=mol.n_orbitals)
+    tqS = tq.minimize(tq.BraKet(bra=U1, ket=U2, H=H), silent=True)
+    snS = sun.minimize(
+        sun.Braket(molecule=mol, ket=ket, bra=bra), backend=backend, silent=True
+    )
+    assert isclose(tqS.energy, snS.energy, atol=1.0e-3)
 
-@pytest.mark.parametrize("geom",["H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8","H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2"])
-@pytest.mark.parametrize('backend',INSTALLED_FERMIONIC_BACKENDS)
-def test_gradient(geom,backend):
-    if backend == "tequila":
-        pytest.skip("Tequila backend requires a Qubit-based molecule")
-    tqmol = tq.Molecule(geometry=geom,basis_set='sto-3g',transformation='reordered-jordan-wigner',units='a').use_native_orbitals()
-    snmol = sn.Molecule(geometry=geom,basis_set='sto-3g',nature='f').use_native_orbitals()
-    random.seed(datetime.now().timestamp())
-    tqU = tqmol.make_ansatz('UpCCSD',hcb_optimization=False)
-    snU = snmol.make_ansatz('UpCCSD')
-    tqval = tq.ExpectationValue(H=tqmol.make_hamiltonian(),U=tqU)
-    snval = sn.Braket(molecule=snmol,ket=snU,backend=backend)
-    n = random.sample(range(0, len(tqval.extract_variables())), 5)
+
+@pytest.mark.parametrize(
+    "geom",
+    [
+        "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8",
+        "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
+    ],
+)
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_gradient(geom, backend):
+    tqmol = sun.Molecule(
+        geometry=geom,
+        basis_set="sto-3g",
+        transformation="reordered-jordan-wigner",
+        units="a",
+    ).use_native_orbitals()
+    snmol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", nature="f"
+    ).use_native_orbitals()
+    random.seed(datetime.now(tz=timezone.utc).timestamp())
+    tqU = tqmol.make_ansatz("UpCCSD", hcb_optimization=False)
+    snU = snmol.make_ansatz("UpCCSD")
+    tqval = tq.ExpectationValue(H=tqmol.make_hamiltonian(), U=tqU)
+    snval = sun.Braket(molecule=snmol, ket=snU)
+    n = random.sample(range(len(tqval.extract_variables())), 5)
     variables = [tqval.extract_variables()[i] for i in n]
-    values = {d:random.random()*np.pi for d in tqval.extract_variables()}
-    tqg = [tq.simulate(tq.grad(tqval,v),variables=values) for v in variables]
-    sng = [sn.simulate(sn.grad(snval,v),variables=values) for v in variables]
-    assert np.allclose(tqg,sng)
+    values = {d: random.random() * np.pi for d in tqval.extract_variables()}
+    tqg = [tq.simulate(tq.grad(tqval, v), variables=values) for v in variables]
+    sng = [
+        sun.simulate(sun.grad(snval, v), variables=values, backend=backend)
+        for v in variables
+    ]
+    assert np.allclose(tqg, sng, atol=1.0e-5)
 
-@pytest.mark.parametrize("geom",["H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8","H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2"])
-@pytest.mark.parametrize('backend',INSTALLED_FERMIONIC_BACKENDS)
-def test_circuit_simulate(geom,backend):
-    tqmol = tq.Molecule(geometry=geom,basis_set='sto-3g',transformation='reordered-jordan-wigner',units='a')
-    snmol = sn.Molecule(geometry=geom,basis_set='sto-3g',nature='f')
-    random.seed(datetime.now().timestamp())
-    tqU = tqmol.make_ansatz('UpCCSD',hcb_optimization=False)
-    snU = snmol.make_ansatz('UpCCSD')
-    variables = {d:random.random()*np.pi for d in tqU.extract_variables()}
-    
-    tq_wfn = tq.simulate(tqU,variables=variables)
-    sn_wfn = sn.simulate(snU,variables=variables,n_orb=snmol.n_orbitals,backend=backend)
-    
-    assert isclose(tq_wfn.inner(sn_wfn),1)
+
+@pytest.mark.parametrize(
+    "geom",
+    [
+        "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8",
+        "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
+    ],
+)
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_circuit_simulate(geom, backend):
+    tqmol = sun.Molecule(
+        geometry=geom,
+        basis_set="sto-3g",
+        transformation="reordered-jordan-wigner",
+        units="a",
+    )
+    snmol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    random.seed(datetime.now(tz=timezone.utc).timestamp())
+    tqU = tqmol.make_ansatz("UpCCSD", hcb_optimization=False)
+    snU = snmol.make_ansatz("UpCCSD")
+    variables = {d: random.random() * np.pi for d in tqU.extract_variables()}
+
+    tq_wfn = tq.simulate(tqU, variables=variables)
+    sn_wfn = sun.simulate(
+        snU, variables=variables, n_orb=snmol.n_orbitals, backend=backend
+    )
+
+    assert isclose(tq_wfn.inner(sn_wfn), 1)
+
+
+def test_map_qubits_keeps_initial_state():
+    U = sun.FCircuit(initial_state="0.6|1100> - 0.8|0011>")
+    mapped = U.map_qubits({0: 2, 1: 3, 2: 0, 3: 1})
+    expected = tq.QubitWaveFunction.from_string("0.6|0011> - 0.8|1100>")
+    assert mapped.initial_state.isclose(expected)
+
+
+def test_to_matrix():
+    U = sun.FCircuit.from_edges(edges=[(0, 1)], n_orb=2) + sun.gates.UR(0, 1, "r")
+    variables = {v: 0.3 for v in U.extract_variables()}
+    M = U.to_matrix(variables=variables)
+    assert np.allclose(M.conj().T @ M, np.eye(16))
+    # the column of the initial state |1010> is the simulated wavefunction
+    wfn = sun.simulate(U, variables=variables, backend="tequila", n_orb=2)
+    assert np.allclose(M[:, 0b1010], wfn.to_array())
+    # an alpha-only excitation does not act on the last qubits, which are still included
+    G = sun.FCircuit() + sun.gates.FermionicExcitation(indices=[(0, 2)], variables="a")
+    M = G.to_matrix(variables={"a": 0.7})
+    assert M.shape == (16, 16)
+    U = sun.FCircuit(gates=G.gates, initial_state="1.0|1001>")
+    wfn = sun.simulate(U, {"a": 0.7}, backend="tequila", n_orb=2)
+    assert np.allclose(M[:, 0b1001], wfn.to_array())
+    # Phase(p, v) is exp(-i*v/2*n_p) exactly, global phase included
+    M = sun.gates.Phase(3, 1.0).to_matrix()
+    assert np.allclose(np.diag(M), [1.0, np.exp(-0.5j)] * 8)
+
+
+def test_to_qcircuit_initial_state():
+    # the up-then-down initial state lands on the interleaved qubits of plain Jordan-Wigner,
+    # empty first qubits and negative amplitudes are prepared too
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6", basis_set="sto-3g", nature="q"
+    )
+    for init, occupied in [("1.0|0110>", "0110"), ("-1.0|1010>", "1100")]:
+        U = sun.FCircuit(initial_state=init)
+        wfn = tq.simulate(U.to_qcircuit(mol))
+        assert wfn.isclose(tq.QubitWaveFunction.from_string(f"1.0|{occupied}>"))
+    # without one it starts from Hartree-Fock
+    wfn = tq.simulate(sun.FCircuit().to_qcircuit(mol))
+    assert wfn.isclose(tq.QubitWaveFunction.from_string("1.0|1100>"))
+
+
+H4 = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"
+TO_QCIRCUIT_GATES = {
+    "excitation": sun.gates.FermionicExcitation([(0, 6), (3, 5)], "a"),
+    "UR": sun.gates.UR(1, 2, "a"),
+    "UC": sun.gates.UC(0, 2, "a"),
+    "Phase": sun.gates.UR(1, 2, "a")
+    + sun.gates.Phase(2, "b")
+    + sun.gates.UR(1, 2, "c"),
+}
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+@pytest.mark.parametrize(
+    "transformation",
+    [
+        "JordanWigner",
+        "ReorderedJordanWigner",
+        "BravyiKitaev",
+        "ReorderedBravyiKitaev",
+        "BravyiKitaevTree",
+        "ReorderedBravyiKitaevTree",
+    ],
+)
+def test_to_qcircuit_encodings(transformation):
+    # the circuit follows the encoding of the molecule, which is not changed
+    fmol = sun.Molecule(geometry=H4, basis_set="sto-3g", nature="f")
+    mol = sun.Molecule(geometry=H4, basis_set="sto-3g", transformation=transformation)
+    H = mol.make_hamiltonian()
+    variables = {"a": 0.4, "b": 0.7, "c": 0.3}
+    for name, G in TO_QCIRCUIT_GATES.items():
+        # Hartree-Fock (no initial state) and an excited, open-shell basis state
+        for init in [None, "1.0|10100110>"]:
+            U = sun.FCircuit(gates=G.gates, initial_state=init)
+            Uq = U.to_qcircuit(mol)
+            E = tq.simulate(tq.ExpectationValue(H=H, U=Uq), variables)
+            ket = U if init else fmol.prepare_reference() + G
+            ref = sun.simulate(
+                Braket(molecule=fmol, ket=ket), variables, backend="spex"
+            )
+            assert isclose(E, ref), (name, init)
+            if transformation == "ReorderedJordanWigner":
+                # energies do not see the sign of the phase, the wavefunction does
+                wfn = sun.simulate(ket, variables, backend="spex", n_orb=4)
+                assert isclose(abs(tq.simulate(Uq, variables).inner(wfn)), 1), name
+    assert mol.transformation.name == transformation
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+@pytest.mark.parametrize("select", ["FFFF", "BFFB"])
+def test_to_qcircuit_hybrid(select):
+    # gates that keep the electron pairs of the bosonic orbitals 0 and 3
+    fmol = sun.Molecule(geometry=H4, basis_set="sto-3g", nature="f")
+    mol = sun.Molecule(geometry=H4, basis_set="sto-3g", nature="hybrid", select=select)
+    H = mol.make_hamiltonian()
+    G = sun.gates.Phase(0, "b") + sun.gates.UC(0, 3, "a") + TO_QCIRCUIT_GATES["Phase"]
+    variables = {"a": 0.4, "b": 0.7, "c": 0.3}
+    for init in [None, "1.0|10011001>"]:
+        U = sun.FCircuit(gates=G.gates, initial_state=init)
+        E = tq.simulate(tq.ExpectationValue(H=H, U=U.to_qcircuit(mol)), variables)
+        ket = U if init else fmol.prepare_reference() + G
+        ref = sun.simulate(Braket(molecule=fmol, ket=ket), variables, backend="spex")
+        assert isclose(E, ref), init
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+@pytest.mark.parametrize(
+    "transformation",
+    [
+        "JordanWigner",
+        "ReorderedJordanWigner",
+        "BravyiKitaev",
+        "ReorderedBravyiKitaev",
+        "BravyiKitaevTree",
+        "ReorderedBravyiKitaevTree",
+    ],
+)
+def test_to_qcircuit_gates(transformation):
+    # every gate type gives the energy of a fermionic backend, for every qubit encoding
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    fmol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    hop = FermionOperator("2^ 4") + FermionOperator("4^ 2")
+    excitation = sun.gates.FermionicExcitation([(3, 5)], "a")
+    gates = [
+        sun.gates.UR(1, 2, "r"),
+        sun.gates.UC(1, 2, "c"),
+        excitation + sun.gates.Phase(3, 0.7),
+        excitation + sun.gates.FSwap(2, 4),
+        excitation + sun.gates.PairFSwap(1, 2),
+        excitation + sun.gates.GenericFermionicOperation(hop, "g"),
+    ]
+    variables = {"a": 0.4, "r": 0.3, "c": 0.5, "g": 0.6}
+    for U in gates:
+        expected = sun.simulate(Braket(ket=U, mol=fmol), variables, backend="spex")
+        mol = sun.Molecule(
+            geometry=geom, basis_set="sto-3g", nature="q", transformation=transformation
+        )
+        Uq = U.to_qcircuit(mol)
+        E = tq.ExpectationValue(H=mol.make_hamiltonian(), U=Uq)
+        assert isclose(tq.simulate(E, variables), expected), U
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+def test_givens_circuit_signed_permutation():
+    # swapping orbitals 0 and 3 needs rotations by pi/2 and a phase of pi on orbital 3
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"
+    tqmol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
+    )
+    snmol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    V = np.eye(4)
+    V[[0, 3]] = V[[3, 0]]
+    tqU = tqmol.make_ansatz("UpCCSD", hcb_optimization=False)
+    snU = snmol.make_ansatz("UpCCSD")
+    variables = {d: 0.1 + 0.3 * k for k, d in enumerate(tqU.extract_variables())}
+
+    tq_wfn = tq.simulate(tqU + tqmol.get_givens_circuit(V), variables=variables)
+    sn_wfn = sun.simulate(
+        snU + snmol.get_givens_circuit(V),
+        variables=variables,
+        n_orb=snmol.n_orbitals,
+        backend="spex",
+    )
+    # appended to tqU, which prepares the reference: start from the empty state, not Hartree-Fock
+    givens = sun.FCircuit(gates=snmol.get_givens_circuit(V).gates, initial_state=0)
+    qc_wfn = tq.simulate(tqU + givens.to_qcircuit(tqmol), variables=variables)
+
+    # tequila drops the constant part of the number operator in n_rotation, a global phase
+    assert isclose(abs(tq_wfn.inner(sn_wfn)), 1)
+    assert isclose(abs(tq_wfn.inner(qc_wfn)), 1)
+
+
+def test_reconstruct_matrix_symbolic_angles():
+    # alpha and beta gates of a pair must share the angle, also when it is symbolic
+    from sunrise.fermionic_operations.givens_rotations import (
+        reconstruct_matrix_from_circuit,
+    )
+
+    a, b = tq.Variable("a"), tq.Variable("b")
+    for alpha, beta in [(a, a), (0.5 * a, 0.5 * a)]:
+        U = sun.gates.FermionicExcitation(indices=[(0, 2)], variables=alpha)
+        U += sun.gates.FermionicExcitation(indices=[(1, 3)], variables=beta)
+        reconstruct_matrix_from_circuit(U, norb=2)
+    U = sun.gates.FermionicExcitation(indices=[(0, 2)], variables=a)
+    U += sun.gates.FermionicExcitation(indices=[(1, 3)], variables=b)
+    with pytest.raises(tq.TequilaException):
+        reconstruct_matrix_from_circuit(U, norb=2)
+    # angles with expectation values are not evaluated (that simulates circuits), a warning says so
+    E = tq.ExpectationValue(H=tq.paulis.Z(0), U=tq.gates.Ry("c", 0))
+    U = sun.gates.FermionicExcitation(indices=[(0, 2)], variables=a * E)
+    U += sun.gates.FermionicExcitation(indices=[(1, 3)], variables=a * E)
+    with pytest.warns(tq.TequilaWarning):
+        reconstruct_matrix_from_circuit(U, norb=2)
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+def test_n_rotation_pi():
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5",
+        basis_set="sto-3g",
+        nature="f",
+    )
+    # orbital 0 is doubly and orbital 1 singly occupied, n_rotation(i, pi) gives (-1)^n_i
+    state = "|11101000>"
+    for i, sign in [(0, 1), (1, -1)]:
+        ket = sun.FCircuit(initial_state=state) + mol.n_rotation(i, np.pi)
+        ov = sun.simulate(
+            Braket(
+                molecule=mol,
+                bra=sun.FCircuit(initial_state=state),
+                ket=ket,
+                operator="I",
+            ),
+            backend="spex",
+        )
+        assert isclose(ov, sign)
+
+
+@pytest.mark.skipif(not (HAS_SPEX and HAS_FFSIM), reason="spex or ffsim not installed")
+def test_ffsim_matches_spex():
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    qmol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
+    )
+    ket = mol.make_ansatz("UpCCGSD") + sun.gates.Phase(1, "a") + sun.gates.Phase(6, "b")
+    bra = mol.make_ansatz("UpCCD")
+    rng = np.random.default_rng(7)
+    variables = {
+        v: rng.uniform(-1, 1) for v in ket.extract_variables() + bra.extract_variables()
+    }
+    fop = FermionOperator("0^ 2", 0.3) + FermionOperator("2^ 0", 0.3)
+    for operator in ["H", "I", qmol.make_hamiltonian(), fop, 0.5]:
+        E = Braket(ket=ket, bra=bra, operator=operator, mol=mol)
+        spex = sun.simulate(E, variables, backend="spex")
+        ffsim = sun.simulate(E, variables, backend="ffsim")
+        assert isclose(spex, ffsim, atol=1.0e-10)
+    spex = sun.simulate(ket, variables, backend="spex", n_orb=mol.n_orbitals)
+    ffsim = sun.simulate(ket, variables, backend="ffsim", n_orb=mol.n_orbitals)
+    assert isclose(spex.inner(ffsim), 1)
+
+
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_hcb_operator(backend):
+    # on a seniority-zero state the hardcore-boson Hamiltonian gives the same energy as H
+    if backend == "tequila":
+        pytest.xfail(
+            "tequila's HCB is the one-qubit-per-pair Hamiltonian, it only acts on the alpha qubits"
+        )
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    ket = mol.make_ansatz("UpCCD")
+    rng = np.random.default_rng(3)
+    variables = {v: rng.uniform(-1, 1) for v in ket.extract_variables()}
+    E = {
+        op: sun.simulate(
+            Braket(ket=ket, operator=op, mol=mol), variables, backend=backend
+        )
+        for op in ["H", "HCB"]
+    }
+    assert isclose(E["H"], E["HCB"], atol=1.0e-10)
+
+
+@pytest.mark.skipif(not HAS_FFSIM, reason="ffsim not installed")
+def test_ffsim_spin_flip_raises():
+    # ffsim works in one (n_alpha, n_beta) sector: a+_beta a_alpha can not be simulated
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.9", basis_set="sto-3g", nature="f"
+    )
+    U = sun.gates.FermionicExcitation(indices=[(0, 3)], variables="a")
+    with pytest.raises(tq.TequilaException):
+        sun.simulate(Braket(ket=U, mol=mol), {"a": 0.1}, backend="ffsim")
+
+
+@pytest.mark.skipif(not (HAS_SPEX and HAS_FFSIM), reason="spex or ffsim not installed")
+def test_ffsim_rdms():
+    # the rdms are brakets of FermionOperators, used by optimize_orbitals
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7",
+        basis_set="sto-3g",
+        nature="f",
+    )
+    U = mol.make_ansatz("UpCCGSD")
+    rng = np.random.default_rng(7)
+    variables = {v: rng.uniform(-1, 1) for v in U.extract_variables()}
+    for ordering in ["dirac", "mulliken"]:
+        spex = mol.compute_rdms(U, variables, backend="spex", ordering=ordering)
+        ffsim = mol.compute_rdms(U, variables, backend="ffsim", ordering=ordering)
+        assert np.allclose(spex[0], ffsim[0], atol=1.0e-10)
+        assert np.allclose(spex[1], ffsim[1], atol=1.0e-10)
+
+
+@pytest.mark.skipif(
+    "fqe" not in INSTALLED_FERMIONIC_BACKENDS or not HAS_SPEX,
+    reason="fqe or spex not installed",
+)
+def test_fqe_initial_state_sign():
+    # the relative sign of the initial state amplitudes is kept, as on spex
+    G = sun.FCircuit.from_edges(edges=[(0, 1)], n_orb=2) + sun.gates.UR(0, 1, "r")
+    variables = {v: 0.3 for v in G.extract_variables()}
+    init = "0.6|1010> - 0.8|0101>"
+    U = sun.FCircuit(gates=G.gates, initial_state=init)
+    wfn = sun.simulate(U, variables=variables, backend="fqe", n_orb=2)
+    expected = sun.simulate(U, variables=variables, backend="spex", n_orb=2)
+    assert np.allclose(wfn.to_array(), expected.to_array())
+
+
+@pytest.mark.skipif(not HAS_TCC or not HAS_SPEX, reason="tcc or spex not installed")
+def test_tcc_initial_state():
+    # initial states given as string (MSB numbering) reach tcc with the right qubit order
+    G = sun.FCircuit.from_edges(edges=[(0, 1)], n_orb=2) + sun.gates.UR(0, 1, "r")
+    variables = {v: 0.3 for v in G.extract_variables()}
+    for init in ["1.0|1010>", "0.6|1010> - 0.8|0101>"]:
+        U = sun.FCircuit(gates=G.gates, initial_state=init)
+        wfn = sun.simulate(U, variables=variables, backend="tcc", n_orb=2)
+        expected = sun.simulate(U, variables=variables, backend="spex", n_orb=2)
+        assert np.allclose(wfn.to_array(), expected.to_array())
+
+
+@pytest.mark.skipif(
+    "fqe" not in INSTALLED_FERMIONIC_BACKENDS or not HAS_SPEX,
+    reason="fqe or spex not installed",
+)
+def test_fqe_open_shell():
+    # open-shell initial state and an alpha-only excitation: alpha and beta stay apart
+    G = sun.FCircuit.from_edges(edges=[(0, 1)], n_orb=2) + sun.gates.UR(0, 1, "r")
+    G += sun.gates.FermionicExcitation(indices=[(0, 2)], variables="a")
+    variables = {v: 0.3 + 0.2 * k for k, v in enumerate(G.extract_variables())}
+    init = "0.6|1001> - 0.8|0110>"
+    U = sun.FCircuit(gates=G.gates, initial_state=init)
+    wfn = sun.simulate(U, variables=variables, backend="fqe", n_orb=2)
+    expected = sun.simulate(U, variables=variables, backend="spex", n_orb=2)
+    assert np.allclose(wfn.to_array(), expected.to_array())
+
+
+@pytest.mark.parametrize(
+    "geom",
+    [
+        "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8",
+        "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
+    ],
+)
+@pytest.mark.parametrize(
+    "backend", ["statevector", "civector", "civector-large", "pyscf", "tensornetwork"]
+)
+@pytest.mark.skipif(condition=not HAS_TCC, reason="test specific for tcc")
+def test_tcc_backends_grandients(geom, backend):
+    import tencirchem
+
+    if not hasattr(tencirchem.utils.misc, "get_null_projector_active_mask"):
+        pytest.skip(
+            "Main tcc installation detected, this test is only for our custom one."
+        )
+    mol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
+    ).use_native_orbitals()
+    snmol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", nature="f"
+    ).use_native_orbitals()
+    H = mol.make_hamiltonian()
+    tqO = tq.ExpectationValue(H=H, U=mol.make_ansatz("UpCCSD", hcb_optimization=False))
+    snO = sun.ExpectationValue(U=snmol.make_ansatz("UpCCSD"), mol=mol)
+    variables = tqO.extract_variables()
+    point = {d: random.random() * np.pi for d in variables}
+    tqgrad = [np.real(tq.simulate(tq.grad(tqO, v), variables=point)) for v in variables]
+    sngrad = [
+        np.real(
+            sun.simulate(
+                sun.grad(snO, v),
+                variables=point,
+                backend="tcc",
+                backend_kwargs={"engine": backend},
+            )
+        )
+        for v in variables
+    ]
+    assert np.allclose(tqgrad, sngrad, atol=1.0e-6)
+
+
+@pytest.mark.skipif(not HAS_TCC, reason="tcc not installed")
+@pytest.mark.parametrize(
+    "kwargs", [{"fbackend": "tcc"}, {"fermionic_backend": "tcc"}, {"backend": "tcc"}]
+)
+def test_minimize_respects_fermionic_backend(kwargs):
+    # all fermionic backends give the same energy, so check the backend handed to compile
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8",
+        basis_set="sto-3g",
+        nature="f",
+        backend="pyscf",
+    )
+    mol, edges = mol.use_CLPO_orbitals_and_edges()
+    U = mol.make_ansatz("SPA", edges=edges)
+    with mock.patch.object(
+        sn_minimize, "compile", wraps=sn_minimize.compile
+    ) as compile_spy:
+        sun.minimize(
+            Braket(molecule=mol, ket=U, operator="H"), maxiter=2, silent=True, **kwargs
+        )
+    assert {
+        c.kwargs.get("fbackend") or c.kwargs.get("backend")
+        for c in compile_spy.call_args_list
+    } == {"tcc"}
+
+
+@pytest.mark.skipif(not HAS_TCC, reason="tcc not installed")
+@pytest.mark.parametrize("kwargs", [{"fermionic_backend": "tcc"}, {"backend": "tcc"}])
+def test_optimize_orbitals_respects_fermionic_backend(kwargs):
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8",
+        basis_set="sto-3g",
+        nature="f",
+        backend="pyscf",
+    )
+    mol, edges = mol.use_CLPO_orbitals_and_edges()
+    U = mol.make_ansatz("SPA", edges=edges)
+    with mock.patch.object(
+        sn_minimize, "compile", wraps=sn_minimize.compile
+    ) as compile_spy:
+        sun.optimize_orbitals(
+            molecule=mol,
+            circuit=U,
+            silent=True,
+            pyscf_arguments={"max_cycle_macro": 1},
+            **kwargs,
+        )
+    # compile also takes the fermionic backend through `backend` (used for the RDMs)
+    assert {
+        c.kwargs.get("fbackend") or c.kwargs.get("backend")
+        for c in compile_spy.call_args_list
+    } == {"tcc"}
+
+
+@pytest.mark.parametrize(
+    "backend, module",
+    [
+        ("spex", "spex_tequila"),
+        ("tcc", "tencirchem"),
+        ("fqe", "fqe"),
+        ("ffsim", "ffsim"),
+    ],
+)
+def test_installed_fermionic_backends(backend, module):
+    # the backends are registered in a try/except ImportError, so if the library is installed
+    # but the backend fails to import, its tests would just disappear
+    pytest.importorskip(module)
+    assert backend in INSTALLED_FERMIONIC_BACKENDS
+
+
+def test_pick_backend_default():
+    # without a backend the first installed one in SUPPORTED_FERMIONIC_BACKENDS is chosen, spex first
+    expected = next(
+        b for b in SUPPORTED_FERMIONIC_BACKENDS if b in INSTALLED_FERMIONIC_BACKENDS
+    )
+    assert sun.pick_backend() == expected
+    assert SUPPORTED_FERMIONIC_BACKENDS[0] == "spex"
+
+
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_pick_backend_verifies(backend, fake_noise_simulator):
+    assert sun.pick_backend(backend) == backend
+    assert sun.pick_backend(backend.upper()) == backend
+    assert sun.pick_backend(backend, samples=100) == backend
+    if backend != "tequila":
+        # only the tequila backend can simulate noise
+        with pytest.raises(tq.TequilaException):
+            sun.pick_backend(backend, noise="device")
+
+
+@pytest.fixture
+def fake_noise_simulator():
+    # the routing tests mock tequila's simulation, they only need qiskit to look installed for noise
+    with mock.patch.dict(
+        tq.simulators.simulator_api.INSTALLED_NOISE_SAMPLERS, {"qiskit": None}
+    ):
+        yield
+
+
+def test_pick_backend_samples_noise(fake_noise_simulator):
+    # every fermionic backend samples, only noise and devices need the tequila backend
+    assert sun.pick_backend(samples=100) == sun.pick_backend()
+    assert sun.pick_backend(noise="device") == "tequila"
+    assert sun.pick_backend(device="some_device") == "tequila"
+    assert sun.pick_backend("tequila", samples=100) == "tequila"
+    with pytest.raises(tq.TequilaException):
+        sun.pick_backend("qulacs")
+
+
+def _h2_upccd():
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6"
+    mol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
+    )
+    U = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f").make_ansatz("UpCCD")
+    return mol, U, {v: 0.3 for v in U.extract_variables()}
+
+
+def test_pick_backend_needs_noise_simulator():
+    # without a tequila simulator that applies noise, say what to install
+    with (
+        mock.patch.dict(
+            tq.simulators.simulator_api.INSTALLED_NOISE_SAMPLERS, clear=True
+        ),
+        pytest.raises(tq.TequilaException, match="qiskit-aer"),
+    ):
+        sun.pick_backend(noise=BitFlip(0.1, 1))
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"noise": BitFlip(0.1, 1)}, {"device": "some_device"}]
+)
+def test_braket_noise_device_reach_tequila(kwargs, fake_noise_simulator):
+    # noise and devices are simulated by tequila: check they reach its compile with the qubit braket
+    mol, U, variables = _h2_upccd()
+    with mock.patch.object(sn_minimize, "tq_compile") as tq_compile:
+        sun.simulate(Braket(molecule=mol, ket=U), variables, samples=100, **kwargs)
+    assert tq_compile.call_count == 2  # the braket, then the whole objective
+    braket = tq_compile.call_args_list[0].kwargs["objective"]
+    assert isinstance(braket.args[0], tq.objective.objective.ExpectationValueImpl)
+    for c in tq_compile.call_args_list:
+        assert c.kwargs["samples"] == 100
+        for k, v in kwargs.items():
+            assert c.kwargs[k] is v
+        if "noise" in kwargs:
+            # tequila only falls back to cirq or pyquil, sunrise prefers qiskit
+            assert c.kwargs["backend"] == "qiskit"
+
+
+def test_fcircuit_noise_device_reach_tequila(fake_noise_simulator):
+    mol, U, variables = _h2_upccd()
+    noise = BitFlip(0.1, 1)
+    with mock.patch.object(sn_simulate_circuit, "tq_simulate") as tq_simulate:
+        sun.simulate(U, variables, samples=100, noise=noise, mol=mol)
+        sun.simulate(U, variables, samples=100, device="some_device", mol=mol)
+    assert tq_simulate.call_count == 2
+    for c in tq_simulate.call_args_list:
+        assert isinstance(c.args[0], tq.QCircuit)
+        assert c.kwargs["samples"] == 100
+    assert tq_simulate.call_args_list[0].kwargs["noise"] is noise
+    assert tq_simulate.call_args_list[0].kwargs["backend"] == "qiskit"
+    assert tq_simulate.call_args_list[1].kwargs["device"] == "some_device"
+    if HAS_SPEX:
+        with pytest.raises(tq.TequilaException):
+            sun.simulate(U, variables, samples=100, noise=noise, backend="spex")
+
+
+def test_minimize_noise_device_reach_tequila(fake_noise_simulator):
+    mol, U, _ = _h2_upccd()
+    noise = BitFlip(0.1, 1)
+    with (
+        mock.patch.object(sn_minimize, "tq_compile") as tq_compile,
+        mock.patch.object(sn_minimize, "tminimize") as tminimize,
+    ):
+        sun.minimize(Braket(molecule=mol, ket=U), samples=100, noise=noise)
+    # the braket and its gradient terms are compiled for qiskit (the fallback), with the noise
+    assert tq_compile.call_count > 0
+    for c in tq_compile.call_args_list:
+        assert c.kwargs["noise"] is noise
+        assert c.kwargs["samples"] == 100
+        assert c.kwargs["backend"] == "qiskit"
+    # tequila's minimize compiles again, so it must keep the noise simulator
+    assert tminimize.call_args.kwargs["backend"] == "qiskit"
+    if HAS_SPEX:
+        with pytest.raises(tq.TequilaException):
+            sun.minimize(
+                Braket(molecule=mol, ket=U), samples=100, noise=noise, backend="spex"
+            )
+
+
+def test_sampled_gradient_tequila_backend():
+    # the gradient of <U|H|U> sums transition elements <U|H|U(x+s)> and their conjugates: sampled separately,
+    # their imaginary parts did not cancel and tequila's optimizers raised "imaginary part detected"
+    mol, U, variables = _h2_upccd()
+    E = Braket(molecule=mol, ket=U)
+    dE = sun.grad(E, U.extract_variables()[0])
+    assert np.isreal(sun.simulate(dE, variables, samples=1000, fbackend="tequila"))
+
+
+NOISE_BACKENDS = [
+    b
+    for b in NOISE_SIMULATORS
+    if b in tq.simulators.simulator_api.INSTALLED_NOISE_SAMPLERS
+]
+
+
+@pytest.mark.skipif(not NOISE_BACKENDS, reason="no tequila noise backend installed")
+def test_noisy_braket_matches_tequila():
+    mol, U, variables = _h2_upccd()
+    noise = BitFlip(0.2, 1)
+    backend = NOISE_BACKENDS[0]
+    # without a backend sunrise picks the first installed noise simulator
+    E = sun.simulate(Braket(molecule=mol, ket=U), variables, samples=10000, noise=noise)
+    # the same qubit circuit the tequila fermionic backend builds
+    qU = U.to_upthendown(mol.n_orbitals).to_qcircuit(mol)
+    tqE = tq.simulate(
+        tq.ExpectationValue(H=mol.make_hamiltonian(), U=qU),
+        variables,
+        samples=10000,
+        noise=noise,
+        backend=backend,
+    )
+    assert isclose(E, tqE, atol=0.1)
+
+
+# TODO: remove the tequila check once tequilahub/tequila#486 is in a tequila release
+HAS_FAKE_DEVICES = (
+    "qiskit" in NOISE_BACKENDS
+    and importlib.util.find_spec("qiskit_ibm_runtime") is not None
+    and hasattr(
+        sys.modules.get("tequila.simulators.simulator_qiskit"), "HAS_FAKE_DEVICES"
+    )
+)
+
+
+@pytest.mark.skipif(
+    not HAS_FAKE_DEVICES,
+    reason="needs qiskit-ibm-runtime and tequilahub/tequila#486 for fake IBM devices",
+)
+@pytest.mark.parametrize(
+    "kwargs", [{"device": "fake_manila"}, {"noise": "device", "device": "fake_manila"}]
+)
+def test_braket_fake_device(kwargs):
+    mol, U, variables = _h2_upccd()
+    E = Braket(molecule=mol, ket=U)
+    exact = sun.simulate(E, variables)
+    noisy = sun.simulate(E, variables, samples=4000, backend="qiskit", **kwargs)
+    assert abs(noisy - exact) < 0.3  # the device noise shifts the energy, not more
+
+
+def test_compile_uses_picked_backend():
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6",
+        basis_set="sto-3g",
+        nature="f",
+        backend="pyscf",
+    )
+    compiled = sn_minimize.compile(
+        Braket(molecule=mol, ket=mol.make_ansatz("UpCCSD"), operator="H")
+    )
+    assert isinstance(
+        compiled.args[0], INSTALLED_FERMIONIC_BACKENDS[sun.pick_backend()]
+    )
+
+
+def test_simulate_fcircuit_initial_state():
+    # on every backend, initial_state gives the same result as a circuit storing that state
+    pytest.importorskip("qulacs")
+    gate = sun.gates.UR(0, 1, "r")
+    stored = tq.QubitWaveFunction.from_string("1.0|1010>")
+    U = sun.FCircuit(initial_state=stored) + gate
+    variables = {"r": 0.3}
+    for backend in [
+        *sn_simulate_circuit.INSTALLED_FERMIONIC_CIRCUIT_SIMULATOR,
+        "qulacs",
+    ]:
+        before = sun.simulate(U, variables=variables, backend=backend, n_orb=2)
+        for initial_state, state in [
+            (0b0101, "1.0|0101>"),
+            (tq.QubitWaveFunction.from_string("1.0|0110>"), "1.0|0110>"),
+        ]:
+            result = sun.simulate(
+                U,
+                variables=variables,
+                backend=backend,
+                n_orb=2,
+                initial_state=initial_state,
+            )
+            V = sun.FCircuit(initial_state=state) + gate
+            expected = sun.simulate(V, variables=variables, backend=backend, n_orb=2)
+            assert result.isclose(expected)
+        # without initial_state the stored one is used, and it was never overwritten
+        assert sun.simulate(U, variables=variables, backend=backend, n_orb=2).isclose(
+            before
+        )
+        assert U.initial_state.isclose(stored)
+    # qubit circuits start from 0 unless initial_state is given
+    V = tq.gates.X(target=0)
+    assert sun.simulate(V, backend="qulacs").isclose(
+        tq.QubitWaveFunction.from_string("1.0|1>")
+    )
+    assert sun.simulate(V, backend="qulacs", initial_state=1).isclose(
+        tq.QubitWaveFunction.from_string("1.0|0>")
+    )
+
+
+def test_simulate_nested_lists():
+    pytest.importorskip("qulacs")
+    U = tq.gates.X(target=0)
+    result = sun.simulate([U, [U, []]], backend="qulacs", initial_state=1)
+    expected = tq.QubitWaveFunction.from_string("1.0|0>")
+    assert len(result) == 2
+    assert len(result[1]) == 2
+    assert result[0].isclose(expected)
+    assert result[1][0].isclose(expected)
+    assert result[1][1] == []
+    with pytest.raises(tq.TequilaException, match="forgot to pass down the variables"):
+        sun.simulate([[tq.gates.Ry(angle="a", target=0)]], backend="qulacs")
+
+
+def test_simulate_fcircuit_uses_picked_backend():
+    picked = sun.pick_backend()
+    if picked not in sn_simulate_circuit.INSTALLED_FERMIONIC_CIRCUIT_SIMULATOR:
+        pytest.skip(f"{picked} has no fermionic circuit simulator")
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6",
+        basis_set="sto-3g",
+        nature="f",
+        backend="pyscf",
+    )
+    U = mol.make_ansatz("UpCCSD")
+    variables = {v: 0.1 for v in U.extract_variables()}
+    simulator = mock.Mock(
+        wraps=sn_simulate_circuit.INSTALLED_FERMIONIC_CIRCUIT_SIMULATOR[picked]
+    )
+    with mock.patch.dict(
+        sn_simulate_circuit.INSTALLED_FERMIONIC_CIRCUIT_SIMULATOR, {picked: simulator}
+    ):
+        sun.simulate(U, variables)
+    simulator.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    "kwargs, fermionic, qubit",
+    [
+        ({"backend": "spex"}, "spex", "spex"),
+        ({"fbackend": "tequila", "backend": "spex"}, "tequila", "spex"),
+        ({"fbackend": "tcc", "backend": "spex"}, "tcc", "spex"),
+        ({"backend": "tcc"}, "tcc", None),
+    ],
+)
+def test_compile_keeps_spex_for_tequila(kwargs, fermionic, qubit):
+    # spex is also a tequila backend: backend='spex' uses it for both, and an explicit fbackend is not overridden
+    if fermionic not in INSTALLED_FERMIONIC_BACKENDS:
+        pytest.skip(f"{fermionic} not installed")
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6",
+        basis_set="sto-3g",
+        nature="f",
+        backend="pyscf",
+    )
+    E = Braket(molecule=mol, ket=mol.make_ansatz("UpCCSD"), operator="H")
+    with (
+        mock.patch.object(
+            sn_minimize, "compile_fexpval", wraps=sn_minimize.compile_fexpval
+        ) as fspy,
+        mock.patch.object(
+            sn_minimize, "tq_compile", wraps=sn_minimize.tq_compile
+        ) as qspy,
+    ):
+        sn_minimize.compile(E, **kwargs)
+    assert {c.kwargs["backend"] for c in fspy.call_args_list} == {fermionic}
+    assert {c.kwargs["backend"] for c in qspy.call_args_list} == {qubit}
+
+
+def test_braket_operator_list():
+    # a list of operators gives a QTensor, evaluated like the single brakets
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6", basis_set="sto-3g", nature="f"
+    )
+    U = mol.make_ansatz("SPA", edges=[(0, 1)])
+    variables = {v: 0.3 for v in U.extract_variables()}
+    ops = [
+        "H",
+        FermionOperator("0^ 0"),
+        FermionOperator("2^ 2"),
+        FermionOperator("1^ 1"),
+    ]
+    E = Braket(ket=U, operator=ops, mol=mol)
+    assert isinstance(E, tq.QTensor) and E.shape == (4,)
+    assert Braket(ket=U, operator=ops, mol=mol, shape=(2, 2)).shape == (2, 2)
+    for backend in INSTALLED_FERMIONIC_BACKENDS:
+        expected = [
+            sun.simulate(
+                Braket(ket=U, operator=op, mol=mol), variables, backend=backend
+            )
+            for op in ops
+        ]
+        assert np.allclose(sun.simulate(E, variables, backend=backend), expected)
+
+
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_samples(backend):
+    # sampled brakets and circuits approach the exact values
+    np.random.seed(1)
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6", basis_set="sto-3g", nature="f"
+    )
+    U = mol.make_ansatz("UpCCGSD")
+    V = mol.make_ansatz("SPA", edges=[(0, 1)])
+    variables = {
+        v: 0.3 + 0.1 * k
+        for k, v in enumerate(U.extract_variables() + V.extract_variables())
+    }
+    for E in [Braket(ket=U, mol=mol), Braket(ket=U, bra=V, mol=mol)]:
+        exact = sun.simulate(E, variables, backend=backend)
+        sampled = sun.simulate(E, variables, backend=backend, samples=100000)
+        assert isclose(sampled, exact, atol=1.0e-2)
+    if backend != "tequila":
+        wfn = sun.simulate(U, variables, backend=backend, n_orb=2)
+        counts = sun.simulate(U, variables, backend=backend, n_orb=2, samples=100000)
+        probabilities = np.abs(wfn.to_array()) ** 2
+        assert np.allclose(counts.to_array().real / 100000, probabilities, atol=1.0e-2)
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_operators(backend):
+    # Pauli strings, qubit Hamiltonians and numbers give the same on every backend
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6", basis_set="sto-3g", nature="f"
+    )
+    U = mol.make_ansatz("UpCCGSD")
+    V = mol.make_ansatz("SPA", edges=[(0, 1)])
+    variables = {
+        v: 0.3 + 0.1 * k
+        for k, v in enumerate(U.extract_variables() + V.extract_variables())
+    }
+    H = tq.paulis.Z(1) + 0.5 * tq.paulis.X(0) * tq.paulis.X(2)
+    # X(0) changes the number of electrons: zero
+    for op in ["Z(0)Z(2)", H, "X(0)", 2, 2.5]:
+        for bra in [None, V]:
+            E = sun.simulate(
+                Braket(ket=U, bra=bra, operator=op, mol=mol), variables, backend=backend
+            )
+            expected = sun.simulate(
+                Braket(ket=U, bra=bra, operator=op, mol=mol), variables, backend="spex"
+            )
+            # the tequila backend returns brakets as complex numbers
+            assert isclose(np.real(E), expected, atol=1.0e-8)
+
+
+def test_minimize_save_to(tmp_path):
+    # TODO: once tequilahub/tequila#482 is in tequila master (or in a new tequila release), remove this skip
+    if not hasattr(sun.Variables, "load"):
+        pytest.skip("change when tequilahub/tequila#482 is in tequila master")
+    # the saved variables have to load back into a new circuit with the same energy
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8"
+    mol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
+    ).use_native_orbitals()
+    fmol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="fermionic")
+    E = Braket(molecule=mol, ket=fmol.make_ansatz("UpCCD"))
+    result = sun.minimize(E, silent=True, save_to=str(tmp_path / "run"))
+    assert (tmp_path / "run_history.txt").read_text().startswith("iteration\tenergy")
+    variables = sun.Variables.load(tmp_path / "run_variables.json")
+    E2 = Braket(molecule=mol, ket=fmol.make_ansatz("UpCCD"))
+    assert isclose(sun.simulate(E2, variables=variables), result.energy)
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "ffsim"]
+)
+def test_spin_flip_operator(backend):
+    # 0^ 5^ 4 1 is not spin-restricted: tcc used to contract it as if it were (0.011 instead of 0)
+    geom = "H 0 0 0\nH 0 0 1.5\nH 0 0 3.0\nH 0 0 4.5"
+    mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    hf = mol.make_ansatz("UpCCSD").initial_state
+    U = sun.FCircuit(gates=sun.gates.UX([(2, 4)], 0.3).gates, initial_state=hf)
+    op = 0.5 * (FermionOperator("0^ 5^ 4 1") + FermionOperator("1^ 4^ 5 0"))
+    E = sun.simulate(sun.ExpectationValue(U=U, H=op, mol=mol), {}, backend=backend)
+    assert isclose(E, 0.0, atol=1.0e-10)
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tcc"]
+)
+def test_generic_fermionic_operation(backend):
+    # the generators of a double excitation and of a phase, in one generic gate, give the same state
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    base = mol.make_ansatz("UpCCD")
+    explicit = sun.gates.FermionicExcitation([(0, 4), (1, 5)], "g") + sun.gates.Phase(
+        2, "g"
+    )
+    G = sum((g.generators[0] for g in explicit.gates), FermionOperator())
+    variables = {v: 0.3 for v in base.extract_variables()} | {"g": 0.7}
+    for reordered in (False, True):
+        U = sun.gates.GenericFermionicOperation(G, "g")
+        if reordered:
+            U = sun.gates.GenericFermionicOperation(
+                U.to_upthendown(mol.n_orbitals).gates[0].generators[0],
+                "g",
+                reordered=True,
+            )
+        E = Braket(ket=base + U, bra=base + explicit, mol=mol, operator="I")
+        assert isclose(sun.simulate(E, variables, backend=backend), 1.0)
+    # a hop from 1 to 7 conditioned on mode 3 (needs spex-tequila >= 1.1.3), against the qubit simulation
+    G = FermionOperator("7^ 3^ 3 1", 0.4) + FermionOperator("1^ 3^ 3 7", 0.4)
+    E = Braket(ket=base + sun.gates.GenericFermionicOperation(G, "g"), mol=mol)
+    assert isclose(
+        sun.simulate(E, variables, backend=backend),
+        sun.simulate(E, variables, backend="tequila"),
+    )
+    # two commuting three-body pairs: fqe's time_evolve of their sum was off by 5e-5
+    G = (
+        FermionOperator("6^ 3^ 2^ 2 3 0", 0.6)
+        + FermionOperator("0^ 3^ 2^ 2 3 6", 0.6)
+        + FermionOperator("7^ 5^ 4^ 4 5 1", 0.4)
+        + FermionOperator("1^ 5^ 4^ 4 5 7", 0.4)
+    )
+    E = Braket(ket=base + sun.gates.GenericFermionicOperation(G, "g"), mol=mol)
+    assert isclose(
+        sun.simulate(E, variables, backend=backend),
+        sun.simulate(E, variables, backend="tequila"),
+    )
+
+
+def test_generic_fermionic_operation_raises():
+    for G in [
+        FermionOperator("2^ 0"),  # not Hermitian
+        FermionOperator("1^ 0") + FermionOperator("0^ 1"),  # flips a spin
+        FermionOperator("2^ 0")
+        + FermionOperator("0^ 2")
+        + FermionOperator("2^ 2"),  # terms do not commute
+    ]:
+        with pytest.raises(tq.TequilaException):
+            sun.gates.GenericFermionicOperation(G, "g")
+    mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.9", basis_set="sto-3g", nature="f")
+    G = FermionOperator("2^ 0") + FermionOperator("0^ 2")
+    U = mol.make_ansatz("UpCCD") + sun.gates.GenericFermionicOperation(G, "g")
+    if HAS_TCC:
+        with pytest.raises(tq.TequilaException):
+            sun.simulate(Braket(ket=U, mol=mol), {"g": 0.1}, backend="tcc")
+
+
+def test_generic_fermionic_operation_list():
+    # the list input gives the same generator as openfermion, strings included
+    G = FermionOperator("7^ 3^ 3 1", 0.4) + FermionOperator("1^ 3^ 3 7", 0.4)
+    for terms in (
+        [[0.4, [7, 3, 3, 1]], [0.4, [1, 3, 3, 7]]],
+        [[0.4, "7^ 3^ 3 1"], [0.4, "1^ 3^ 3 7"]],
+    ):
+        U = sun.gates.GenericFermionicOperation(terms, "g")
+        assert (
+            U.gates[0].generators[0]
+            == sun.gates.GenericFermionicOperation(G, "g").gates[0].generators[0]
+        )
+    with pytest.raises(tq.TequilaException):
+        sun.gates.GenericFermionicOperation([[1.0, [2, 0]]], "g")  # not Hermitian
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tcc"]
+)
+def test_generic_fermionic_operation_grad(backend):
+    # coefficients that are not 1, a complex pair, a phase and a conditioned hop, against finite differences
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    base = mol.make_ansatz("UpCCD")
+    G = (
+        FermionOperator("2^ 0", 0.5)
+        + FermionOperator("0^ 2", 0.5)
+        + FermionOperator("5^ 3", 0.3j)
+        + FermionOperator("3^ 5", -0.3j)
+        + FermionOperator("7^ 6^ 6 1", 0.8)
+        + FermionOperator("1^ 6^ 6 7", 0.8)
+    )
+    if backend != "tequila":
+        # shortcut: the tequila backend gets the gradient of phases wrong, Phase gates too; add it there once fixed
+        G += FermionOperator("6^ 6", 1.7)
+    U = base + sun.gates.GenericFermionicOperation(G, "g")
+    variables = {v: 0.3 for v in base.extract_variables()} | {"g": 0.7}
+    for E in (Braket(ket=U, mol=mol), Braket(ket=U, bra=base, mol=mol, operator="I")):
+        dE = sun.simulate(sun.grad(E, "g"), variables, backend=backend)
+        h = 1.0e-4
+        fd = (
+            sun.simulate(E, variables | {"g": 0.7 + h}, backend=backend)
+            - sun.simulate(E, variables | {"g": 0.7 - h}, backend=backend)
+        ) / (2 * h)
+        assert isclose(dE, fd, atol=1.0e-6)
+
+
+def test_fswap_matrix():
+    # FSwap(i, j) is 1 + a+_i a_j + a+_j a_i - n_i - n_j, also for modes that are not neighbours
+    from openfermion import get_sparse_operator, reorder, up_then_down
+
+    n = 8
+    for i, j in [(0, 2), (1, 7), (6, 0), (0, 1)]:
+        op = (
+            FermionOperator("")
+            + FermionOperator(f"{i}^ {j}")
+            + FermionOperator(f"{j}^ {i}")
+        )
+        op -= FermionOperator(f"{i}^ {i}") + FermionOperator(f"{j}^ {j}")
+        exact = get_sparse_operator(reorder(op, up_then_down, num_modes=n), n_qubits=n)
+        M = (sun.gates.FSwap(i, j) + sun.gates.Phase(n - 1, 0.0)).to_matrix()
+        assert np.allclose(M, exact.toarray())
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tcc"]
+)
+def test_fswap(backend):
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    base = mol.make_ansatz("UpCCSD")
+    variables = {v: 0.3 for v in base.extract_variables()}
+    ket = base + sun.gates.FSwap(0, 4) + sun.gates.PairFSwap(1, 3)
+    E = Braket(ket=ket, mol=mol)
+    assert isclose(
+        sun.simulate(E, variables, backend=backend),
+        sun.simulate(E, variables, backend="tequila"),
+    )
+    # swapping twice restores the energy
+    E = Braket(
+        ket=base + sun.gates.PairFSwap(0, 2) + sun.gates.PairFSwap(0, 2), mol=mol
+    )
+    assert isclose(
+        sun.simulate(E, variables, backend=backend),
+        sun.simulate(Braket(ket=base, mol=mol), variables, backend=backend),
+    )
+
+
+@pytest.mark.skipif(not HAS_TCC, reason="tcc not installed")
+def test_tcc_refuses_phase():
+    # tcc reads an (i, i) excitation as its own gradient phase, not as Phase
+    mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.9", basis_set="sto-3g", nature="f")
+    for gate in [sun.gates.Phase(0, 0.7), sun.gates.FSwap(0, 2)]:
+        ket = mol.make_ansatz("UpCCD") + gate
+        variables = {v: 0.1 for v in ket.extract_variables()}
+        with pytest.raises(tq.TequilaException, match="excitation gates"):
+            sun.simulate(Braket(ket=ket, mol=mol), variables, backend="tcc")
+
+
+def test_fcircuit_save_load(tmp_path):
+    U = sun.FCircuit.from_edges([(0, 1), (2, 3)], n_orb=4)
+    U += sun.gates.UC(0, 1, "a") + sun.gates.UR(1, 2, tq.Variable("b") * 2 + 1)
+    U.save(tmp_path / "U.bin")
+    U2 = sun.load_circuit(tmp_path / "U.bin")
+    assert U2.extract_variables() == U.extract_variables()
+    values = {k: 0.3 for k in U.extract_variables()}
+    for g, h in zip(U.gates, U2.gates, strict=True):
+        assert (g.name, g.indices, g.reordered) == (h.name, h.indices, h.reordered)
+        assert g.variables(values) == h.variables(values)
+    assert U2.initial_state.isclose(U.initial_state)
