@@ -1107,18 +1107,25 @@ def test_constant_fermion_operator(backend):
         geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6", basis_set="sto-3g", nature="f"
     )
     U = mol.make_ansatz("UpCCD")
-    variables = {v: 0.4 for v in U.extract_variables()}
+    V = mol.make_ansatz("SPA", edges=[(0, 1)])
+    variables = {
+        v: 0.4 + 0.5 * k
+        for k, v in enumerate(U.extract_variables() + V.extract_variables())
+    }
     c, n = FermionOperator((), 2.5), FermionOperator("0^ 0")
 
-    def evaluate(op):
-        E = Braket(ket=U, operator=op, mol=mol)
-        return sun.simulate(E, variables, backend=backend)
+    def evaluate(op, bra):
+        E = Braket(ket=U, bra=bra, operator=op, mol=mol)
+        # the tequila backend returns brakets as complex numbers
+        return np.real(sun.simulate(E, variables, backend=backend))
 
-    assert isclose(evaluate(c), 2.5)
-    assert isclose(evaluate(FermionOperator()), 0.0, atol=1.0e-10)
-    assert isclose(evaluate(c + n), 2.5 + evaluate(n))
-    # only a constant after normal ordering
-    assert isclose(evaluate(n + FermionOperator("0 0^")), 1.0)
+    for bra in [None, V]:
+        overlap = evaluate(1, bra)
+        assert isclose(evaluate(c, bra), 2.5 * overlap)
+        assert isclose(evaluate(FermionOperator(), bra), 0.0, atol=1.0e-10)
+        assert isclose(evaluate(c + n, bra), 2.5 * overlap + evaluate(n, bra))
+        # only a constant after normal ordering
+        assert isclose(evaluate(n + FermionOperator("0 0^"), bra), overlap)
 
 
 def test_minimize_save_to(tmp_path):
