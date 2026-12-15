@@ -58,22 +58,7 @@ pip install -e .
 Noisy and device simulations are optional too: they need a tequila qubit simulator with noise, e.g.
 `pip install qiskit-aer`, see [expval](src/sunrise/expval).
 
-## NWChem
-`sun.Molecule(..., backend="nwchem")` needs the [NWChem](https://nwchemgit.github.io/) program, which is not installed with sunrise. Install it from conda-forge into the environment of sunrise and it is found automatically (the `mpi_ts` builds run without `mpirun`). Any other installation is found if `nwchem` is in the `PATH`:
-```bash
-conda install -c conda-forge "nwchem=*=*mpi_ts*"
-```
-```python
-mol = sun.Molecule(geometry="Li 0 0 0\nH 0 0 1.6", basis_set="sto-3g", backend="nwchem")
-print(mol.compute_energy("ccsd(t)"))
-```
-[compare_backends.py](examples/chemistry_backends/compare_backends.py) runs the same molecule with PySCF, Psi4 and NWChem.
-
-## MEAO orbitals
-`use_MEAO_orbitals` needs the [MEAO](https://github.com/schilling-group/MEAO) package, which is not installed with sunrise:
-```bash
-pip install "MEAO @ git+https://github.com/schilling-group/MEAO"
-```
+Also optional: [NWChem](src/sunrise/molecules) as chemistry backend and [MEAO](src/sunrise/orbital_transformations) orbitals.
 
 # Quick start
 ```python

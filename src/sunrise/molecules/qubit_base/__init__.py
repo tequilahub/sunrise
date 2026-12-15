@@ -213,7 +213,7 @@ def Molecule(
     if backend not in INSTALLED_QCHEMISTRY_BACKENDS:
         raise ImportError(
             str(backend)
-            + " was not found on your system, see the installation section of the README"
+            + " was not found on your system, see the README of sunrise.molecules"
         )
 
     if guess_wfn is not None and backend != "psi4":

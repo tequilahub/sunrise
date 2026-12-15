@@ -1414,7 +1414,7 @@ class QuantumChemistryBase:
     ):
         """Return the molecule in Maximally Entangled Atomic Orbitals (MEAO).
 
-        The orbitals come from the original MEAO code (installed separately, see the README),
+        The orbitals come from the original MEAO code (installed separately, see the README of ``orbital_transformations``),
         through ``sunrise.orbital_transformations.MEAO.generate_MEAO_molecule``.
 
         Parameters

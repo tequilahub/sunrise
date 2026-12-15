@@ -43,7 +43,7 @@ def generate_MEAO_molecule(
 
     Interface with the original MEAO code (https://github.com/schilling-group/MEAO) through PySCF.
     The MEAOs are optimized in the space of the intrinsic atomic orbitals (IAOs) of the Hartree-Fock
-    occupied orbitals. MEAO is not installed with sunrise, see the README.
+    occupied orbitals. MEAO is not installed with sunrise, see the README of ``orbital_transformations``.
 
     Parameters
     ----------

@@ -16,8 +16,6 @@ Integrals come from [PySCF](https://pyscf.org/), [Psi4](https://psicode.org/), [
 
 Above 2 GB of two-body integrals, PySCF and Psi4 store Cholesky vectors instead (tolerance 1e-8); `cholesky_tolerance=False` keeps the exact ones.
 
-NWChem is a program, not a Python package: `backend="nwchem"` runs the `nwchem` executable found in the Python environment or the `PATH` and is only used if asked for. `compute_energy` gives its MP2 to MP4, CISD, CISDT, CCSD, CCSD(T) and CCSDT energies; FCI is computed by PySCF with the NWChem integrals. The exact integrals are always computed, Cholesky vectors are stored only with `cholesky_tolerance`.
-
 Useful methods: `make_ansatz("SPA", edges=...)`, `make_hamiltonian()`, `compute_energy("fci")`, `use_native_orbitals()`, `use_CLPO_orbitals_and_edges()`, `save()`.
 
 ```python
@@ -37,4 +35,19 @@ Its circuits can be built gate by gate with `mol.UR`, `mol.UC` and `mol.make_exc
 
 Converters: `MoleculeFromPyscf`, `MoleculeToPyscf`, `MoleculeFromOpenFermion`, `MoleculeFromSunrise`.
 
-**See also:** [hybrid example](../../../examples/hybrid_molecule/README_example.py) · [tests](../../../tests/test_chemistry.py), [hybrid tests](../../../tests/test_hybrid_molecule.py)
+## NWChem
+
+[NWChem](https://nwchemgit.github.io/) is a program, not a Python package, and is not installed with sunrise. Install it from conda-forge into the environment of sunrise and it is found automatically (the `mpi_ts` builds run without `mpirun`); any other installation is found if `nwchem` is in the `PATH`:
+```bash
+conda install -c conda-forge "nwchem=*=*mpi_ts*"
+```
+
+It is only used if asked for:
+```python
+mol = sun.Molecule(geometry="Li 0 0 0\nH 0 0 1.6", basis_set="sto-3g", backend="nwchem")
+print(mol.compute_energy("ccsd(t)"))
+```
+
+`compute_energy` gives its MP2 to MP4, CISD, CISDT, CCSD, CCSD(T) and CCSDT energies; FCI is computed by PySCF with the NWChem integrals. The exact integrals are always computed, Cholesky vectors are stored only with `cholesky_tolerance`.
+
+**See also:** [hybrid example](../../../examples/hybrid_molecule/README_example.py) · [backends example](../../../examples/chemistry_backends/compare_backends.py) · [tests](../../../tests/test_chemistry.py), [hybrid tests](../../../tests/test_hybrid_molecule.py)
