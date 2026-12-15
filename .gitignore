@@ -245,6 +245,7 @@ timer.dat
 *tensor.bin
 *_pnoinfo.txt
 *.00000
+*.dill
 mad.*
 nemo_iterations
 *.cube

@@ -131,7 +131,7 @@ def _cube_plot(request: dict, workdir: str) -> dict:
     mol = load_molecule(request["molecule"])
     manager = mol.integral_manager
     world = fe.MadWorld(ndims=3, **mol.mra_parameters)
-    integrals = fe.Integrals(world)
+    integrals = fe.Integrals(world, **mol._integral_kwargs)
     geometry = fe.MolecularGeometry(
         geometry=mol.parameters.get_geometry_string(), units="angstrom", silent=True
     )
@@ -183,7 +183,7 @@ def _transform_orbitals(request: dict, workdir: str) -> dict:
     import frayedends as fe
 
     world = fe.MadWorld(ndims=3, **request["mra_parameters"])
-    integrals = fe.Integrals(madworld=world)
+    integrals = fe.Integrals(madworld=world, **request["integrals"])
     aos = [
         fe.SavedFct3D(os.path.join(request["input_dir"], f"orbital_{i}"))
         for i in range(request["n_orbitals"])
@@ -254,7 +254,7 @@ def _refine_orbitals(request: dict, workdir: str) -> dict:
     for i, f in zip(request["active"], active):
         orbitals[i] = f
 
-    integrals = fe.Integrals(madworld=world)
+    integrals = fe.Integrals(madworld=world, **request["integrals"])
     result = {
         "h": integrals.compute_kinetic_integrals(orbitals)
         + integrals.compute_potential_integrals(orbitals, vnuc),
@@ -271,9 +271,9 @@ def _refine_orbitals(request: dict, workdir: str) -> dict:
 
 # State average solvers: f(c, h, g, n_electrons, n_roots, **kwargs) -> (energies of the roots, sa rdm1, sa rdm2)
 # c, h, g: active space effective hamiltonian (g in chem ordering), energies include c
-# rdms spin summed and equally weighted over the roots, in dirac ordering as OrbitalRefinement expects
+# rdms spin summed and averaged over the roots (weights, default equal), in dirac ordering as OrbitalRefinement expects
 # New solvers: write the function and add it to _SA_SOLVERS (it runs in the worker, next to madness)
-def sa_fci(c, h, g, n_electrons, n_roots, **kwargs):
+def sa_fci(c, h, g, n_electrons, n_roots, weights=None, **kwargs):
     """pyscf singlet FCI (as examples/excited_states/h4_mra_pno_fci.py), kwargs go to fci.direct_spin0.kernel"""
     from pyscf import fci
 
@@ -284,15 +284,24 @@ def sa_fci(c, h, g, n_electrons, n_roots, **kwargs):
     if n_roots == 1:
         energies, civecs = [energies], [civecs]
     rdms = [fci.direct_spin0.make_rdm12(v, n, n_electrons) for v in civecs]
-    rdm1 = numpy.mean([r[0] for r in rdms], axis=0)
-    rdm2 = numpy.mean([r[1] for r in rdms], axis=0).swapaxes(
+    rdm1 = numpy.average([r[0] for r in rdms], axis=0, weights=weights)
+    rdm2 = numpy.average([r[1] for r in rdms], axis=0, weights=weights).swapaxes(
         1, 2
     )  # pyscf rdm2[p, q, r, s] = <p^ r^ s q>
     return numpy.asarray(energies) + c, rdm1, rdm2
 
 
 def sa_dmrg(
-    c, h, g, n_electrons, n_roots, bond_dim=100, n_sweeps=10, n_threads=8, **kwargs
+    c,
+    h,
+    g,
+    n_electrons,
+    n_roots,
+    bond_dim=100,
+    n_sweeps=10,
+    n_threads=8,
+    weights=None,
+    **kwargs,
 ):
     """block2 SU2 DMRG (as examples/excited_states/h4_mra_pno_dmrg.py), kwargs go to driver.dmrg"""
     from pyblock2.driver.core import DMRGDriver, SymmetryTypes
@@ -316,10 +325,10 @@ def sa_dmrg(
         if n_roots > 1
         else [ket]
     )
-    rdm1 = numpy.mean([driver.get_1pdm(k) for k in kets], axis=0)
+    rdm1 = numpy.average([driver.get_1pdm(k) for k in kets], axis=0, weights=weights)
     # block2 2pdm -> chem (transpose) -> dirac (swapaxes), as in the example
     rdm2 = (
-        numpy.mean([driver.get_2pdm(k) for k in kets], axis=0)
+        numpy.average([driver.get_2pdm(k) for k in kets], axis=0, weights=weights)
         .transpose(0, 3, 1, 2)
         .swapaxes(1, 2)
     )
@@ -364,9 +373,15 @@ def _state_average_exct_state_refinement(request: dict, workdir: str) -> dict:
             **request["solver_kwargs"],
         )
         history.append(energies)
+        # the weighted mean, as the averaged rdms the orbitals are refined with
+        weights = request["solver_kwargs"].get("weights")
         if (
             iteration > 0
-            and abs(numpy.mean(energies) - numpy.mean(history[-2])) < request["econv"]
+            and abs(
+                numpy.average(energies, weights=weights)
+                - numpy.average(history[-2], weights=weights)
+            )
+            < request["econv"]
         ):
             converged = True
             break
@@ -387,7 +402,7 @@ def _state_average_exct_state_refinement(request: dict, workdir: str) -> dict:
     for i, f in zip(request["active"], active):
         orbitals[i] = f
 
-    integrals = fe.Integrals(madworld=world)
+    integrals = fe.Integrals(madworld=world, **request["integrals"])
     result = {
         "h": integrals.compute_kinetic_integrals(orbitals)
         + integrals.compute_potential_integrals(orbitals, vnuc),

@@ -31,9 +31,9 @@ except ImportError:
     pass
 
 try:
-    from .pyscf_interface import QuantumChemistryPySCF
+    from .pyscf_interface import PyscfHybridBase
 
-    INSTALLED_QCHEMISTRY_BACKENDS["pyscf"] = QuantumChemistryPySCF
+    INSTALLED_QCHEMISTRY_BACKENDS["pyscf"] = PyscfHybridBase
 except ImportError:
     pass
 

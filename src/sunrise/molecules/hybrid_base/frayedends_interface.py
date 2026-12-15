@@ -5,7 +5,7 @@ from __future__ import annotations
 import typing
 import warnings
 
-from tequila import ExpectationValue, QCircuit, TequilaException, TequilaWarning, gates
+from tequila import QCircuit, TequilaException, TequilaWarning, gates
 
 from sunrise.molecules.qubit_base import ParametersQC
 from sunrise.molecules.qubit_base.frayedends_interface import (
@@ -39,41 +39,6 @@ class QuantumChemistryFrayed(FrayedEndsMixin, HybridBase):
             transformation=transformation,
             **kwargs,
         )
-
-    def compute_energy(self, method, *args, **kwargs):
-        """Compute the energy of a classical or quantum method.
-
-        Classical methods run with PySCF, quantum methods build an ansatz and minimize the energy.
-
-        Parameters
-        ----------
-        method : str
-            Classical: "HF", "MP2", "CCSD", "CCSD(T)", "FCI". Quantum: "SPA-GASD", where "SPA" and
-            letters of "GASD" can be dropped, e.g. "GSD" is the same as UpCCGSD and "SPA" alone
-            is "SPA-D". See ``make_upccgsd_ansatz``.
-        **kwargs
-            For quantum methods, keyword arguments of the minimizer.
-
-        Returns
-        -------
-        float
-        """
-
-        if any(x in method.upper() for x in ["U", "SPA", "PNO", "HCB"]):
-            # simulate entirely in HCB representation if no singles are involved
-            if "S" not in method.upper().split("-")[-1] and "HCB" not in method.upper():
-                method = "HCB-" + method
-            U = self.make_upccgsd_ansatz(name=method)
-            if "hcb" in method.lower():
-                H = self.make_hardcore_boson_hamiltonian()
-            else:
-                H = self.make_hamiltonian()
-            E = ExpectationValue(H=H, U=U)
-            from tequila import minimize
-
-            return minimize(*args, objective=E, **kwargs).energy
-        else:
-            return super().compute_energy(*args, method=method, **kwargs)
 
     def local_qubit_map(self, hcb=False, up_then_down=False):
         """Return a qubit map that orders the orbitals pair by pair.
@@ -171,7 +136,7 @@ class QuantumChemistryFrayed(FrayedEndsMixin, HybridBase):
             ``[((0, 3),), ((1, 4),)]`` (see ``make_pno_upccgsd_ansatz``). They replace the indices
             given by the name in every layer.
         **kwargs
-            Passed to the base class, e.g. ``spin_adapt_singles`` (default False here).
+            Passed to the base class, e.g. ``spin_adapt_singles`` (default True here).
 
         Returns
         -------
@@ -181,6 +146,22 @@ class QuantumChemistryFrayed(FrayedEndsMixin, HybridBase):
         --------
         >>> U = mol.make_upccgsd_ansatz(name="HCB-PNO-UpCCD")
         """
+        if (
+            not any(o.pair is not None for o in self.orbitals)
+            and "SPA" not in name.upper()
+            and "PNO" not in name.upper()
+        ):
+            # no PNO structure (e.g. projected, CLPO or refined orbitals): the excitations of the base class
+            return super().make_upccgsd_ansatz(
+                include_reference=include_reference,
+                name=name,
+                indices=indices,
+                label=label,
+                order=order,
+                hcb_optimization=hcb_optimization,
+                neglect_z=bool(neglect_z),
+                **kwargs,
+            )
         # check if the used qubit encoding has a hcb transformation
         try:
             have_hcb_trafo = self.transformation.hcb_to_me() is not None
@@ -243,7 +224,6 @@ class QuantumChemistryFrayed(FrayedEndsMixin, HybridBase):
                 f"direct_compiling={direct_compiling} demanded but no hcb_to_me in transformation={self.transformation}\ntry transformation='ReorderedJordanWigner' "
             )
 
-        name = name.upper()
         if order is None:
             try:
                 if "-" in name:
@@ -430,6 +410,9 @@ class QuantumChemistryFrayed(FrayedEndsMixin, HybridBase):
             Formatted excitation indices, see ``format_excitation_indices``.
         """
 
+        if not any(o.pair is not None for o in self.orbitals):
+            # no PNO structure: the indices of the base class (it calls this method with key=name)
+            return super().make_upccgsd_indices(kwargs.pop("key", name), **kwargs)
         if exclude is None:
             exclude = []
         name = name.upper()

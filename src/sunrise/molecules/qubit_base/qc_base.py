@@ -224,7 +224,7 @@ class QuantumChemistryBase:
             **kwargs,
         )
 
-    def save(self, filename: str):
+    def save(self, filename: str, variables: dict | None = None):
         """Save the molecule to an HDF5 file without pickle.
 
         Like a PySCF chkfile, only plain data is stored: parameters, integrals in the basis,
@@ -236,6 +236,9 @@ class QuantumChemistryBase:
         ----------
         filename : str
             Name of the HDF5 file.
+        variables : dict, optional
+            Variables of a circuit (e.g. the optimal angles of ``tq.minimize``) saved next to the molecule,
+            ``sunrise.load_variables`` gives them back (TODO: tequila.load_variables once merged). The circuit itself is not saved.
 
         See Also
         --------
@@ -339,6 +342,17 @@ class QuantumChemistryBase:
                 f["two_body_integrals"] = g.reorder(to="chem").elems
             f["overlap_integrals"] = manager.overlap_integrals
             f["orbital_coefficients"] = manager.orbital_coefficients
+            # TODO: use tequila.load_variables once merged, no duplicate in sunrise
+            if variables is not None:
+                # [name, value] pairs, the names are often tuples (tagged by to_json_data)
+                f["variables"] = json.dumps(
+                    to_json_data(
+                        [
+                            [getattr(k, "name", k), float(v)]
+                            for k, v in variables.items()
+                        ]
+                    )
+                )
 
     def _nature_settings(self) -> dict:
         """Return the keyword arguments of the molecule nature (e.g. ``select`` of hybrid molecules).

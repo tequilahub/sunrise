@@ -22,6 +22,7 @@ def plot_MO(
     mep: bool = False,
     rdm1: ndarray | None = None,
     exclude_core: bool = False,
+    **kwargs,
 ):
     """Save molecular orbitals, electron density or electrostatic potential as cube files.
 
@@ -59,6 +60,21 @@ def plot_MO(
     --------
     >>> sun.plot_MO(molecule=mol, filename="N2_CLPO")
     """
+    if hasattr(molecule, "plot_MO"):
+        # molecules with their own orbitals (e.g. the MRA orbitals of frayedends) plot them themselves
+        if mep or exclude_core:
+            raise ValueError(
+                f"mep and exclude_core are not available in {type(molecule).__name__}.plot_MO"
+            )
+        return molecule.plot_MO(
+            filename=filename,
+            orbital=orbital,
+            use_active=use_active,
+            print_orbital=print_orbital,
+            density=density,
+            rdm1=rdm1,
+            **kwargs
+        )
 
     if filename is None:
         filename = (
@@ -129,11 +145,12 @@ def plot_MO(
                 pmol,
                 str(label[i]) + "_" + filename + "_MO.cube",
                 molecule.integral_manager.orbital_coefficients[:, idx],
+                **kwargs,
             )
         giuseppe_bar(step=i + 1, total_steps=len(orbital))
         sys.stdout.write("\n")
         sys.stdout.flush()
     if density:
-        cubegen.density(pmol, filename + "_density.cube", rdm1)
+        cubegen.density(pmol, filename + "_density.cube", rdm1, **kwargs)
     if mep:
-        cubegen.mep(pmol, filename + "_mep.cube", rdm1)
+        cubegen.mep(pmol, filename + "_mep.cube", rdm1, **kwargs)

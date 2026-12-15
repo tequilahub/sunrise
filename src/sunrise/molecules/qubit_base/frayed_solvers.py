@@ -1,24 +1,32 @@
 """
-Solvers for FrayedEndsMixin.refine_orbitals: f(mol, **kwargs) -> (energy, rdm1, rdm2)
+Solvers for FrayedEndsMixin.refine_orbitals: f(mol, **kwargs) -> (energy, rdm1, rdm2) or (energy, rdm1, rdm2, U, variables)
 The rdms are spin summed in dirac ordering, as mol.compute_rdms (and frayedends OrbitalRefinement) expect:
     rdm1[p, q] = <p^ q>,  rdm2[p, q, r, s] = <p^ q^ s r>
+Variational solvers also return their circuit(s) and optimal variables: refine_orbitals gives the variables back
+as initial_values in the next iteration (warm start, so the solver has to accept initial_values) and saves them in the checkpoint
 They run in the sunrise process, only the orbital refinement runs in the frayedends worker, so any method works here
 New solvers: write the function and add it to SOLVERS
 """
 
 from __future__ import annotations
 
+import functools
 import importlib.util
 import typing
+from warnings import warn
 
 import numpy
-import tequila as tq
 from pyscf import fci
+from tequila import QCircuit
 
 import sunrise as sun
 from sunrise.excited_states import vqd_projection_method
 from sunrise.fermionic_operations import FCircuit
-from sunrise.spafastprototype import (
+from sunrise.molecules.qubit_base.frayedends_interface import (
+    SunriseFrayedEndsException,
+    SunriseFrayedEndWarning,
+)
+from sunrise.valence_bond.fastspa import (
     SPASolver,
     make_decomposed_clusters,
     spa_rdms,
@@ -26,23 +34,43 @@ from sunrise.spafastprototype import (
 )
 
 
+def _custom(x, mol):
+    # circuit or hamiltonian given as it is or as a function of the molecule (rebuilt for the orbitals of every iteration)
+    return x(mol) if callable(x) else x
+
+
 def vqe(
     mol,
-    ansatz: str,
+    ansatz: str | None = None,
     ansatz_kwargs: dict | None = None,
+    U=None,
+    H: typing.Callable | None = None,
     silent: bool = True,
     **minimize_kwargs,
 ):
-    """VQE with any ansatz of mol.make_ansatz, minimize_kwargs go to tq.minimize"""
-    if ansatz.upper() in ["HCB-SPA", "SPA"]:
-        return spa(mol=mol, **(ansatz_kwargs or {}))
-    U = mol.make_ansatz(name=ansatz, **(ansatz_kwargs or {}))
-    H = mol.make_hamiltonian()
-    result = tq.minimize(
-        tq.ExpectationValue(H=H, U=U), silent=silent, **minimize_kwargs
+    """
+    VQE with any ansatz of mol.make_ansatz, minimize_kwargs go to sn.minimize
+    U: custom circuit instead of the ansatz, a circuit or a function f(mol) -> circuit
+    H: custom hamiltonian, a function f(mol) -> hamiltonian (the integrals change with the orbitals, so no fixed one).
+        The refinement uses the rdms of the state with the integrals of the molecule
+    """
+    if U is None and ansatz is None:
+        raise SunriseFrayedEndsException(
+            "vqe needs a circuit: give an ansatz name (e.g. ansatz='UpCCGSD') or a circuit U in solver_kwargs"
+        )
+    if U is None and ansatz.upper() in ["HCB-SPA", "SPA"]:
+        return spa(mol=mol, **(ansatz_kwargs or {}), **minimize_kwargs)
+    U = (
+        mol.make_ansatz(name=ansatz, **(ansatz_kwargs or {}))
+        if U is None
+        else _custom(U, mol)
+    )
+    H = mol.make_hamiltonian() if H is None else H(mol)
+    result = sun.minimize(
+        sun.ExpectationValue(H=H, U=U, mol=mol), silent=silent, **minimize_kwargs
     )
     rdm1, rdm2 = mol.compute_rdms(U=U, variables=result.variables)
-    return result.energy, rdm1, rdm2
+    return result.energy, rdm1, rdm2, U, result.variables
 
 
 def spa(mol, edges: list | None = None, grouping: int | list | None = None, **kwargs):
@@ -50,7 +78,7 @@ def spa(mol, edges: list | None = None, grouping: int | list | None = None, **kw
     SPA, edges in active space indices (e.g. [(0, 1), (2, 3)])
     edges of at most 2 orbitals: classical solver of spafastprototype (no circuit, as SPASolver), kwargs are ignored
     otherwise HCB-SPA with the spafastprototype SPASolver (decomposed expectation value and fast_rdm, without edges: PNO structure
-    of the molecule), grouping as in spafastprototype.make_decomposed_clusters, kwargs go to tq.minimize
+    of the molecule), grouping as in spafastprototype.make_decomposed_clusters, kwargs go to sn.minimize
     """
     if grouping is None:
         grouping = 8
@@ -60,20 +88,27 @@ def spa(mol, edges: list | None = None, grouping: int | list | None = None, **kw
             edges=edges, variables=variables, n_orbitals=mol.n_orbitals
         )
         return energy, rdm1, rdm2
-    U = mol.make_ansatz(name="HCB-SPA", **({} if edges is None else {"edges": edges}))
-    if isinstance(U, FCircuit):
-        # fermionic molecules: no HCB circuit for the SPASolver, plain sunrise expectation value
+    # hybrid molecules with fermionic orbitals: the HCB Hamiltonian needs all orbitals bosonic
+    fermionic_orbitals = bool(getattr(mol, "FER_MO", None))
+    U = mol.make_ansatz(
+        name="SPA" if fermionic_orbitals else "HCB-SPA",
+        **({} if edges is None else {"edges": edges}),
+    )
+    if isinstance(U, FCircuit) or fermionic_orbitals:
+        # no HCB circuit for the SPASolver, plain sunrise expectation value
         result = sun.minimize(
             sun.ExpectationValue(H="H", U=U, mol=mol), silent=True, **kwargs
         )
         rdm1, rdm2 = mol.compute_rdms(U=U, variables=result.variables)
-        return result.energy, rdm1, rdm2
+        return result.energy, rdm1, rdm2, U, result.variables
     solver = SPASolver(
         decompose=True, grouping=make_decomposed_clusters(U, grouping), edges=edges
     )
+    # the SPASolver gives its own variables to sun.minimize as initial_values
+    solver.variables = kwargs.pop("initial_values", None)
     result = solver(mol.make_hardcore_boson_hamiltonian(), U, mol, **kwargs)
     rdm1, rdm2 = solver.compute_rdms(U=U, variables=result.variables, molecule=mol)
-    return result.energy, rdm1, rdm2
+    return result.energy, rdm1, rdm2, U, result.variables
 
 
 def upccgsd(mol, **kwargs):
@@ -100,40 +135,81 @@ def vqd(
     n_roots: int,
     ansatz: str = "UpCCGSD",
     ansatz_kwargs: dict | list[dict] | None = None,
+    U: list | None = None,
+    H: typing.Callable | None = None,
     beta: float | list[float] = 1.0,
+    weights: list[float] | None = None,
     silent: bool = True,
     **minimize_kwargs,
-
 ):
     """
     State average over n_roots states (ground + n_roots - 1 excited) of the variational quantum deflation,
-    for refine_orbitals: returns the mean energy and the averaged rdms
+    for refine_orbitals: returns the mean energy, the averaged rdms, the circuits and the variables of all roots
     Every root k gets its own circuit mol.make_ansatz(name=ansatz, label=k, **ansatz_kwargs[k]):
         ansatz_kwargs: one dict for all roots or a list with a dict per root (a "name" in it replaces ansatz)
+    U: custom circuits instead, a list with a circuit or a function f(mol) -> circuit per root
+        (different variables per root, the variables of all roots are returned together)
+    H: custom hamiltonian, a function f(mol) -> hamiltonian, as in vqe
     beta: penalty of the overlap with each lower root (one for all or a list per root), larger than the gap to the wanted state
-    minimize_kwargs go to tq.minimize of every root.
+        (a warning if a root ends below a lower one: beta too small)
+    weights: weight of every root in the averaged energy and rdms (default equal)
+    The excited roots need initial_values away from 0: the reference is a stationary point of the overlap penalty
+    minimize_kwargs go to sun.minimize of every root (initial_values may hold the variables of all roots).
     """
-    H = mol.make_hamiltonian()
+    if U is not None and len(U) != n_roots:
+        raise SunriseFrayedEndsException(
+            f"vqd needs one circuit per root: {len(U)} circuits in U for n_roots={n_roots}"
+        )
+    H = mol.make_hamiltonian() if H is None else H(mol)
     if not isinstance(ansatz_kwargs, list):
         ansatz_kwargs = [ansatz_kwargs or {}] * n_roots
     if not isinstance(beta, list):
         beta = [beta] * n_roots
-    lower, energies, rdm1s, rdm2s = [], [], [], []
+    lower, circuits, variables, energies, rdm1s, rdm2s = [], [], {}, [], [], []
     for k in range(n_roots):
-        U = mol.make_ansatz(**{"name": ansatz, "label": k, **ansatz_kwargs[k]})
-        objective = vqd_projection_method(H, U, lower, beta[:k])
-        result = tq.minimize(objective, silent=silent, **minimize_kwargs)
-        energies.append(tq.simulate(tq.ExpectationValue(H=H, U=U), result.variables))
-        rdm1, rdm2 = mol.compute_rdms(U=U, variables=result.variables)
+        Uk = (
+            mol.make_ansatz(**{"name": ansatz, "label": k, **ansatz_kwargs[k]})
+            if U is None
+            else _custom(U[k], mol)
+        )
+        shared = set(Uk.extract_variables()) & set(variables)
+        if shared:
+            # the variables of all roots go back together (warm start, checkpoint): same names would overwrite each other
+            warn(
+                f"root {k} shares variables with a lower root ({sorted(map(str, shared))[:3]}...), "
+                "give every circuit its own label (e.g. mol.make_ansatz(..., label=k))",
+                SunriseFrayedEndWarning,
+            )
+        objective = vqd_projection_method(H, Uk, lower, beta[:k])
+        result = sun.minimize(objective, silent=silent, **minimize_kwargs)
+        # sun.minimize gives back all initial_values (other roots too), keep the variables of this root
+        result.variables = {v: result.variables[v] for v in Uk.extract_variables()}
+        energies.append(sun.simulate(sun.ExpectationValue(H=H, U=Uk, mol=mol), result.variables))
+        if k > 0 and energies[-1] < energies[-2] - 1.0e-6:
+            warn(
+                f"vqd root {k} energy {energies[-1]} below root {k - 1} ({energies[-2]}): "
+                f"beta={beta[k - 1]} smaller than the gap, the root fell back to a lower state",
+                SunriseFrayedEndWarning,
+            )
+        rdm1, rdm2 = mol.compute_rdms(U=Uk, variables=result.variables)
         rdm1s.append(rdm1)
         rdm2s.append(rdm2)
+        circuits.append(Uk)
+        variables.update(result.variables)
         # the lower roots enter the next objectives with their angles fixed
-        lower.append(U.map_variables(result.variables))
-    return numpy.mean(energies), numpy.mean(rdm1s, axis=0), numpy.mean(rdm2s, axis=0)
+        lower.append(Uk.map_variables(result.variables))
+    return (
+        numpy.average(energies, weights=weights),
+        numpy.average(rdm1s, axis=0, weights=weights),
+        numpy.average(rdm2s, axis=0, weights=weights),
+        circuits,
+        variables,
+    )
 
 
 SOLVERS = {
     "spa": spa,
+    "vqe": vqe,
     "vqd": vqd,
     "upccgsd": upccgsd,
     "upccd": upccd,
@@ -144,8 +220,13 @@ SOLVERS = {
 def get_solver(solver: str | typing.Callable) -> typing.Callable:
     """
     solver: a name in SOLVERS, a callable, or "path/to/file.py:function" for a function in a custom file
-    (the user is responsible that it follows the solver signature above)
+    (the user is responsible that it follows the solver signature above),
+    a circuit (vqe with it) or a list of circuits (vqd, a root per circuit, solver_kwargs as beta still apply)
     """
+    if isinstance(solver, (QCircuit, FCircuit)):
+        return functools.partial(vqe, U=solver)
+    if isinstance(solver, list):
+        return functools.partial(vqd, U=solver, n_roots=len(solver))
     if callable(solver):
         return solver
     if solver.lower() in SOLVERS:

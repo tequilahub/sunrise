@@ -9,6 +9,10 @@ import tequila as tq
 
 import sunrise as sun
 from sunrise.molecules.qubit_base import INSTALLED_QCHEMISTRY_BACKENDS
+from sunrise.molecules.qubit_base.frayedends_interface import (
+    SunriseFrayedEndsException,
+    SunriseFrayedEndWarning,
+)
 
 has_pyscf = "pyscf" in INSTALLED_QCHEMISTRY_BACKENDS
 has_frayedends = "frayedends" in INSTALLED_QCHEMISTRY_BACKENDS
@@ -189,7 +193,7 @@ def test_madness_upccgsd(trafo, madness_be_dir, monkeypatch):
     assert numpy.isclose(result.energy, oigawert, atol=1.0e-3)
 
     H = mol.make_hamiltonian()
-    numpy.linalg.eigvalsh(H.to_matrix())[0]
+    oigawert = numpy.linalg.eigvalsh(H.to_matrix())[0]
     U = mol.make_upccgsd_ansatz(name="SPA-D")
     E = tq.ExpectationValue(H=H, U=U)
     assert len(E.extract_variables()) == 2
@@ -219,7 +223,6 @@ def test_madness_upccgsd(trafo, madness_be_dir, monkeypatch):
 
     U = mol.make_upccgsd_ansatz(name="UpCCSD")
     E = tq.ExpectationValue(H=H, U=U)
-    print(U)
     assert len(E.extract_variables()) == 4
     result = tq.minimize(E)
     assert numpy.isclose(result.energy, oigawert, atol=1.0e-3)
@@ -482,6 +485,68 @@ def test_frayed_pno_read_and_save(tmp_path, monkeypatch):
     assert sorted(os.listdir("orbs")) == [f"act_SPA_orb{i}.data" for i in range(4)]
 
 
+@pytest.mark.skipif(not has_frayedends, reason="frayedends not installed")
+@pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
+@pytest.mark.parametrize(
+    "nature,select", [("qubit", None), ("fermionic", None), ("hybrid", "FFFF")]
+)
+def test_frayed_ansatz_natures_without_madness(nature, select):
+    # frayed molecules from H4 integrals (no madness): without PNOs (as projected or refined orbitals) the ansatzes
+    # of the base class, with a PNO structure (two pairs) the pair doubles of every pair, names in any case
+    from sunrise.molecules.qubit_base.chemistry_tools import OrbitalData
+
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"
+    gaussian = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
+    c, h, g = gaussian.get_integrals()
+    kwargs = dict(
+        geometry=geometry,
+        basis_set="sto-3g",
+        backend="frayedends",
+        one_body_integrals=h,
+        two_body_integrals=g,
+        nuclear_repulsion=c,
+        nature=nature,
+        **({} if select is None else {"select": select}),
+    )
+    mol = sun.Molecule(**kwargs)
+    U = mol.make_upccgsd_ansatz("UpCCGSD")
+    assert len(U.extract_variables()) == 12
+    assert numpy.isclose(_ansatz_energy(mol, U), -1.909818, atol=1.0e-5)
+
+    pairs = [
+        OrbitalData(idx_total=0, pair=(0, 0), occ=2.0),
+        OrbitalData(idx_total=1, pair=(1, 1), occ=2.0),
+        OrbitalData(idx_total=2, pair=(0, 0), occ=0.1),
+        OrbitalData(idx_total=3, pair=(1, 1), occ=0.1),
+    ]
+    mol = sun.Molecule(**kwargs, orbitals=pairs)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # fermionic: no HCB operations
+        assert len(mol.make_hardcore_boson_pno_upccd_ansatz().extract_variables()) == 2
+    assert len(mol.make_upccgsd_ansatz("upccgsd").extract_variables()) == 12
+
+
+@pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
+def test_frayed_vqe_needs_a_circuit():
+    from sunrise.molecules.qubit_base.frayed_solvers import vqd, vqe
+    from sunrise.molecules.qubit_base.frayedends_interface import (
+        SunriseFrayedEndsException,
+    )
+
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.74", basis_set="sto-3g", backend="pyscf"
+    )
+    with pytest.raises(SunriseFrayedEndsException, match="ansatz"):
+        vqe(mol)
+    # vqd: one circuit per root
+    circuits = [mol.make_ansatz(name="UpCCGSD", label=k) for k in range(2)]
+    with pytest.raises(SunriseFrayedEndsException, match="one circuit per root"):
+        vqd(mol, n_roots=3, U=circuits)
+    # vqd: the roots need their own variables (same circuit twice would merge them)
+    with pytest.warns(SunriseFrayedEndWarning, match="own label"):
+        vqd(mol, n_roots=2, U=[circuits[0], circuits[0]])
+
+
 @pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
 @pytest.mark.parametrize("solver", ["fci", "dmrg"])
 def test_frayed_state_average_rdms(solver):
@@ -528,7 +593,7 @@ def test_frayed_vqd_solver():
             v: 0.1 for v in mol.make_ansatz(name="UpCCGSD", label=1).extract_variables()
         },
     }
-    energy, rdm1, rdm2 = get_solver("vqd")(
+    energy, rdm1, rdm2, _, _ = get_solver("vqd")(
         mol, n_roots=2, beta=2.0, initial_values=initial_values
     )
     e_rdm = (
@@ -539,6 +604,39 @@ def test_frayed_vqd_solver():
     assert numpy.isclose(energy, numpy.mean(energies), atol=1.0e-5)
     assert numpy.isclose(e_rdm, energy, atol=1.0e-8)
     assert numpy.isclose(numpy.trace(rdm1), mol.n_electrons)
+
+
+@pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
+def test_frayed_vqe_custom_circuit_and_hamiltonian():
+    # refine_orbitals solvers take custom circuits (fixed or f(mol)) and hamiltonians (f(mol)), H2 UpCCGSD is exact
+    from sunrise.molecules.qubit_base.frayed_solvers import get_solver, vqd, vqe
+
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.74", basis_set="sto-3g", backend="pyscf"
+    )
+    fci = mol.compute_energy("fci")
+    H = lambda m: m.make_hamiltonian()
+    energy, _rdm1, _, U, variables = vqe(mol, U=mol.make_ansatz(name="UpCCGSD"), H=H)
+    assert numpy.isclose(energy, fci, atol=1.0e-6)
+    assert set(variables) == set(U.extract_variables())
+    energy = vqe(mol, U=lambda m: m.make_ansatz(name="UpCCGSD"))[0]
+    assert numpy.isclose(energy, fci, atol=1.0e-6)
+    # vqd: a circuit per root, the variables of both roots come back together
+    circuits = [mol.make_ansatz(name="UpCCGSD", label=k) for k in range(2)]
+    initial_values = {
+        **{v: 0.0 for v in circuits[0].extract_variables()},
+        **{v: 0.1 for v in circuits[1].extract_variables()},
+    }
+    *_, Us, variables = vqd(
+        mol, n_roots=2, U=circuits, H=H, beta=2.0, initial_values=initial_values
+    )
+    assert Us == circuits
+    assert set(variables) == set(initial_values)
+    # a circuit or a list of circuits as the refine_orbitals solver
+    energy = get_solver(circuits[0])(mol)[0]
+    assert numpy.isclose(energy, fci, atol=1.0e-6)
+    *_, variables = get_solver(circuits)(mol, beta=2.0, initial_values=initial_values)
+    assert set(variables) == set(initial_values)
 
 
 # madness reads the AO basis files from $MRA_CHEMDATA_DIR, 6-31gss (d shell) is not installed by default
@@ -644,15 +742,66 @@ def test_frayed_refine_orbitals_vqd(tmp_path, monkeypatch):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # not converged in 2 iterations
         refined = projected.refine_orbitals(
-            solver="vqd", solver_kwargs=solver_kwargs, maxiter=2, silent=True
+            solver="vqd",
+            solver_kwargs=solver_kwargs,
+            maxiter=2,
+            silent=True,
+            checkpoint="checkpoint",
         )
 
     energy = vqd(refined, **solver_kwargs)[0]
     assert energy < vqd(projected, **solver_kwargs)[0]
+    # the checkpoint holds the last molecule (the refined one) with its variables, and the circuits in a dill file
+    restart = sun.load_molecule("checkpoint.h5")
+    # TODO: use tequila.load_variables once merged, no duplicate in sunrise
+    variables = sun.load_variables("checkpoint.h5")
+    assert set(variables) == set(initial_values)
+    assert numpy.isclose(
+        vqd(restart, **{**solver_kwargs, "initial_values": variables})[0],
+        energy,
+        atol=1.0e-5,
+    )
+    import dill
+
+    with open("checkpoint_circuit.dill", "rb") as f:
+        assert len(dill.load(f)) == 2
     # VQD stays exact for H2 with the refined orbitals
     c, h, g = refined.get_integrals(ordering="chem")
     energies, _, _ = sa_fci(c, h, g.elems, refined.n_electrons, 2)
     assert numpy.isclose(energy, numpy.mean(energies), atol=1.0e-5)
+
+
+@pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
+@pytest.mark.skipif(not has_madness, reason="madness was not found")
+def test_frayed_integral_kwargs(tmp_path, monkeypatch):
+    # the frayedends Integrals options of the molecule go to the molecules made from it, which can override them
+    monkeypatch.chdir(tmp_path)
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.74"
+    gaussian = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
+    projector = sun.Molecule(
+        geometry=geometry, basis_set="sto-3g", backend="frayedends", coulomb_eps=1.0e-7
+    )
+    expected = {"truncation_tol": 1.0e-6, "coulomb_lo": 1.0e-3, "coulomb_eps": 1.0e-7}
+    assert projector._integral_kwargs == expected
+    projected = projector.transform_orbitals(source=gaussian)
+    assert projected._integral_kwargs == expected
+    assert projector.transform_orbitals(
+        source=gaussian, truncation_tol=1.0e-7
+    )._integral_kwargs == {
+        **expected,
+        "truncation_tol": 1.0e-7,
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # not converged in 1 iteration
+        refined = projected.refine_orbitals(
+            solver="fci",
+            maxiter=1,
+            silent=True,
+            refinement_kwargs={"coulomb_lo": 1.0e-4},
+        )
+    assert refined._integral_kwargs == {**expected, "coulomb_lo": 1.0e-4}
+    refined.save("refined.h5")
+    assert sun.load_molecule("refined.h5")._integral_kwargs == refined._integral_kwargs
 
 
 @pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
@@ -685,7 +834,7 @@ def test_orbital_optimization(restrict_to_hcb):
     name = "data/beh2_{R}"
     R = 4.5
     n_pno = None
-    if os.path.isfile(name.format(R=R) + "_gtensor.npy"):
+    if os.path.isfile(name.format(R=R) + "_pno.h5"):  # saved by the first run
         n_pno = "read"
     success = False
     for _ in range(10):
@@ -720,7 +869,7 @@ def test_orbital_optimization_adapt():
     name = "data/beh2_{R}"
     R = 4.5
     n_pno = None
-    if os.path.isfile(name.format(R=R) + "_gtensor.npy"):
+    if os.path.isfile(name.format(R=R) + "_pno.h5"):  # saved by the first run
         n_pno = "read"
     success = False
     for _ in range(10):
@@ -764,3 +913,66 @@ def test_orbital_optimization_adapt():
         if success:
             break
     assert success
+
+
+# TODO (2026-12-03): tests still missing, to be implemented
+@pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
+@pytest.mark.skipif(not has_madness, reason="madness was not found")
+def test_frayed_state_average_refinement(tmp_path, monkeypatch):
+    # VQD (circuits, in this process) and FCI (in the worker) state average refinement are the same algorithm:
+    # H2 with UpCCGSD is exact for both roots, so they agree. Equal weights vs ground-only weights differ
+    monkeypatch.chdir(tmp_path)
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.74"
+    gaussian = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
+    projected = sun.Molecule(
+        geometry=geometry, basis_set="sto-3g", backend="frayedends"
+    ).transform_orbitals(source=gaussian)
+    circuits = [projected.make_ansatz(name="UpCCGSD", label=k) for k in range(2)]
+    # the excited root does not start at angle 0 (stationary point of the overlap penalty)
+    initial_values = {
+        v: 0.0 if k == 0 else 0.1
+        for k, U in enumerate(circuits)
+        for v in U.extract_variables()
+    }
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # not converged in 1 iteration
+        _, fci_energies = projected.state_average_refinement(
+            n_roots=2, solver="fci", maxiter=1, silent=True
+        )
+        _, vqd_energies = projected.state_average_refinement(
+            n_roots=2,
+            solver=circuits,
+            solver_kwargs={"beta": 2.0, "initial_values": initial_values},
+            maxiter=1,
+            silent=True,
+        )
+        _, ground_energies = projected.state_average_refinement(
+            n_roots=2,
+            solver="fci",
+            solver_kwargs={"weights": [1.0, 0.0]},
+            maxiter=1,
+            silent=True,
+        )
+    assert fci_energies.shape == (2, 2) and vqd_energies.shape == (2, 1)
+    # before and after one refinement step
+    assert numpy.allclose(vqd_energies[:, 0], fci_energies.mean(axis=1), atol=1.0e-4)
+    # same orbitals in iteration 0, other rdms -> other refined orbitals
+    assert numpy.allclose(ground_energies[0], fci_energies[0])
+    assert not numpy.allclose(ground_energies[1], fci_energies[1], atol=1.0e-5)
+    with pytest.raises(SunriseFrayedEndsException, match="one circuit per root"):
+        projected.state_average_refinement(n_roots=3, solver=circuits)
+
+
+def test_frayed_plot_mo_density(): ...
+
+
+def test_frayed_get_solver_from_file(): ...
+
+
+def test_frayed_transform_orbitals_coefficients(): ...
+
+
+def test_frayed_natures_projected_orbitals(): ...
+
+
+# test_frayed_natures_projected_orbitals partly overlaps test_frayed_ansatz_natures_without_madness, which already covers molecules without PNO pairs, built from integrals. The new one would only add real MADNESS-projected orbitals.

@@ -11,7 +11,7 @@ import h5py
 import pyscf
 from numpy import ndarray
 from pyscf.gto import Mole
-from tequila import TequilaException, TequilaWarning
+from tequila import TequilaException, TequilaWarning, Variable
 
 from sunrise.molecules import fermionic_base, hybrid_base, qubit_base
 from sunrise.molecules.qubit_base import Molecule as QubitMolecule
@@ -270,7 +270,7 @@ def load_molecule(
                 f["mra_orbitals"][str(i)][()].tobytes()
                 for i in range(len(f["mra_orbitals"]))
             ]
-    tolerance = f["two_body_integrals"].attrs.get("cholesky_tolerance")
+        tolerance = f["two_body_integrals"].attrs.get("cholesky_tolerance")
     if integrals["two_body_integrals"].ndim == 3:
         integrals["two_body_integrals"] = CholeskyTensor(
             integrals["two_body_integrals"],
@@ -336,6 +336,20 @@ def load_molecule(
     if data["pyscf_molecule"] is not None:
         mol.pyscf_molecule = pyscf.gto.loads(data["pyscf_molecule"])
     return mol
+
+
+# TODO: use tequila.load_variables once merged, no duplicate in sunrise
+def load_variables(filename: str) -> dict:
+    """Load the circuit variables saved with ``mol.save(filename, variables=...)``.
+
+    Returns
+    -------
+    dict
+        ``{tq.Variable: value}``, e.g. as ``initial_values`` of ``tq.minimize``.
+    """
+    with h5py.File(filename, "r") as f:
+        pairs = from_json_data(json.loads(f["variables"][()]))
+    return {Variable(name): value for name, value in pairs}
 
 
 def MoleculeFromOpenFermion(
