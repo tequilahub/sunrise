@@ -1527,21 +1527,22 @@ class FermionicBase(QuantumChemistryBase):
             Index ordering of the 2-RDM. Default is "dirac", the physics ordering
             ``rdm2[p, q, r, s] = <psi|a^p a^q a_s a_r|psi>``; "chem" (Mulliken) and "openfermion" are
             also possible.
-        rdm_trafo : optional
-            Transformation ``T`` applied to the operators, ``a^dagger_i a_j -> T^dagger a^dagger_i a_j T``.
-            Currently not supported for fermionic molecules (it fails for both FermionOperators and
-            QubitHamiltonians). Default is identity.
+        rdm_trafo : openfermion.FermionOperator, optional
+            Transformation ``T`` applied to the operators, ``a^dagger_i a_j -> T^dagger a^dagger_i a_j T``,
+            with spin orbitals in the interleaved (up, down) ordering. Default is the identity.
         evaluate : bool, optional
             If True (default) the expectation values are evaluated directly; if False the RDMs are returned as tq.QTensor.
         backend : str, optional
-            Simulation backend. Default is the ``fermionic_backend`` of the molecule.
+            Simulation backend. Default is the ``fermionic_backend`` of the molecule. Only used with
+            ``evaluate=True``; otherwise pass it to ``simulate`` when evaluating the returned tq.QTensor.
         use_hcb : bool, optional
             The state is restricted to doubly occupied spatial orbitals (hard-core boson picture) so fewer operators are needed.
 
         Returns
         -------
-        numpy.ndarray or tuple of numpy.ndarray
-            ``rdm1``, ``rdm2`` or both (as tuple), depending on ``get_rdm1`` and ``get_rdm2``.
+        numpy.ndarray or tq.QTensor, or tuple of them
+            ``rdm1``, ``rdm2`` or both (as tuple), depending on ``get_rdm1`` and ``get_rdm2``;
+            tq.QTensor if ``evaluate=False``.
 
         Examples
         --------
@@ -1874,33 +1875,19 @@ class FermionicBase(QuantumChemistryBase):
         rdm2 = None
         if backend is None:
             backend = self.fermionic_backend
+        if rdm_trafo is not None:
+            qops = [hermitian_conjugated(rdm_trafo) * op * rdm_trafo for op in qops]
         if evaluate:
-            if rdm_trafo is None:
-                evals = simulate(
-                    Braket(operator=qops, ket=U, shape=[len(qops)], molecule=self),
-                    backend=backend,
-                    variables=variables,
-                )
-            else:
-                # TODO: rdm_trafo fails here, the operators are FermionOperators (no .dagger(), no product with QubitHamiltonian)
-                qops = [
-                    rdm_trafo.dagger() * qops[i] * rdm_trafo for i in range(len(qops))
-                ]
-                evals = simulate(
-                    Braket(operator=qops, ket=U, shape=[len(qops)], molecule=self),
-                    backend=backend,
-                    variables=variables,
-                )
+            evals = simulate(
+                Braket(operator=qops, ket=U, shape=[len(qops)], molecule=self),
+                backend=backend,
+                variables=variables,
+            )
         else:
-            if rdm_trafo is None:
-                evals = [Braket(operator=x, ket=U, molecule=self) for x in qops]
-                N = n_MOs if spin_free else n_SOs
-                rdm1 = QTensor(shape=[N, N])
-                rdm2 = QTensor(shape=[N, N, N, N])
-            else:
-                raise TequilaException(
-                    "compute_rdms: rdm_trafo was set but evaluate flag is False (not supported)"
-                )
+            evals = [Braket(operator=x, ket=U, molecule=self) for x in qops]
+            N = n_MOs if spin_free else n_SOs
+            rdm1 = QTensor(shape=[N, N])
+            rdm2 = QTensor(shape=[N, N, N, N])
 
         # Assemble density matrices
         # If self._rdm1, self._rdm2 exist, reset them if they are of the other spin-type

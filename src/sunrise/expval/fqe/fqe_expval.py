@@ -42,6 +42,13 @@ class FQEBraKet:
         If the operator is not "H"/"hamiltonian", "HCB", "I"/"identity", a
         FermionOperator or a float.
 
+    Notes
+    -----
+    Terms of a FermionOperator that change :math:`S_z` are dropped, they vanish on the
+    fixed-:math:`S_z` FQE wavefunctions (FQE refuses them). Operators with terms beyond two-body
+    (e.g. RDM elements after an ``rdm_trafo``) are evaluated as ``SparseHamiltonian``: FQE's
+    general Hamiltonian evaluates them wrongly.
+
     References
     ----------
     N. C. Rubin et al., Quantum 5, 568 (2021).
@@ -126,10 +133,22 @@ class FQEBraKet:
         elif isinstance(
             operator, openfermion.ops.operators.fermion_operator.FermionOperator
         ):
-            self.h_fqe = fqe.get_hamiltonian_from_openfermion(
-                operator, norb=mol.n_orbitals
-            )
-            self.fermion_operator = operator
+            # fqe refuses spin-flip terms, they vanish on its fixed-Sz states anyway
+            kept = openfermion.FermionOperator()
+            for term, coeff in operator.terms.items():
+                if sum((1 - 2 * (i % 2)) * (2 * d - 1) for i, d in term) == 0:
+                    kept += openfermion.FermionOperator(term, coeff)
+            if not kept.terms:
+                self.h_fqe = None
+                self.overlap_factor = 0.0
+            elif max(map(len, kept.terms)) > 4:
+                # fqe's General Hamiltonian gets terms beyond two-body wrong (e.g. after an rdm_trafo)
+                self.h_fqe = SparseHamiltonian(kept)
+            else:
+                self.h_fqe = fqe.get_hamiltonian_from_openfermion(
+                    kept, norb=mol.n_orbitals
+                )
+            self.fermion_operator = kept
         elif isinstance(operator, Number):
             self.h_fqe = None
             self.overlap_factor = operator

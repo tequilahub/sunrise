@@ -396,14 +396,15 @@ class FFS_EXPVAL:
     def build_operator(
         self, operator: str | FermionOperator | QubitHamiltonian = None
     ) -> None | Callable | LinearOperator:
-        """Convert an operator into an ffsim linear operator on the CI vector.
+        r"""Convert an operator into an ffsim linear operator on the CI vector.
 
         Parameters
         ----------
         operator : str or number or FermionOperator or QubitHamiltonian
             "I" (identity), "H" (molecular Hamiltonian), "HCB" (hard-core boson Hamiltonian), a
             constant, an ffsim FermionOperator, an openfermion FermionOperator (interleaved spin
-            orbital ordering) or a tequila QubitHamiltonian.
+            orbital ordering, terms changing :math:`S_z` are dropped since they vanish in the
+            :math:`(n_\alpha, n_\beta)` sector) or a tequila QubitHamiltonian.
 
         Returns
         -------
@@ -412,7 +413,8 @@ class FFS_EXPVAL:
         Raises
         ------
         TequilaException
-            If the operator is not supported or does not conserve N and :math:`S_z`.
+            If the operator is not supported or does not conserve N (and :math:`S_z`, for an ffsim
+            FermionOperator).
 
         Notes
         -----
@@ -445,11 +447,13 @@ class FFS_EXPVAL:
                 FermionOperator({(): complex(operator)}), norb, nelec
             )
         elif isinstance(operator, OFFermionOperator):
-            # openfermion numbers spin-orbitals interleaved (even=alpha, odd=beta)
+            # openfermion numbers spin-orbitals interleaved (even=alpha, odd=beta); spin-flip terms
+            # are dropped, they vanish in the fixed (n_alpha, n_beta) sector anyway
             operator = FermionOperator(
                 {
                     tuple((a == 1, bool(p % 2), p // 2) for p, a in term): weight
                     for term, weight in operator.terms.items()
+                    if sum((1 - 2 * (p % 2)) * (2 * a - 1) for p, a in term) == 0
                 }
             )
             operator = _linear_operator(operator, norb, nelec)

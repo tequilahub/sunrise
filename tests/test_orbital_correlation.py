@@ -1,5 +1,7 @@
 import numpy as np
 import pytest
+import tequila as tq
+from openfermion import FermionOperator, jordan_wigner
 
 import sunrise as sun
 from sunrise.expval import INSTALLED_FERMIONIC_BACKENDS
@@ -48,6 +50,46 @@ def test_rdms_fcircuit(backend):
     assert np.allclose(
         compute_two_orb_rdm(hmol, Uf, variables, p_orb=0, q_orb=2, PSSR=True), rho2
     )
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tequila"]
+)
+@pytest.mark.parametrize("spin_free", [True, False])
+def test_rdms_trafo_fcircuit(backend, spin_free):
+    # rdm_trafo of a fermionic molecule is a FermionOperator, the qubit molecule takes its JW image
+    qmol = sun.Molecule(geometry=GEOMETRY, basis_set="sto-3g", backend="pyscf")
+    fmol = sun.Molecule(
+        geometry=GEOMETRY,
+        basis_set="sto-3g",
+        backend="pyscf",
+        nature="fermionic",
+        fermionic_backend=backend,
+    )
+    Uq = qmol.make_ansatz("UpCCSD")
+    Uf = fmol.make_ansatz("UpCCSD")
+    variables = {k: 0.1 * (i + 1) for i, k in enumerate(Uq.extract_variables())}
+    T = (
+        FermionOperator("")
+        + 0.3 * (FermionOperator("0^ 2") + FermionOperator("2^ 0"))
+        + 0.2 * FermionOperator("1^ 1")
+    )
+    ref = qmol.compute_rdms(
+        Uq,
+        variables,
+        spin_free=spin_free,
+        rdm_trafo=tq.QubitHamiltonian(jordan_wigner(T)),
+    )
+    rdms = fmol.compute_rdms(Uf, variables, spin_free=spin_free, rdm_trafo=T)
+    plain = fmol.compute_rdms(Uf, variables, spin_free=spin_free)
+    lazy = fmol.compute_rdms(
+        Uf, variables, spin_free=spin_free, rdm_trafo=T, evaluate=False
+    )
+    for rdm, r, p, q in zip(rdms, ref, plain, lazy):
+        assert np.allclose(rdm, r, atol=1.0e-10)
+        assert not np.allclose(rdm, p)
+        assert np.allclose(sun.simulate(q, variables, backend=backend), r, atol=1.0e-10)
 
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")

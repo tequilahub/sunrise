@@ -9,7 +9,7 @@ Everything needed to evaluate $\langle\psi|H|\psi\rangle$ (and overlaps $\langle
   | `spex` | [spex](https://github.com/tequilahub/spex) sparse simulator, installed with sunrise (default) |
   | `tcc` | [TenCirChem](https://github.com/tencent-quantum-lab/TenCirChem) |
   | `fqe` | [OpenFermion-FQE](https://github.com/quantumlib/OpenFermion-FQE) |
-  | `ffsim` | [ffsim](https://github.com/qiskit-community/ffsim) dense CI vectors, gates and operators must conserve N and S_z |
+  | `ffsim` | [ffsim](https://github.com/qiskit-community/ffsim) dense CI vectors, gates must conserve N and S_z (operator terms changing S_z count as zero) |
   | any [tequila](https://github.com/tequilahub/tequila) simulator (`qulacs`, `qiskit`, ...) | maps to qubits and runs on that simulator; `tequila` picks tequila's default; the qubit spex is `tequila-spex` |
 
   spex is installed with sunrise; `pip install fqe` and `pip install ffsim` add FQE and ffsim. For TenCirChem-NG
