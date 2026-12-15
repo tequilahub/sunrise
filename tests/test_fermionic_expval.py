@@ -1100,6 +1100,27 @@ def test_operators(backend):
             assert isclose(np.real(E), expected, atol=1.0e-8)
 
 
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_constant_fermion_operator(backend):
+    # fqe used to give c + 1 for an operator that is only a constant c, and 1 for an empty one
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6", basis_set="sto-3g", nature="f"
+    )
+    U = mol.make_ansatz("UpCCD")
+    variables = {v: 0.4 for v in U.extract_variables()}
+    c, n = FermionOperator((), 2.5), FermionOperator("0^ 0")
+
+    def evaluate(op):
+        E = Braket(ket=U, operator=op, mol=mol)
+        return sun.simulate(E, variables, backend=backend)
+
+    assert isclose(evaluate(c), 2.5)
+    assert isclose(evaluate(FermionOperator()), 0.0, atol=1.0e-10)
+    assert isclose(evaluate(c + n), 2.5 + evaluate(n))
+    # only a constant after normal ordering
+    assert isclose(evaluate(n + FermionOperator("0 0^")), 1.0)
+
+
 def test_minimize_save_to(tmp_path):
     # TODO: once tequilahub/tequila#482 is in tequila master (or in a new tequila release), remove this skip
     if not hasattr(sun.Variables, "load"):
