@@ -1913,8 +1913,8 @@ class QuantumChemistryBase:
 
         Spin orbitals are labeled ``2i`` (up) and ``2i+1`` (down) in every encoding. The number
         operator is transformed as a whole, so it also works for ``BravyiKitaevFast``,
-        which maps only parity-preserving operators, and ``TaperedBinary``. Not supported: the
-        qubit ``TaperedBravyiKitaev`` and bosonic orbitals.
+        which maps only parity-preserving operators, ``TaperedBinary`` and bosonic orbitals of
+        hybrid molecules. Not supported: the qubit ``TaperedBravyiKitaev``.
 
         Parameters
         ----------
@@ -3675,9 +3675,10 @@ class QuantumChemistryBase:
             qop = self.transformation(of_operator)
             # qop = QubitHamiltonian(self.transformation(of_operator))
             real, _imag = qop.split(hermitian=True)
-            if real:
+            # operators breaking the pair of a bosonic orbital (hybrid molecules) are zero
+            if real or not qop:
                 return real
-            elif not real:
+            else:
                 raise TequilaException(
                     f"Qubit Hamiltonian does not have a Hermitian part. Operator ={of_operator}"
                 )

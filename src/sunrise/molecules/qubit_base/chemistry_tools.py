@@ -1472,6 +1472,7 @@ class NBodyTensor:
 
         to = self.Ordering(scheme=to)
 
+        tensor_type = type(self.elems)
         if self.ordering == to:
             return self
         elif self.ordering.is_chem():
@@ -1490,6 +1491,8 @@ class NBodyTensor:
             elif to.is_of():
                 self.elems = numpy.einsum("pqsr -> pqrs", self.elems, optimize="greedy")
 
+        # einsum returns a plain array, keep e.g. tq.QTensor
+        self.elems = self.elems.view(tensor_type)
         self.ordering = to
         return self
 
