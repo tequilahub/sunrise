@@ -1494,50 +1494,6 @@ class NBodyTensor:
         self.ordering = to
         return self
 
-    # Integral operations shared with CholeskyTensor, so code that reads two-body integrals
-    # works with either storage. Indices are chem ordering, (pq|rs).
-
-    def transform(self, C):
-        """Return the integrals in the orbitals C[basis function, orbital] as ``NBodyTensor`` (chem ordering).
-
-        Returns
-        -------
-        NBodyTensor
-        """
-        g = copy.copy(self).reorder(to="chem").elems
-        g = numpy.einsum("ijkx, xl -> ijkl", g, C, optimize="greedy")
-        g = numpy.einsum("ijxl, xk -> ijkl", g, C, optimize="greedy")
-        g = numpy.einsum("ixkl, xj -> ijkl", g, C, optimize="greedy")
-        g = numpy.einsum("xjkl, xi -> ijkl", g, C, optimize="greedy")
-        return NBodyTensor(elems=numpy.asarray(g), ordering="chem")
-
-    def pair_integrals(self):
-        """Return J[p, q] = (pp|qq) and K[p, q] = (pq|qp), see ``CholeskyTensor.pair_integrals``."""
-        g = copy.copy(self).reorder(to="chem").elems
-        return numpy.einsum("ppqq -> pq", g), numpy.einsum("pqqp -> pq", g)
-
-    def coulomb(self, v):
-        """Return sum_r v[r] (pq|rr)."""
-        return numpy.einsum(
-            "pqrr, r -> pq", copy.copy(self).reorder(to="chem").elems, v
-        )
-
-    def exchange(self, v):
-        """Return sum_r v[r] (pr|rq)."""
-        return numpy.einsum(
-            "prrq, r -> pq", copy.copy(self).reorder(to="chem").elems, v
-        )
-
-    def column_coulomb(self, r):
-        """Return X[p, q] = (pq|r[q] r[q])."""
-        g, q = copy.copy(self).reorder(to="chem").elems, numpy.arange(len(r))
-        return g[:, q, r, r]
-
-    def column_exchange(self, r):
-        """Return X[p, q] = (p r[q]|r[q] q)."""
-        g, q = copy.copy(self).reorder(to="chem").elems, numpy.arange(len(r))
-        return g[:, r, r, q]
-
 
 @dataclass
 class OrbitalData:
@@ -1738,26 +1694,6 @@ class CholeskyTensor:
         """
         d = numpy.einsum("Ppp -> Pp", self.vectors)
         return d.T @ d, numpy.einsum("Ppq, Ppq -> pq", self.vectors, self.vectors)
-
-    def coulomb(self, v):
-        """Return sum_r v[r] (pq|rr)."""
-        d = numpy.einsum("Ppp -> Pp", self.vectors)
-        return numpy.tensordot(d @ v, self.vectors, axes=1)
-
-    def exchange(self, v):
-        """Return sum_r v[r] (pr|rq), one orbital r at a time (no copy of all vectors)."""
-        L = self.vectors
-        return sum(v[r] * L[:, r].T @ L[:, r] for r in range(L.shape[1]))
-
-    def column_coulomb(self, r):
-        """Return X[p, q] = (pq|r[q] r[q])."""
-        d = numpy.einsum("Ppp -> Pp", self.vectors)
-        return numpy.einsum("Ppq, Pq -> pq", self.vectors, d[:, r])
-
-    def column_exchange(self, r):
-        """Return X[p, q] = (p r[q]|r[q] q), one column at a time."""
-        L = self.vectors
-        return numpy.array([L[:, r[q]].T @ L[:, r[q], q] for q in range(len(r))]).T
 
     def to_dense(self):
         """Return the four-index integrals (n**4 memory) as ``NBodyTensor`` in chem ordering."""
@@ -2119,28 +2055,178 @@ class IntegralManager:
         )
         return c, Ca.T @ F @ Ca, g.transform(Ca)
 
-    def get_stored_integrals(self, orbital_coefficients=None):
+    def get_stored_integrals(self, orbital_coefficients=None, ordering="chem"):
         """Return the active-space integrals with the two-body part in the stored form.
 
         The two-body integrals are a ``CholeskyTensor`` if the molecule stores Cholesky vectors
-        (automatic above ``CholeskyTensor.auto_bytes``), otherwise an ``NBodyTensor`` in chem
-        ordering. Both offer ``transform``, ``pair_integrals``, ``coulomb``, ``exchange``,
-        ``column_coulomb`` and ``column_exchange``, so the caller never needs to know which.
+        (chosen automatically above ``CholeskyTensor.auto_bytes``), otherwise an ``NBodyTensor``.
+        The integral functions of this class (``transform_two_body_integrals``,
+        ``pair_integrals``, ``coulomb``, ``exchange``, ``column_coulomb``, ``column_exchange``)
+        take either, so the caller never needs to know which.
 
         Parameters
         ----------
         orbital_coefficients : numpy.ndarray, optional
             Coefficients C[basis function, orbital] over the full basis. Default are the stored ones.
+        ordering : str, optional
+            Ordering of an ``NBodyTensor``; Cholesky vectors are always in chem ordering.
+            Default is "chem".
 
         Returns
         -------
         tuple
             ``(c, h, g)``: constant term (float), one-body integrals of the active orbitals
             (numpy.ndarray) and their two-body integrals (CholeskyTensor or NBodyTensor).
+
+        See Also
+        --------
+        get_integrals : Integrals with the two-body part always as ``NBodyTensor``.
+        get_cholesky_integrals : Integrals of a molecule that stores Cholesky vectors.
+
+        Examples
+        --------
+        >>> c, h, g = mol.integral_manager.get_stored_integrals()
+        >>> J, K = mol.integral_manager.pair_integrals(g)
         """
         if isinstance(self.two_body_integrals, CholeskyTensor):
             return self.get_cholesky_integrals(orbital_coefficients)
-        return self.get_integrals(orbital_coefficients, ordering="chem")
+        return self.get_integrals(orbital_coefficients, ordering=ordering)
+
+    # Operations on two-body integrals g in either storage, NBodyTensor (any ordering) or
+    # CholeskyTensor. Indices below are chem ordering, (pq|rs).
+
+    @staticmethod
+    def transform_two_body_integrals(g, orbital_coefficients, ordering="chem"):
+        """Return the two-body integrals ``g`` in the orbitals C[basis function, orbital].
+
+        Parameters
+        ----------
+        g : NBodyTensor or CholeskyTensor
+            Two-body integrals.
+        orbital_coefficients : numpy.ndarray
+            Coefficients C of the new orbitals in the orbitals of ``g``.
+        ordering : str, optional
+            Ordering of the result if ``g`` is an ``NBodyTensor``. Default is "chem".
+
+        Returns
+        -------
+        NBodyTensor or CholeskyTensor
+            The integrals in the new orbitals, in the storage of ``g``.
+        """
+        if isinstance(g, CholeskyTensor):
+            return g.transform(orbital_coefficients)
+        C = orbital_coefficients
+        g = copy.copy(g).reorder(to="chem").elems
+        g = numpy.einsum("ijkx, xl -> ijkl", g, C, optimize="greedy")
+        g = numpy.einsum("ijxl, xk -> ijkl", g, C, optimize="greedy")
+        g = numpy.einsum("ixkl, xj -> ijkl", g, C, optimize="greedy")
+        g = numpy.einsum("xjkl, xi -> ijkl", g, C, optimize="greedy")
+        return NBodyTensor(elems=numpy.asarray(g), ordering="chem").reorder(to=ordering)
+
+    @staticmethod
+    def pair_integrals(g):
+        """Return ``J[p, q] = (pp|qq)`` and ``K[p, q] = (pq|qp)``, the integrals pair states need.
+
+        Parameters
+        ----------
+        g : NBodyTensor or CholeskyTensor
+            Two-body integrals.
+
+        Returns
+        -------
+        tuple of numpy.ndarray
+            ``(J, K)``, both of shape (n, n).
+        """
+        if isinstance(g, CholeskyTensor):
+            return g.pair_integrals()
+        g = copy.copy(g).reorder(to="chem").elems
+        return numpy.einsum("ppqq -> pq", g), numpy.einsum("pqqp -> pq", g)
+
+    @staticmethod
+    def coulomb(g, v):
+        """Return ``X[p, q] = sum_r v[r] (pq|rr)``.
+
+        Parameters
+        ----------
+        g : NBodyTensor or CholeskyTensor
+            Two-body integrals.
+        v : numpy.ndarray
+            Weight of every orbital r, shape (n,).
+
+        Returns
+        -------
+        numpy.ndarray
+            Shape (n, n).
+        """
+        if isinstance(g, CholeskyTensor):
+            d = numpy.einsum("Ppp -> Pp", g.vectors)
+            return numpy.tensordot(d @ v, g.vectors, axes=1)
+        return numpy.einsum("pqrr, r -> pq", copy.copy(g).reorder(to="chem").elems, v)
+
+    @staticmethod
+    def exchange(g, v):
+        """Return ``X[p, q] = sum_r v[r] (pr|rq)``.
+
+        Parameters
+        ----------
+        g : NBodyTensor or CholeskyTensor
+            Two-body integrals.
+        v : numpy.ndarray
+            Weight of every orbital r, shape (n,).
+
+        Returns
+        -------
+        numpy.ndarray
+            Shape (n, n).
+        """
+        if isinstance(g, CholeskyTensor):
+            L = g.vectors  # one orbital r at a time: no copy of all vectors
+            return sum(v[r] * L[:, r].T @ L[:, r] for r in range(L.shape[1]))
+        return numpy.einsum("prrq, r -> pq", copy.copy(g).reorder(to="chem").elems, v)
+
+    @staticmethod
+    def column_coulomb(g, r):
+        """Return ``X[p, q] = (pq|r[q] r[q])``, one orbital ``r[q]`` per column.
+
+        Parameters
+        ----------
+        g : NBodyTensor or CholeskyTensor
+            Two-body integrals.
+        r : numpy.ndarray of int
+            Orbital of every column, shape (n,).
+
+        Returns
+        -------
+        numpy.ndarray
+            Shape (n, n).
+        """
+        if isinstance(g, CholeskyTensor):
+            d = numpy.einsum("Ppp -> Pp", g.vectors)
+            return numpy.einsum("Ppq, Pq -> pq", g.vectors, d[:, r])
+        q = numpy.arange(len(r))
+        return copy.copy(g).reorder(to="chem").elems[:, q, r, r]
+
+    @staticmethod
+    def column_exchange(g, r):
+        """Return ``X[p, q] = (p r[q]|r[q] q)``, one orbital ``r[q]`` per column.
+
+        Parameters
+        ----------
+        g : NBodyTensor or CholeskyTensor
+            Two-body integrals.
+        r : numpy.ndarray of int
+            Orbital of every column, shape (n,).
+
+        Returns
+        -------
+        numpy.ndarray
+            Shape (n, n).
+        """
+        q = numpy.arange(len(r))
+        if isinstance(g, CholeskyTensor):
+            L = g.vectors
+            return numpy.array([L[:, r[k]].T @ L[:, r[k], k] for k in q]).T
+        return copy.copy(g).reorder(to="chem").elems[:, r, r, q]
 
     def _get_transformed_one_body_integrals(
         self, orbital_coefficients=None, verify=True
@@ -2167,7 +2253,9 @@ class IntegralManager:
                 orbital_coefficients=orbital_coefficients
             )
 
-        g = self.two_body_integrals.transform(orbital_coefficients)
+        g = self.transform_two_body_integrals(
+            self.two_body_integrals, orbital_coefficients
+        )
         if isinstance(g, CholeskyTensor):
             # only the tensor of the requested orbitals is four-index
             g = g.to_dense()

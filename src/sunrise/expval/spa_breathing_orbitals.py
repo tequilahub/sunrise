@@ -20,8 +20,9 @@ the step also uses how the slopes changed in the last ``memory`` steps (L-BFGS s
 pair curvatures), which helps when several rotations have to move together.
 
 The integrals come from ``mol.get_stored_integrals`` in the form the molecule stores them (for
-large molecules chosen automatically when it is created) and are rotated in every step with
-``g.transform``. The angles and the SPA energy are those of ``sunrise.valence_bond.fastspa``.
+large molecules Cholesky vectors, chosen automatically when the molecule is created) and are
+handled only through the integral functions of ``IntegralManager``. The angles and the SPA
+energy are those of ``sunrise.valence_bond.fastspa``.
 
 Examples
 --------
@@ -39,13 +40,44 @@ from dataclasses import dataclass, field
 import numpy as np
 from scipy.linalg import expm
 
+from sunrise.molecules.qubit_base.chemistry_tools import IntegralManager
 from sunrise.valence_bond.fastspa.spa_classical_solver import _readout, spa_energy
 
 
 class Structure:
-    """Bonds ``(i, j)`` and lone pairs ``(i,)`` of one structure; orbitals in no edge are empty."""
+    """Electron pairs of one structure: bonds ``(i, j)`` and lone pairs ``(i,)``.
+
+    Orbitals in no edge stay empty.
+
+    Parameters
+    ----------
+    edges : list of tuple of int
+        Bonds ``(i, j)`` and lone pairs ``(i,)``.
+    n : int
+        Number of orbitals.
+
+    Attributes
+    ----------
+    edges : list of tuple of int
+        The edges, as given.
+    bonds : numpy.ndarray
+        Bonds, shape (n_bonds, 2).
+    lone : numpy.ndarray
+        Lone-pair orbitals, shape (n_lone,).
+    partner : numpy.ndarray
+        Other orbital of the bond of every orbital, -1 if it is in no bond, shape (n,).
+    w : numpy.ndarray
+        1 for two orbitals in different pairs, 0 for the same orbital or the same bond,
+        shape (n, n).
+
+    Raises
+    ------
+    ValueError
+        If an edge has more than two orbitals.
+    """
 
     def __init__(self, edges, n):
+        """See the class docstring."""
         self.n = n
         self.edges = [tuple(int(p) for p in e) for e in edges]
         if any(len(e) > 2 for e in self.edges):
@@ -62,7 +94,20 @@ class Structure:
         self.w[self.bonds[:, 1], self.bonds[:, 0]] = 0.0
 
     def occupations(self, theta):
-        """Return the pair occupation of every orbital and sin(theta) of its bond."""
+        """Return the pair occupation of every orbital and the hopping weight of its bond.
+
+        Parameters
+        ----------
+        theta : numpy.ndarray
+            Angle of every bond, shape (n_bonds,).
+
+        Returns
+        -------
+        occ : numpy.ndarray
+            Pair occupation of every orbital, shape (n,).
+        hop : numpy.ndarray
+            ``sin(theta)`` of the bond of every orbital, 0 outside bonds, shape (n,).
+        """
         occ, hop = np.zeros(self.n), np.zeros(self.n)
         occ[self.lone] = 1.0
         i, j = self.bonds.T
@@ -72,7 +117,23 @@ class Structure:
 
 
 def bond_frame(edges, n):
-    """Return the bond frame: ``(phi_i + phi_j)/sqrt(2)`` in column i, ``(phi_j - phi_i)/sqrt(2)`` in column j."""
+    """Return the bond frame of the edges as orthogonal matrix.
+
+    Column i is ``(phi_i + phi_j)/sqrt(2)`` and column j is ``(phi_j - phi_i)/sqrt(2)`` for every
+    bond ``(i, j)``; the other orbitals are unchanged.
+
+    Parameters
+    ----------
+    edges : list of tuple of int
+        Bonds ``(i, j)`` and lone pairs ``(i,)``.
+    n : int
+        Number of orbitals.
+
+    Returns
+    -------
+    numpy.ndarray
+        Orbitals (columns) in the orbitals of the molecule, shape (n, n).
+    """
     B, r = np.eye(n), np.sqrt(0.5)
     for e in edges:
         if len(e) == 2:
@@ -81,14 +142,27 @@ def bond_frame(edges, n):
 
 
 class Rotated:
-    """Integrals in the current orbitals: constant, ``h``, two-body integrals ``g`` and their ``J``, ``K``.
+    """Integrals in the current orbitals.
 
-    ``g`` is what ``mol.get_stored_integrals`` gives, rotated with ``g.transform``.
+    Parameters
+    ----------
+    const : float
+        Constant term (nuclear repulsion and frozen core).
+    h : numpy.ndarray
+        One-body integrals, shape (n, n).
+    g : NBodyTensor or CholeskyTensor
+        Two-body integrals, as ``mol.get_stored_integrals`` gives them.
+
+    Attributes
+    ----------
+    J, K : numpy.ndarray
+        ``J[p, q] = (pp|qq)`` and ``K[p, q] = (pq|qp)``, see ``IntegralManager.pair_integrals``.
     """
 
     def __init__(self, const, h, g):
+        """See the class docstring."""
         self.const, self.h, self.g = const, h, g
-        self.J, self.K = g.pair_integrals()
+        self.J, self.K = IntegralManager.pair_integrals(g)
 
 
 # =============================================================================
@@ -97,7 +171,25 @@ class Rotated:
 
 
 def pair_model(I):
-    """Return the hard-core boson model ``eps, U, hop`` of ``hcb_model`` from the rotated integrals."""
+    """Return the hard-core boson model of the integrals.
+
+    The same model as ``sunrise.valence_bond.fastspa.spa_classical_solver.hcb_model``, from
+    integrals in any orbitals instead of those of a molecule.
+
+    Parameters
+    ----------
+    I : Rotated
+        Integrals in the current orbitals.
+
+    Returns
+    -------
+    eps : numpy.ndarray
+        On-site energies, shape (n,).
+    U : numpy.ndarray
+        Density-density interaction, zero diagonal, shape (n, n).
+    hop : numpy.ndarray
+        Pair hopping, zero diagonal, shape (n, n).
+    """
     U, hop = 2 * (2 * I.J - I.K), I.K.copy()
     np.fill_diagonal(U, 0.0)
     np.fill_diagonal(hop, 0.0)
@@ -110,12 +202,30 @@ def pair_model(I):
 
 
 def pair_readouts(I, st, theta):
-    """Return ``p, q, E`` with ``E(x)[k]`` the energy terms that contain orbital ``p[k]`` or ``q[k]``.
+    """Return the energy of every pair rotation as a function of its angle.
 
-    ``E`` is evaluated after the rotation ``p -> c p - s q``, ``q -> s p + c q`` (``c, s = cos x, sin x``)
-    at fixed angles, exactly for every ``x``. Only integrals with ``p`` or ``q`` change, e.g.
-    ``(p'p'|rr) = c^2 (pp|rr) - 2cs (pq|rr) + s^2 (qq|rr)``; the integrals of ``p`` and ``q`` alone
-    are rotated directly.
+    For every orbital pair ``(p, q)``, ``E(x)`` holds the energy terms that contain ``p`` or ``q``
+    after the rotation ``p -> c p - s q``, ``q -> s p + c q`` (``c, s = cos x, sin x``) at fixed
+    pair angles, exactly for every ``x``. Only integrals with ``p`` or ``q`` change, e.g.
+    ``(p'p'|rr) = c^2 (pp|rr) - 2cs (pq|rr) + s^2 (qq|rr)``; the integrals of ``p`` and ``q``
+    alone are rotated directly.
+
+    Parameters
+    ----------
+    I : Rotated
+        Integrals in the current orbitals.
+    st : Structure
+        Electron pairs.
+    theta : numpy.ndarray
+        Angle of every bond, shape (n_bonds,).
+
+    Returns
+    -------
+    p, q : numpy.ndarray
+        Orbital pairs ``p < q``, shape (n_pairs,).
+    E : callable
+        ``E(x)`` returns the energy terms of every pair after its rotation by ``x``,
+        shape (n_pairs,).
     """
     n = st.n
     occ, hop = st.occupations(theta)
@@ -123,14 +233,16 @@ def pair_readouts(I, st, theta):
     # pair-local columns: the orbital itself, and its bond partner q'; orbitals without a
     # partner take orbital 0, and every term with such a column is multiplied by 0
     cJs, cJp, cXp = (
-        I.g.column_coulomb(np.arange(n)),
-        I.g.column_coulomb(np.maximum(par, 0)),
-        I.g.column_exchange(np.maximum(par, 0)),
+        IntegralManager.column_coulomb(I.g, np.arange(n)),
+        IntegralManager.column_coulomb(I.g, np.maximum(par, 0)),
+        IntegralManager.column_exchange(I.g, np.maximum(par, 0)),
     )
     occ_par = np.where(par >= 0, occ[np.maximum(par, 0)], 0.0)
     # sums over all other pairs r (not q, not q'):  sum_r n_r (pq|rr),  sum_r n_r (pr|rq)
-    SA = I.g.coulomb(occ) - occ[None, :] * cJs - occ_par[None, :] * cJp
-    SX = I.g.exchange(occ) - occ[None, :] * cJs - occ_par[None, :] * cXp
+    SA = IntegralManager.coulomb(I.g, occ) - occ[None, :] * cJs - occ_par[None, :] * cJp
+    SX = (
+        IntegralManager.exchange(I.g, occ) - occ[None, :] * cJs - occ_par[None, :] * cXp
+    )
 
     W = st.w * occ[None, :]
     p, q = np.triu_indices(n, 1)
@@ -204,7 +316,27 @@ _FOURIER = np.linalg.inv(
 
 
 def pair_slopes(I, st, theta):
-    """Return ``p, q``, the slope ``G`` and the curvature ``H`` of every pair rotation from five read-outs."""
+    """Return the slope and curvature of every pair rotation from five read-outs.
+
+    ``E(x)`` of ``pair_readouts`` is a Fourier series up to ``cos 4x, sin 4x``, so five angles fix
+    it; slope and curvature at ``x = 0`` follow from its coefficients.
+
+    Parameters
+    ----------
+    I : Rotated
+        Integrals in the current orbitals.
+    st : Structure
+        Electron pairs.
+    theta : numpy.ndarray
+        Angle of every bond, shape (n_bonds,).
+
+    Returns
+    -------
+    p, q : numpy.ndarray
+        Orbital pairs ``p < q``, shape (n_pairs,).
+    G, H : numpy.ndarray
+        Slope and curvature of every pair rotation at ``x = 0``, shape (n_pairs,).
+    """
     p, q, E = pair_readouts(I, st, theta)
     _, a2, b2, a4, b4 = _FOURIER @ np.array([E(x) for x in _X5])
     return p, q, 2 * b2 + 4 * b4, -4 * a2 - 16 * a4
@@ -216,7 +348,25 @@ def pair_slopes(I, st, theta):
 
 
 def _direction(G, Hc, S, Y):
-    """Return ``-G/Hc``, or with stored steps ``S`` and slope changes ``Y`` the L-BFGS direction from ``Hc``."""
+    """Return the step direction.
+
+    Without stored steps this is ``-G / Hc``, every rotation to the minimum of its own parabola;
+    with stored steps it is the L-BFGS direction started from the pair curvatures ``Hc``.
+
+    Parameters
+    ----------
+    G : numpy.ndarray
+        Slopes, shape (n_pairs,).
+    Hc : numpy.ndarray
+        Pair curvatures, positive, shape (n_pairs,).
+    S, Y : list of numpy.ndarray
+        Last steps and the slope changes they caused, oldest first.
+
+    Returns
+    -------
+    numpy.ndarray
+        Step direction, shape (n_pairs,).
+    """
     q, alphas = G.copy(), []
     for s, y in zip(reversed(S), reversed(Y)):
         a = (s @ q) / (y @ s)
@@ -363,24 +513,24 @@ def spa_breathing_orbitals(
     )
 
     def evaluate(U):
-        I = Rotated(c, U.T @ h @ U, g.transform(U))
+        I = Rotated(c, U.T @ h @ U, IntegralManager.transform_two_body_integrals(g, U))
         model = pair_model(I)
         theta = _readout(*model, bonds, st.lone, sweeps=100)
         return I, theta, spa_energy(*model, c, bonds, theta, st.lone)
 
     I, theta, E = evaluate(U)
     res = Result(
-        E,
-        E,
-        theta,
-        U,
-        st.edges,
-        0,
-        0.0,
+        energy=E,
+        energy_start=E,
+        angles=theta,
+        U=U,
+        edges=st.edges,
+        steps=0,
+        slope=0.0,
         mol=mol,
     )
     p, q, G, H = pair_slopes(I, st, theta)
-    del I  # G and H hold all a step needs: one set of rotated vectors at a time
+    del I  # G and H hold all a step needs: one set of rotated integrals at a time
     t, fails, k, retry, S, Y = 1.0, 0, 0, False, [], []
     if verbose:
         print(
@@ -423,12 +573,7 @@ def spa_breathing_orbitals(
                 f"  largest slope {np.abs(G).max():.1e}  {status}",
                 flush=True,
             )
-    res.energy, res.angles, res.U, res.steps, res.slope = (
-        E,
-        theta,
-        U,
-        k,
-        float(np.abs(G).max()),
-    )
+    res.energy, res.angles, res.U, res.steps = E, theta, U, k
+    res.slope = float(np.abs(G).max())
     res.time, res.time_integrals = time.perf_counter() - t0, t_int
     return res
