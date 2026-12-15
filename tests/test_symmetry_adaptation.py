@@ -70,7 +70,7 @@ def test_point_group_detection(geometry, expected) -> None:
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize(
     "point_group, expected, expected_abelian",
-    [("D4h", "D4h", "D2h"), ("c2h", "C2h", "C2h")],
+    [("D4h", "D4h", "D2h"), ("c2h", "C2h", "C2h"), ("c1", "C1", "C1")],
 )
 def test_point_group_keyword(point_group, expected, expected_abelian) -> None:
     mol = sun.Molecule(

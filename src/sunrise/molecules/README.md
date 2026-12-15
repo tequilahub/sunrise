@@ -12,9 +12,11 @@ Entry point of sunrise. `sun.Molecule(...)` returns a molecule holding the integ
 
 *A hybrid circuit drawn with [`sunrise.graphical`](../graphical): red wires (0, 3) are bosonic (paired) orbitals, black wires (1, 2) are fermionic.*
 
-Integrals come from [PySCF](https://pyscf.org/), [Psi4](https://psicode.org/) or [MADNESS](https://github.com/m-a-d-n-e-s-s/madness) (PNO-based basis-set-free orbitals, [Kottmann et al., JPCL 2021](https://doi.org/10.1021/acs.jpclett.0c03410)).
+Integrals come from [PySCF](https://pyscf.org/), [Psi4](https://psicode.org/), [NWChem](https://nwchemgit.github.io/) or [MADNESS](https://github.com/m-a-d-n-e-s-s/madness) (PNO-based basis-set-free orbitals, [Kottmann et al., JPCL 2021](https://doi.org/10.1021/acs.jpclett.0c03410)).
 
 Above 2 GB of two-body integrals, PySCF and Psi4 store Cholesky vectors instead (tolerance 1e-8); `cholesky_tolerance=False` keeps the exact ones.
+
+NWChem is a program, not a Python package: `backend="nwchem"` runs the `nwchem` executable found in the Python environment or the `PATH` and is only used if asked for. `compute_energy` gives its MP2 to MP4, CISD, CISDT, CCSD, CCSD(T) and CCSDT energies; FCI is computed by PySCF with the NWChem integrals. The exact integrals are always computed, Cholesky vectors are stored only with `cholesky_tolerance`.
 
 Useful methods: `make_ansatz("SPA", edges=...)`, `make_hamiltonian()`, `compute_energy("fci")`, `use_native_orbitals()`, `use_CLPO_orbitals_and_edges()`, `save()`.
 

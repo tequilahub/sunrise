@@ -654,13 +654,13 @@ class ParametersQC:
         OpenFermion needs capitalized element names. Ghost atoms can be given with any of the
         (case insensitive) prefixes ``ghost:``, ``ghost-``, ``ghost_``, ``ghost``, ``x:``, ``x-``,
         ``x_``, ``gh(`` or ``@`` (e.g. "ghost:H", "@H", "Gh(H)"). They are always returned in one
-        format per backend: ``ghost:H`` for pyscf, ``@H`` for psi4 and ``H`` for openfermion.
+        format per backend: ``ghost:H`` for pyscf, ``@H`` for psi4, ``bqH`` for nwchem and ``H`` for openfermion.
 
         Parameters
         ----------
         string : str
             Element name, possibly with a ghost prefix.
-        ghost : str {"of", "openfermion", "pyscf", "psi4"}, optional
+        ghost : str {"of", "openfermion", "pyscf", "psi4", "nwchem"}, optional
             Backend whose ghost atom syntax is used. For openfermion only the atom name is kept.
 
         Returns
@@ -709,9 +709,11 @@ class ParametersQC:
                 return f"ghost:{atom_name}"
             elif ghost_backend == "psi4":
                 return f"@{atom_name}"
+            elif ghost_backend == "nwchem":
+                return f"bq{atom_name}"
             else:
                 raise NotImplementedError(
-                    f"ghost format '{ghost}' not implemented (yet). Supported: ['openfermion', 'pyscf', 'psi4']"
+                    f"ghost format '{ghost}' not implemented (yet). Supported: ['openfermion', 'pyscf', 'psi4', 'nwchem']"
                 )
 
         assert len(string) > 0

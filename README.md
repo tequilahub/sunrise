@@ -8,7 +8,7 @@ Sunrise is a package for all-around fermionic state preparation and simulation o
 Its circuits are made of fermionic gates (orbital rotations, pair excitations, generic excitations): they hold no qubits, only the physical information, which makes them efficient to store and manipulate.
 They can be simulated with fermionic backends or compiled to qubit circuits for any tequila simulator.
 
-- **Molecules** of three natures: qubit (tequila circuits), fermionic and hybrid (some orbitals as hard-core bosons), with integrals from PySCF, Psi4 or MADNESS.
+- **Molecules** of three natures: qubit (tequila circuits), fermionic and hybrid (some orbitals as hard-core bosons), with integrals from PySCF, Psi4, NWChem or MADNESS.
 - **Fermionic circuits** and ansätze such as SPA, UpCCGSD and UCCSD.
 - **Expectation values** and minimization with fermionic backends (spex, FQE, TenCirChem, ffsim) or tequila.
 - **Orbitals**: orbital optimization, localized bond orbitals (CLPO, HAO, also from UHF references with `spin_average=True`), maximally entangled atomic orbitals (MEAO) and automatic SPA edges.
@@ -57,6 +57,12 @@ pip install -e .
 
 Noisy and device simulations are optional too: they need a tequila qubit simulator with noise, e.g.
 `pip install qiskit-aer`, see [expval](src/sunrise/expval).
+
+## NWChem
+`sun.Molecule(..., backend="nwchem")` needs the [NWChem](https://nwchemgit.github.io/) program, which is not installed with sunrise. Install it from conda-forge into the environment of sunrise and it is found automatically (the `mpi_ts` builds run without `mpirun`). Any other installation is found if `nwchem` is in the `PATH`:
+```bash
+conda install -c conda-forge "nwchem=*=*mpi_ts*"
+```
 
 ## MEAO orbitals
 `use_MEAO_orbitals` needs the [MEAO](https://github.com/schilling-group/MEAO) package, which is not installed with sunrise:

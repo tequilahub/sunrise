@@ -12,7 +12,7 @@ from sunrise.molecules.qubit_base.chemistry_tools import ParametersQC
 from .hybridbase import HybridBase
 from .madness_interface import QuantumChemistryMadness
 
-SUPPORTED_QCHEMISTRY_BACKENDS = ["base", "pyscf", "psi4", "madness"]
+SUPPORTED_QCHEMISTRY_BACKENDS = ["base", "pyscf", "psi4", "madness", "nwchem"]
 INSTALLED_QCHEMISTRY_BACKENDS = {"base": HybridBase, "madness": QuantumChemistryMadness}
 
 try:
@@ -26,6 +26,15 @@ try:
     from .pyscf_interface import PyscfHybridBase
 
     INSTALLED_QCHEMISTRY_BACKENDS["pyscf"] = PyscfHybridBase
+except ImportError:
+    pass
+
+try:
+    from .nwchem_interface import QuantumChemistryNWChem
+
+    # a program, not a python package: only installed if the executable is found
+    if QuantumChemistryNWChem.find_executable() is not None:
+        INSTALLED_QCHEMISTRY_BACKENDS["nwchem"] = QuantumChemistryNWChem
 except ImportError:
     pass
 
@@ -61,8 +70,9 @@ def HyMolecule(
         already initialized encoding. The bosonic orbitals are always hard-core bosons.
     orbital_type : str, optional
         Orbitals to use: "hf" (default) or "native" with a basis set, "pno" with MADNESS.
-    backend : str {"base", "psi4", "pyscf", "madness"}, optional
+    backend : str {"base", "psi4", "pyscf", "nwchem", "madness"}, optional
         Quantum chemistry backend. "base" needs ``one_body_integrals`` and ``two_body_integrals``.
+        "nwchem" needs the ``nwchem`` executable and is only used if asked for.
     guess_wfn : psi4.core.Wavefunction or str, optional
         Psi4 wavefunction (or the file it is stored in) to start the SCF cycle from. Only for Psi4.
     name : str, optional
@@ -178,7 +188,10 @@ def HyMolecule(
     if backend not in SUPPORTED_QCHEMISTRY_BACKENDS:
         raise ValueError(str(backend) + " is not (yet) supported by Hybrid Molecule")
     if backend not in INSTALLED_QCHEMISTRY_BACKENDS:
-        raise ImportError(str(backend) + " was not found on your system")
+        raise ImportError(
+            str(backend)
+            + " was not found on your system, see the installation section of the README"
+        )
 
     if guess_wfn is not None and backend != "psi4":
         raise ValueError("guess_wfn only works for psi4")

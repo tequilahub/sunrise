@@ -1,7 +1,7 @@
 # This workflow will install Python dependencies, run tests and lint with a variety of Python versions
 # For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
 
-name: Test-Psi4
+name: Test-Psi4-NWChem
 
 on:
   push:
@@ -32,7 +32,7 @@ jobs:
           # Restart the shell to apply changes
           bash 
           
-      - name: Create Conda environment and install Psi4
+      - name: Create Conda environment and install Psi4 and NWChem
         run: |
           # Create Conda environment with Psi4, only from conda-forge
           # some issue with qcelemental where imports fail for pydantic>2
@@ -40,7 +40,8 @@ jobs:
           #conda install -n psi4_env -c psi4 psi4 -y
           # conda-forge builds psi4 1.11 with einsums 1.1.5 for python 3.11-3.14 (3.12 matches the README),
           # and einsums 1.1.6 breaks psi4 1.11 (undefined symbol einsums::random_engine)
-          conda create --name psi4_env -c conda-forge --override-channels python=3.12 psi4=1.11 "einsums=1.1.5" -y
+          # the mpi_ts builds of nwchem run without mpirun
+          conda create --name psi4_env -c conda-forge --override-channels python=3.12 psi4=1.11 "einsums=1.1.5" "nwchem=7.3.1=*mpi_ts*" -y
       - name: Verify Python version with conda run
         run: |
           # Verify Python version inside the environment
@@ -48,6 +49,7 @@ jobs:
           echo "import psi4" > asd.py
           echo "print(psi4.__version__)" >> asd.py
           conda run -n psi4_env python asd.py
+          conda run -n psi4_env which nwchem
 
       - name: Set up virtual environment and run tests
         run: |
