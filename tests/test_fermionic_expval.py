@@ -186,15 +186,22 @@ def test_overlap_minimization(geom, backend):
         transformation="reordered-jordan-wigner",
         units="a",
     ).use_native_orbitals()
-    H = mol.make_hamiltonian()
     U1 = mol.make_ansatz("SPA", edges=[(0, 1), (2, 3)])
     U2 = mol.make_ansatz("SPA", edges=[(0, 2), (1, 3)])
     bra = sun.FCircuit.from_edges([(0, 1), (2, 3)], n_orb=mol.n_orbitals)
     ket = sun.FCircuit.from_edges([(0, 2), (1, 3)], n_orb=mol.n_orbitals)
-    tqS = tq.minimize(tq.BraKet(bra=U1, ket=U2, H=H), silent=True)
+    S = tq.BraKet(bra=U1, ket=U2)
+    # the overlap is stationary at zero angles: start towards its minimum -1
+    start = {v: 0.5 for v in S.extract_variables()}
+    start[S.extract_variables()[0]] = -0.5
+    tqS = tq.minimize(S, silent=True, initial_values=start)
     snS = sun.minimize(
-        sun.Braket(molecule=mol, ket=ket, bra=bra), backend=backend, silent=True
+        sun.Overlap(ket=ket, bra=bra, mol=mol),
+        backend=backend,
+        silent=True,
+        initial_values=start,
     )
+    assert isclose(tqS.energy, -1.0, atol=1.0e-3)
     assert isclose(tqS.energy, snS.energy, atol=1.0e-3)
 
 
@@ -480,14 +487,20 @@ def test_n_rotation_pi():
         assert isclose(ov, sign)
 
 
-@pytest.mark.skipif(not (HAS_SPEX and HAS_FFSIM), reason="spex or ffsim not installed")
-def test_ffsim_matches_spex():
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+@pytest.mark.parametrize("phases", [False, True])
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_backends_match(backend, phases):
+    if phases and backend in ["tcc", "tequila"]:
+        pytest.skip("tcc refuses phases, tequila drops their global phase")
     geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
     mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
     qmol = sun.Molecule(
         geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
     )
-    ket = mol.make_ansatz("UpCCGSD") + sun.gates.Phase(1, "a") + sun.gates.Phase(6, "b")
+    ket = mol.make_ansatz("UpCCGSD")
+    if phases:
+        ket += sun.gates.Phase(1, "a") + sun.gates.Phase(6, "b")
     bra = mol.make_ansatz("UpCCD")
     rng = np.random.default_rng(7)
     variables = {
@@ -496,12 +509,13 @@ def test_ffsim_matches_spex():
     fop = FermionOperator("0^ 2", 0.3) + FermionOperator("2^ 0", 0.3)
     for operator in ["H", "I", qmol.make_hamiltonian(), fop, 0.5]:
         E = Braket(ket=ket, bra=bra, operator=operator, mol=mol)
-        spex = sun.simulate(E, variables, backend="spex")
-        ffsim = sun.simulate(E, variables, backend="ffsim")
-        assert isclose(spex, ffsim, atol=1.0e-10)
-    spex = sun.simulate(ket, variables, backend="spex", n_orb=mol.n_orbitals)
-    ffsim = sun.simulate(ket, variables, backend="ffsim", n_orb=mol.n_orbitals)
-    assert isclose(spex.inner(ffsim), 1)
+        value = sun.simulate(E, variables, backend=backend)
+        expected = sun.simulate(E, variables, backend="spex")
+        # the tequila backend returns brakets as complex numbers
+        assert isclose(np.real(value), expected, atol=1.0e-10)
+    wfn = sun.simulate(ket, variables, backend=backend, n_orb=mol.n_orbitals)
+    expected = sun.simulate(ket, variables, backend="spex", n_orb=mol.n_orbitals)
+    assert isclose(expected.inner(wfn), 1)
 
 
 @pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
@@ -536,8 +550,9 @@ def test_ffsim_spin_flip_raises():
         sun.simulate(Braket(ket=U, mol=mol), {"a": 0.1}, backend="ffsim")
 
 
-@pytest.mark.skipif(not (HAS_SPEX and HAS_FFSIM), reason="spex or ffsim not installed")
-def test_ffsim_rdms():
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_rdms(backend):
     # the rdms are brakets of FermionOperators, used by optimize_orbitals
     mol = sun.Molecule(
         geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7",
@@ -548,51 +563,41 @@ def test_ffsim_rdms():
     rng = np.random.default_rng(7)
     variables = {v: rng.uniform(-1, 1) for v in U.extract_variables()}
     for ordering in ["dirac", "mulliken"]:
-        spex = mol.compute_rdms(U, variables, backend="spex", ordering=ordering)
-        ffsim = mol.compute_rdms(U, variables, backend="ffsim", ordering=ordering)
-        assert np.allclose(spex[0], ffsim[0], atol=1.0e-10)
-        assert np.allclose(spex[1], ffsim[1], atol=1.0e-10)
+        rdms = mol.compute_rdms(U, variables, backend=backend, ordering=ordering)
+        expected = mol.compute_rdms(U, variables, backend="spex", ordering=ordering)
+        assert np.allclose(rdms[0], expected[0], atol=1.0e-10)
+        assert np.allclose(rdms[1], expected[1], atol=1.0e-10)
 
 
-@pytest.mark.skipif(
-    "fqe" not in INSTALLED_FERMIONIC_BACKENDS or not HAS_SPEX,
-    reason="fqe or spex not installed",
-)
-def test_fqe_initial_state_sign():
-    # the relative sign of the initial state amplitudes is kept, as on spex
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+@pytest.mark.parametrize("init", ["1.0|1010>", "0.6|1010> - 0.8|0101>"])
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_initial_state(backend, init):
+    # initial states given as string (MSB numbering) keep their qubit order and relative sign
+    if backend == "tequila" and "0101" in init:
+        pytest.skip("the tequila backend can not prepare superpositions")
     G = sun.FCircuit.from_edges(edges=[(0, 1)], n_orb=2) + sun.gates.UR(0, 1, "r")
     variables = {v: 0.3 for v in G.extract_variables()}
-    init = "0.6|1010> - 0.8|0101>"
     U = sun.FCircuit(gates=G.gates, initial_state=init)
-    wfn = sun.simulate(U, variables=variables, backend="fqe", n_orb=2)
+    wfn = sun.simulate(U, variables=variables, backend=backend, n_orb=2)
     expected = sun.simulate(U, variables=variables, backend="spex", n_orb=2)
     assert np.allclose(wfn.to_array(), expected.to_array())
 
 
-@pytest.mark.skipif(not HAS_TCC or not HAS_SPEX, reason="tcc or spex not installed")
-def test_tcc_initial_state():
-    # initial states given as string (MSB numbering) reach tcc with the right qubit order
-    G = sun.FCircuit.from_edges(edges=[(0, 1)], n_orb=2) + sun.gates.UR(0, 1, "r")
-    variables = {v: 0.3 for v in G.extract_variables()}
-    for init in ["1.0|1010>", "0.6|1010> - 0.8|0101>"]:
-        U = sun.FCircuit(gates=G.gates, initial_state=init)
-        wfn = sun.simulate(U, variables=variables, backend="tcc", n_orb=2)
-        expected = sun.simulate(U, variables=variables, backend="spex", n_orb=2)
-        assert np.allclose(wfn.to_array(), expected.to_array())
-
-
-@pytest.mark.skipif(
-    "fqe" not in INSTALLED_FERMIONIC_BACKENDS or not HAS_SPEX,
-    reason="fqe or spex not installed",
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+@pytest.mark.parametrize(
+    "backend",
+    # the tequila backend can not prepare superpositions
+    [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tequila"],
 )
-def test_fqe_open_shell():
+def test_open_shell(backend):
     # open-shell initial state and an alpha-only excitation: alpha and beta stay apart
     G = sun.FCircuit.from_edges(edges=[(0, 1)], n_orb=2) + sun.gates.UR(0, 1, "r")
     G += sun.gates.FermionicExcitation(indices=[(0, 2)], variables="a")
     variables = {v: 0.3 + 0.2 * k for k, v in enumerate(G.extract_variables())}
     init = "0.6|1001> - 0.8|0110>"
     U = sun.FCircuit(gates=G.gates, initial_state=init)
-    wfn = sun.simulate(U, variables=variables, backend="fqe", n_orb=2)
+    wfn = sun.simulate(U, variables=variables, backend=backend, n_orb=2)
     expected = sun.simulate(U, variables=variables, backend="spex", n_orb=2)
     assert np.allclose(wfn.to_array(), expected.to_array())
 
@@ -1120,7 +1125,7 @@ def test_constant_fermion_operator(backend):
         return np.real(sun.simulate(E, variables, backend=backend))
 
     for bra in [None, V]:
-        overlap = evaluate(1, bra)
+        overlap = evaluate("I", bra)
         assert isclose(evaluate(c, bra), 2.5 * overlap)
         assert isclose(evaluate(FermionOperator(), bra), 0.0, atol=1.0e-10)
         assert isclose(evaluate(c + n, bra), 2.5 * overlap + evaluate(n, bra))
