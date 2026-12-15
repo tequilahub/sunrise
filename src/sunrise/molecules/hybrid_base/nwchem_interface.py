@@ -10,4 +10,8 @@ class QuantumChemistryNWChem(NWChemMixin, PyscfHybridBase):
     backend options.
 
     The "hybrid" methods of ``compute_energy`` are the ones of ``PyscfHybridBase``.
+
+    Examples
+    --------
+    >>> mol = sun.Molecule(geometry="Li 0 0 0\\nH 0 0 1.6", basis_set="sto-3g", nature="hybrid", select="BFFFF", backend="nwchem")
     """

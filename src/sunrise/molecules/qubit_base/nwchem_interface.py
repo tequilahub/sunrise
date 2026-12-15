@@ -255,6 +255,11 @@ class NWChemMixin(PySCFMixin):
             If the method is unknown.
         TequilaNWChemException
             If NWChem fails.
+
+        Examples
+        --------
+        >>> energy = mol.compute_energy("ccsd(t)")
+        >>> print(mol.logs["ccsd(t)"])  # full NWChem output
         """
         method = method.lower()
         if method != "hf" and method not in TCE_METHODS:
@@ -313,6 +318,11 @@ class QuantumChemistryNWChem(NWChemMixin, QuantumChemistryBase):
         Fermion-to-qubit transformation (e.g. "jordan-wigner").
     *args, **kwargs
         See ``NWChemMixin``.
+
+    Examples
+    --------
+    >>> mol = sun.Molecule(geometry="Li 0 0 0\\nH 0 0 1.6", basis_set="sto-3g", backend="nwchem")
+    >>> energy = mol.compute_energy("mp2")
     """
 
     def __init__(
