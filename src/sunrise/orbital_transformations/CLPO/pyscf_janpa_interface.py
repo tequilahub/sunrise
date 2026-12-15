@@ -262,7 +262,14 @@ def generate_CLPO_molecule_edges_pyscf(
         kwargs.pop("mo_occ")
         kwargs.pop("mo_energy")
     else:
-        mf = scf.RHF(pfmol).run()
+        mf = scf.RHF(pfmol)
+        hf_orbitals = getattr(mol, "hf_orbitals", None)
+        if hf_orbitals is None:
+            mf.run()
+        else:  # NWChem, already in the pyscf AOs
+            mf.mo_coeff, mf.mo_energy = hf_orbitals
+            mf.mo_occ = mf.get_occ()
+            mf.converged = True
         if use_mp2:
             fr = [2 for _ in range(mol.parameters.get_number_of_core_electrons() // 2)]
             rdm1 = mp.MP2(mf).run().make_rdm1()
@@ -279,7 +286,7 @@ def generate_CLPO_molecule_edges_pyscf(
     # molecule is built again on the pyscf AOs, keeping its active space
     s = mol.integral_manager.overlap_integrals
     if s.shape != (pfmol.nao, pfmol.nao) or not np.allclose(
-        s, pfmol.intor("int1e_ovlp")
+        s, pfmol.intor("int1e_ovlp"), atol=1.0e-5
     ):
         # UHF orbitals: the molecule keeps its own RHF orbitals, the CLPOs come from the UHF density
         mol = MoleculeFromPyscf(
@@ -422,7 +429,14 @@ def generate_HAO_molecule_pyscf(
         kwargs.pop("mo_occ")
         kwargs.pop("mo_energy")
     else:
-        mf = scf.RHF(pfmol).run()
+        mf = scf.RHF(pfmol)
+        hf_orbitals = getattr(mol, "hf_orbitals", None)
+        if hf_orbitals is None:
+            mf.run()
+        else:  # NWChem, already in the pyscf AOs
+            mf.mo_coeff, mf.mo_energy = hf_orbitals
+            mf.mo_occ = mf.get_occ()
+            mf.converged = True
         if use_mp2:
             fr = [2 for _ in range(mol.parameters.get_number_of_core_electrons() // 2)]
             rdm1 = mp.MP2(mf).run().make_rdm1()
@@ -441,7 +455,7 @@ def generate_HAO_molecule_pyscf(
     # molecule is built again on the pyscf AOs, keeping its active space
     s = mol.integral_manager.overlap_integrals
     if s.shape != (pfmol.nao, pfmol.nao) or not np.allclose(
-        s, pfmol.intor("int1e_ovlp")
+        s, pfmol.intor("int1e_ovlp"), atol=1.0e-5
     ):
         # UHF orbitals: the molecule keeps its own RHF orbitals, the CLPOs come from the UHF density
         mol = MoleculeFromPyscf(

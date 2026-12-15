@@ -216,7 +216,8 @@ def test_transformations(chemistry_backend, trafo_args):
 @pytest.mark.dependencies
 def test_dependencies():
     for key in qc.SUPPORTED_QCHEMISTRY_BACKENDS:
-        assert key in qc.INSTALLED_QCHEMISTRY_BACKENDS
+        # nwchem is a program with its own workflow
+        assert key in qc.INSTALLED_QCHEMISTRY_BACKENDS or key == "nwchem"
 
 
 def test_interface(chemistry_backend):
@@ -945,6 +946,41 @@ def test_nwchem_environment_not_activated(monkeypatch):
         geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", backend="nwchem"
     )
     assert numpy.isclose(mol.compute_energy("mp2"), -1.129, atol=1.0e-2)
+
+
+@pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
+@pytest.mark.parametrize("use_mp2", [False, True])
+def test_janpa_nwchem(use_mp2, monkeypatch):
+    # JANPA gets the orbitals of NWChem, PySCF runs no HF and the molecule is not built again
+    from pyscf import scf
+
+    geometry = "O 0.0 0.0 0.0\nH 0.757 0.586 0.0\nH -0.757 0.586 0.0"
+    kwargs = {"geometry": geometry, "basis_set": "6-31g"}
+    ref = sun.Molecule(backend="pyscf", **kwargs)
+    ref_clpo, ref_edges = ref.use_CLPO_orbitals_and_edges(use_mp2=use_mp2)
+    ref_hao, ref_hao_edges = ref.use_HAO_orbitals_and_edges(use_mp2=use_mp2)
+
+    mol = sun.Molecule(backend="nwchem", **kwargs)
+    monkeypatch.setattr(scf.hf.SCF, "kernel", lambda *a, **k: pytest.fail("PySCF HF"))
+    clpo, edges = mol.use_CLPO_orbitals_and_edges(use_mp2=use_mp2)
+    hao, hao_edges = mol.use_HAO_orbitals_and_edges(use_mp2=use_mp2)
+    assert edges == ref_edges
+    assert hao_edges == ref_hao_edges
+    # noise mixes orbitals of equal occupancy: compare the occupations, not the coefficients
+    s = ref.integral_manager.overlap_integrals
+    occupied = ref.integral_manager.orbital_coefficients[:, :5]
+    for m, m_ref in ((clpo, ref_clpo), (hao, ref_hao)):
+        assert numpy.array_equal(
+            m.integral_manager.overlap_integrals,
+            mol.integral_manager.overlap_integrals,
+        )
+        c, c_ref = (x.integral_manager.orbital_coefficients for x in (m, m_ref))
+        assert numpy.allclose(c.T @ s @ c, numpy.eye(13), atol=1.0e-5)
+        assert numpy.allclose(
+            ((occupied.T @ s @ c) ** 2).sum(axis=0),
+            ((occupied.T @ s @ c_ref) ** 2).sum(axis=0),
+            atol=1.0e-5,
+        )
 
 
 @pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")

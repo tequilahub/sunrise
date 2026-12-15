@@ -73,6 +73,7 @@ class NWChemMixin(PySCFMixin):
     def __init__(self, parameters: ParametersQC, *args, **kwargs):
         """See the class docstring."""
         self.logs = {}  # full NWChem outputs
+        self.hf_orbitals = None  # coefficients in the PySCF AOs and energies, for JANPA
         if "one_body_integrals" not in kwargs:
             with tempfile.TemporaryDirectory() as directory:
                 self.logs["hf"] = self._run_nwchem(
@@ -104,6 +105,9 @@ class NWChemMixin(PySCFMixin):
                     g[r[two], s[two], p[two], q[two]] = values[two]
 
             mo_coeff, basis_convention = self._to_pyscf_order(parameters, mol, mo_coeff)
+
+            if basis_convention == "pyscf":
+                self.hf_orbitals = (mo_coeff, numpy.asarray(energies))
 
             # back to the atomic orbitals: C^T S C = 1 gives S, and h_mo = C^T h_ao C gives h_ao
             inverse = numpy.linalg.inv(mo_coeff)
@@ -190,7 +194,7 @@ class NWChemMixin(PySCFMixin):
         if result.returncode != 0:
             raise TequilaNWChemException(
                 f"NWChem failed with exit code {result.returncode}, end of its output:\n"
-                f"{result.stdout[-3000:]}\n{result.stderr[-1000:]}"
+                f"{result.stdout[-3000:]}\n{result.stderr[-5000:]}"
             )
         return result.stdout
 

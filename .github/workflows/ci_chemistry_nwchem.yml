@@ -37,6 +37,7 @@ jobs:
           # the mpi_ts builds of nwchem run without mpirun
           conda create --name nwchem_env -c conda-forge --override-channels python=3.12 "nwchem=7.3.1=*mpi_ts*" -y
           conda run -n nwchem_env which nwchem
+          lscpu | grep "Model name"
 
       - name: Set up virtual environment and run tests
         run: |
