@@ -598,6 +598,7 @@ class TCCBraket:
             operator = paulis.from_string(operator)
         if isinstance(operator, str):
             if operator.upper() == "I":
+                self.BK.e_core = 0  # otherwise added to the overlap
                 return lambda ket: ket
             from_string(operator)
             return None

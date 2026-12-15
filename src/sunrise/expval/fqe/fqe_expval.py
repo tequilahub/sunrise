@@ -93,8 +93,11 @@ class FQEBraKet:
                     for spin in (0, 1)
                 ):
                     operator += openfermion.FermionOperator(term, coeff)
-            if all(term == () for term in operator.terms):
-                operator = operator.terms.get((), 0.0)
+        if isinstance(operator, openfermion.FermionOperator):
+            # fqe evaluates an operator that is only a constant c as c + 1: use the number instead
+            normal_ordered = openfermion.normal_ordered(operator)
+            if all(term == () for term in normal_ordered.terms):
+                operator = normal_ordered.terms.get((), 0.0)
 
         if isinstance(operator, str):
             if operator.lower() == "h" or operator.lower() == "hamiltonian":
@@ -128,7 +131,6 @@ class FQEBraKet:
             )
             self.fermion_operator = operator
         elif isinstance(operator, Number):
-            # fqe drops the constant of a Hamiltonian without other terms
             self.h_fqe = None
             self.overlap_factor = operator
         else:
