@@ -109,7 +109,7 @@ class FFS_EXPVAL:
                 two_body_integrals=g,
                 norb=molecule.n_orbitals,
                 nelec=(n_alpha, n_beta),
-                atom=molecule.parameters.get_geometry(),
+                atom=molecule.parameters.get_geometry(ghost="pyscf"),
                 basis=molecule.parameters.basis_set,
                 spin=spin,
                 symmetry=point_group,
