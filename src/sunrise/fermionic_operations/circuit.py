@@ -440,6 +440,9 @@ class FCircuit:
                 return False
         if self.initial_state is None or other.initial_state is None:
             return True
+        # a shared state object (e.g. bra is ket) is equal and costs nothing
+        if self.initial_state is other.initial_state:
+            return True
         if self.initial_state.n_qubits != other.initial_state.n_qubits:
             return False
         # tight tolerance: the overlap changes only to second order in the state difference
