@@ -15,7 +15,7 @@ from numbers import Number
 import numpy as np
 import tencirchem as tcc
 import tensorcircuit as tc
-from numpy import allclose, ceil, eye, pi, prod, zeros
+from numpy import allclose, ceil, eye, prod, zeros
 from openfermion import FermionOperator
 from openfermion.transforms.opconversions.term_reordering import reorder
 from openfermion.utils.indexing import up_then_down
@@ -358,7 +358,7 @@ class TCCBraket:
     def variables_bra(self, variables_bra):
         for idx, i in enumerate(variables_bra):
             if isinstance(assign_variable(i), (Number, FixedVariable)):
-                variables_bra[idx] = assign_variable(-0.5 * (i % (2 * pi)))
+                variables_bra[idx] = assign_variable(-0.5 * i)
         self.BK.params_bra = variables_bra
 
     @property
@@ -386,7 +386,7 @@ class TCCBraket:
     def variables_ket(self, variables_ket):
         for idx, i in enumerate(variables_ket):
             if isinstance(assign_variable(i), (Number, FixedVariable)):
-                variables_ket[idx] = assign_variable(-0.5 * (i % (2 * pi)))
+                variables_ket[idx] = assign_variable(-0.5 * i)
         self.BK.params_ket = variables_ket
 
     @property
@@ -411,7 +411,7 @@ class TCCBraket:
     def variables(self, variables):
         for idx, i in enumerate(variables):
             if isinstance(assign_variable(i), (Number, FixedVariable)):
-                variables[idx] = assign_variable(-0.5 * (i % (2 * pi)))
+                variables[idx] = assign_variable(-0.5 * i)
         self.BK.params = variables
 
     @property
