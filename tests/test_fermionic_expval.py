@@ -521,10 +521,6 @@ def test_backends_match(backend, phases):
 @pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_hcb_operator(backend):
     # on a seniority-zero state the hardcore-boson Hamiltonian gives the same energy as H
-    if backend == "tequila":
-        pytest.xfail(
-            "tequila's HCB is the one-qubit-per-pair Hamiltonian, it only acts on the alpha qubits"
-        )
     geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
     mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
     ket = mol.make_ansatz("UpCCD")
