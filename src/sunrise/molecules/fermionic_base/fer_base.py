@@ -560,7 +560,7 @@ class FermionicBase(QuantumChemistryBase):
                     orbital_coefficients, self.n_orbitals, tol=1.0e-6
                 )
             ).T
-        U = numpy.eye(self.integral_manager.orbital_coefficients.shape[0])
+        U = numpy.eye(self.integral_manager.orbital_coefficients.shape[1])
         # mo_coeff by default only acts on the active space
         active_indices = [o.idx_total for o in self.integral_manager.active_orbitals]
 

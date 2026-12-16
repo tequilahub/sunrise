@@ -203,7 +203,9 @@ class QuantumChemistryBase:
             kwargs.pop("active_orbitals")
         if transformation is None:
             transformation = molecule.transformation
-        parameters = molecule.parameters
+        parameters = deepcopy(
+            molecule.parameters
+        )  # not the original: shared by its transformed copies
         parameters.frozen_core = False
         return cls(
             *args,
@@ -967,7 +969,13 @@ class QuantumChemistryBase:
             kwargs.pop("nuclear_repulsion")
 
         if "active_space" not in kwargs:
-            active_orbitals = [i for i in range(one_body_integrals.shape[0])]
+            coefficients = kwargs.get("orbital_coefficients")
+            n_mo = (
+                one_body_integrals.shape[0]
+                if coefficients is None
+                else numpy.shape(coefficients)[1]
+            )
+            active_orbitals = [i for i in range(n_mo)]
             if "active_orbitals" in kwargs and kwargs["active_orbitals"] is not None:
                 active_orbitals = deepcopy(kwargs["active_orbitals"])
             if "frozen_orbitals" in kwargs and kwargs["frozen_orbitals"] is not None:
@@ -1030,7 +1038,7 @@ class QuantumChemistryBase:
         >>> mol = mol.transform_orbitals(C, ignore_active_space=True)  # C: new orbital coefficients
         """
 
-        U = numpy.eye(self.integral_manager.orbital_coefficients.shape[0])
+        U = numpy.eye(self.integral_manager.orbital_coefficients.shape[1])
         # mo_coeff by default only acts on the active space
         active_indices = [o.idx_total for o in self.integral_manager.active_orbitals]
 
@@ -1072,7 +1080,7 @@ class QuantumChemistryBase:
         core = 0
         while self.integral_manager.orbitals[core].idx is None:
             core += 1
-        n_mo = len(self.integral_manager.orbital_coefficients)
+        n_mo = self.integral_manager.orbital_coefficients.shape[1]
         params = []
         indices = []
         for gate in reversed(U.gates):

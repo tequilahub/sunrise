@@ -1817,7 +1817,7 @@ class IntegralManager:
         if orbitals is None:
             orbitals = [
                 OrbitalData(idx_total=i, idx=i)
-                for i in range(one_body_integrals.shape[0])
+                for i in range(self._orbital_coefficients.shape[1])
             ]
 
         self._orbitals = orbitals
@@ -2119,7 +2119,7 @@ class IntegralManager:
         S = self.overlap_integrals
         St = numpy.einsum("ix, xj -> ij", S, orbital_coefficients, optimize="greedy")
         St = numpy.einsum("xj, xi -> ij", St, orbital_coefficients, optimize="greedy")
-        return numpy.linalg.norm(St - numpy.eye(S.shape[0])) < tolerance
+        return numpy.linalg.norm(St - numpy.eye(St.shape[0])) < tolerance
 
     def basis_is_orthogonal(self, tolerance=1.0e-5):
         """Return whether the overlap matrix of the basis is the identity within ``tolerance``."""

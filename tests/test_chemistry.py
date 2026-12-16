@@ -2315,3 +2315,35 @@ def test_cholesky_automatic(backend, monkeypatch):
     assert isinstance(mol.integral_manager.two_body_integrals, CholeskyTensor)
     exact = sun.Molecule(**kwargs, cholesky_tolerance=False)
     assert not isinstance(exact.integral_manager.two_body_integrals, CholeskyTensor)
+
+
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_non_square_orbital_coefficients(nature):
+    # fewer orbitals than basis functions (e.g. spherical orbitals on cartesian functions): LiH with 5 of its 6 HF orbitals
+    geo = "Li 0 0 0\nH 0 0 1.6"
+    ref = sun.Molecule(geometry=geo, basis_set="sto-3g", backend="pyscf", nature=nature)
+    small = sun.Molecule(
+        geometry=geo, basis_set="sto-3g", backend="pyscf", nature=nature, active_orbitals=[1, 2, 3, 4]
+    )
+    im = ref.integral_manager
+    C = im.orbital_coefficients[:, :5]
+    mol = type(ref)(
+        parameters=ref.parameters,
+        transformation=ref.transformation,
+        one_body_integrals=im.one_body_integrals,
+        two_body_integrals=im.two_body_integrals,
+        overlap_integrals=im.overlap_integrals,
+        orbital_coefficients=C,
+        nuclear_repulsion=im.constant_term,
+    )
+    assert len(mol.integral_manager.orbitals) == 5 and mol.n_orbitals == 4
+    fci = small.compute_energy("fci")
+    assert numpy.isclose(mol.compute_energy("fci"), fci)
+    U = numpy.linalg.qr(numpy.random.default_rng(0).normal(size=(4, 4)))[0]
+    assert numpy.isclose(mol.transform_orbitals(U).compute_energy("fci"), fci)
+    # native orbitals: as many as orbitals, orthonormal, inside the span of C
+    D = mol.use_native_orbitals().integral_manager.orbital_coefficients
+    S = im.overlap_integrals
+    assert D.shape == C.shape
+    assert numpy.allclose(D.T @ S @ D, numpy.eye(5))
+    assert numpy.allclose(C @ C.T @ S @ D, D)

@@ -85,7 +85,7 @@ class FrayedEndsMixin:
 
     Integrals keyword arguments (_INTEGRAL_DEFAULTS, given to the molecule, stored in mol._integral_kwargs): truncation_tol,
     coulomb_lo, coulomb_eps of the frayedends integrals, used for every integral of the molecule and of the molecules made from it
-    (transform_orbitals, refinements), which can override them
+    (transform_orbitals, project_orbitals, refinements), which can override them
     """
 
     def __init__(
@@ -148,7 +148,9 @@ class FrayedEndsMixin:
                 # the SavedFct files of the AOs are the bytes kept in the molecule
                 try:
                     mra_orbitals = _read_orbitals(result["workdir"], S.shape[0])
-                    with open(os.path.join(result["workdir"], "mra_parameters.json")) as f:
+                    with open(
+                        os.path.join(result["workdir"], "mra_parameters.json")
+                    ) as f:
                         mra_parameters = json.load(f)
                 finally:
                     shutil.rmtree(result["workdir"])
@@ -224,7 +226,7 @@ class FrayedEndsMixin:
             and not os.path.exists(path)
             and os.path.exists(base + "_htensor.npy")
         ):
-            # files of the old madness interface: no MRA orbitals, so no transform_orbitals, refinement or cube plots
+            # files of the old madness interface: no MRA orbitals, so no project_orbitals, refinement or cube plots
             h, g, nuclear_repulsion, pairs, occs = _read_madness_files(base)
             kwargs["one_body_integrals"] = h
             kwargs["two_body_integrals"] = NBodyTensor(elems=g, ordering="mulliken")
@@ -310,13 +312,20 @@ class FrayedEndsMixin:
 
     def save_mra_orbitals(self, prefix: str = "orbital", datadir: str = "."):
         """
-        Write the MRA orbitals as frayedends files {datadir}/{prefix}{i}.data (e.g. to use them in a frayedends script)
+        Write the orbitals as frayedends files {datadir}/{prefix}{i}.data (e.g. to use them in a frayedends script)
         read them back with fe.SavedFct3D(filename), only valid in a MadWorld with the same mra_parameters (L, k)
+        If the MRA functions are not the orbitals yet (e.g. AOs with coefficients), they are projected first (project_orbitals)
         """
         if self.mra_orbitals is None:
             raise SunriseFrayedEndsException("molecule has no MRA orbitals to save")
         os.makedirs(datadir, exist_ok=True)
-        _write_orbitals(datadir, self.mra_orbitals, pattern=prefix + "{}.data")
+        _write_orbitals(
+            datadir,
+            (
+                self if self._mra_orbitals_are_orbitals() else self.project_orbitals()
+            ).mra_orbitals,
+            pattern=prefix + "{}.data",
+        )
 
     def plot_MO(
         self,
@@ -406,45 +415,66 @@ class FrayedEndsMixin:
         **kwargs,
     ):
         """
-        Same as QuantumChemistryBase.transform_orbitals, but the new orbitals are built as MRA functions
-        (MO[i] = sum_j AO[j] C[j, i], symmetric orthonormalized) and their integrals are computed by frayedends
-        The madness part runs in the frayedends worker (see _frayed_worker), as in examples/VB_embedding/embedding.py::orbital_refinement
+        Same as QuantumChemistryBase.transform_orbitals: only the orbital coefficients change, the MRA functions and
+        their integrals stay (no madness call). project_orbitals builds the orbitals as MRA functions when needed
         Parameters
         ----------
         orbital_coefficients: second index is new orbital index, first is old orbital index (summed over), indices are assumed to be defined on the active space (default: no transformation)
         ignore_active_space: if true orbital_coefficients are not assumed to be given in the active space
-        name: str, name the new orbitals
+        name: str, name the new orbitals (default: the orbital type of the source)
         source: molecule (same geometry and basis) the orbitals come from, default is this molecule
             pyscf like molecules use mo_coeff_from_pyscf_base, psi4 molecules mo_coeff_from_psi4_base
             its active space is used for orbital_coefficients and kept in the new molecule
+            Only for the AO molecule (basis_set given, MRA functions = projected AOs), unless the source has the same
+            overlap as this molecule (its coefficients are then taken as they are)
         Returns
         -------
-        New frayedends molecule with the transformed orbitals as its MRA orbitals
+        New frayedends molecule with the same MRA functions and the new orbital coefficients
         """
-        if self.mra_orbitals is None:
-            raise SunriseFrayedEndsException(
-                "molecule has no MRA orbitals to transform"
-            )
+        S = self.integral_manager.overlap_integrals
         if source is None:
             source = self
             C = self.integral_manager.orbital_coefficients
         elif (
-            hasattr(source, "ref_wfn")
-            or source.integral_manager._basis_convention == "psi4"
+            source.integral_manager.overlap_integrals.shape == S.shape
+            and numpy.allclose(source.integral_manager.overlap_integrals, S)
         ):
-            C = mo_coeff_from_psi4_base(source)
+            # same basis functions (e.g. the use_*_orbitals of the base class on this molecule): coefficients as they are
+            C = source.integral_manager.orbital_coefficients
         else:
-            if source.integral_manager._basis_convention != "pyscf":
+            if numpy.allclose(S, numpy.eye(S.shape[0])):
+                # coefficients of the source are on the AOs, these MRA functions are already orbitals (projected, refined, PNOs)
+                raise SunriseFrayedEndsException(
+                    "transform_orbitals(source=...) needs the AO molecule (sun.Molecule(..., basis_set=..., backend='frayedends')), "
+                    "the MRA functions of this molecule are already orbitals"
+                )
+            if (
+                hasattr(source, "ref_wfn")
+                or source.integral_manager._basis_convention == "psi4"
+            ):
+                C = mo_coeff_from_psi4_base(source)
+            else:
+                if source.integral_manager._basis_convention != "pyscf":
+                    warnings.warn(
+                        f"basis convention {source.integral_manager._basis_convention} of the source, "
+                        "its orbital coefficients are taken in the pyscf AO order",
+                        SunriseFrayedEndWarning,
+                    )
+                C = mo_coeff_from_pyscf_base(source)
+            if C.shape[0] != S.shape[0]:
+                raise SunriseFrayedEndsException(
+                    f"orbital coefficients of the source have {C.shape[0]} AOs, the MRA basis has {S.shape[0]}"
+                )
+            # orthonormal in the gaussian overlap, not exactly in the one of the projected AOs: symmetric orthonormalization
+            M = C.T @ S @ C
+            if numpy.abs(M - numpy.eye(M.shape[0])).max() > 1.0e-4:
                 warnings.warn(
-                    f"basis convention {source.integral_manager._basis_convention} of the source, "
-                    "its orbital coefficients are taken in the pyscf AO order",
+                    f"orbitals of the source far from orthonormal on the projected AOs (max|C^T S C - 1| = "
+                    f"{numpy.abs(M - numpy.eye(M.shape[0])).max():.1e}), check the AO order/normalization",
                     SunriseFrayedEndWarning,
                 )
-            C = mo_coeff_from_pyscf_base(source)
-        if C.shape[0] != len(self.mra_orbitals):
-            raise SunriseFrayedEndsException(
-                f"orbital coefficients of the source have {C.shape[0]} AOs, the MRA basis has {len(self.mra_orbitals)}"
-            )
+            w, v = numpy.linalg.eigh(M)
+            C = C @ (v / numpy.sqrt(w)) @ v.T
 
         # same as QuantumChemistryBase.transform_orbitals: U acts on the active space of the source
         U = numpy.eye(C.shape[1])
@@ -456,13 +486,80 @@ class FrayedEndsMixin:
                     o.idx_total for o in source.integral_manager.active_orbitals
                 ]
                 U[numpy.ix_(active_indices, active_indices)] = orbital_coefficients
-        C = C @ U
         integral_kwargs = {
             **self._integral_kwargs,
             **{k: kwargs.pop(k) for k in _INTEGRAL_DEFAULTS if k in kwargs},
         }
+        active_orbitals = [o.idx_total for o in source.integral_manager.active_orbitals]
+        reference_orbitals = source.integral_manager.active_space.reference_orbitals
+        orbital_type = source.integral_manager._orbital_type if name is None else name
+        return type(
+            self
+        )(
+            parameters=self.parameters,
+            transformation=self.transformation,
+            one_body_integrals=self.integral_manager.one_body_integrals,
+            two_body_integrals=self.integral_manager.two_body_integrals,
+            overlap_integrals=S,
+            orbital_coefficients=C @ U,
+            nuclear_repulsion=self.integral_manager.constant_term,
+            active_orbitals=active_orbitals,
+            reference_orbitals=reference_orbitals,
+            frozen_orbitals=[],  # the active space is given, no core is frozen on top of it
+            orbital_type=orbital_type,
+            mra_orbitals=self.mra_orbitals,
+            mra_parameters=self.mra_parameters,
+            **{**self._nature_settings(), "integral_kwargs": integral_kwargs, **kwargs},
+        )
 
-        # the worker gets the AOs as SavedFct files
+    def project_orbitals(self, name: str | None = None, **kwargs):
+        """
+        Build the orbitals as MRA functions, MO[i] = sum_j f[j] C[j, i] (symmetric orthonormalized), and compute their
+        integrals with frayedends: afterwards the MRA functions are the orbitals and the coefficients the identity
+        Same energies as before (up to the MRA precision). Needed by the orbital refinement (done there automatically),
+        to write the orbitals (save_mra_orbitals) and worth doing once before refining the same molecule several times
+        The madness part runs in the frayedends worker (see _frayed_worker), as in examples/VB_embedding/embedding.py::orbital_refinement
+        Parameters
+        ----------
+        name: str, name the orbitals (default: the current orbital type)
+        kwargs: integral options (truncation_tol, coulomb_lo, coulomb_eps) and further arguments of the new molecule
+        Returns
+        -------
+        New frayedends molecule with the orbitals as its MRA functions (always recomputed)
+        """
+        if self.mra_orbitals is None:
+            raise SunriseFrayedEndsException("molecule has no MRA orbitals to project")
+        C = self.integral_manager.orbital_coefficients
+        integral_kwargs = {
+            **self._integral_kwargs,
+            **{k: kwargs.pop(k) for k in _INTEGRAL_DEFAULTS if k in kwargs},
+        }
+        return self._project(
+            C,
+            [o.idx_total for o in self.integral_manager.active_orbitals],
+            self.integral_manager.active_space.reference_orbitals,
+            self.integral_manager._orbital_type if name is None else name,
+            integral_kwargs,
+            **kwargs,
+        )
+
+    def _mra_orbitals_are_orbitals(self):
+        # MRA functions = orbitals (coefficients the identity): no projection needed
+        C = self.integral_manager.orbital_coefficients
+        return C.shape == (len(self.mra_orbitals),) * 2 and numpy.allclose(
+            C, numpy.eye(C.shape[0])
+        )
+
+    def _project(
+        self,
+        C,
+        active_orbitals,
+        reference_orbitals,
+        orbital_type,
+        integral_kwargs,
+        **kwargs,
+    ):
+        # orbitals sum_j f[j] C[j, i] of the MRA functions f as new MRA functions, in the worker
         with tempfile.TemporaryDirectory() as tmp:
             _write_orbitals(tmp, self.mra_orbitals)
             result = run_frayed(
@@ -479,11 +576,9 @@ class FrayedEndsMixin:
         return self._from_worker_orbitals(
             result,
             n_orbitals=C.shape[1],
-            active_orbitals=[
-                o.idx_total for o in source.integral_manager.active_orbitals
-            ],
-            reference_orbitals=source.integral_manager.active_space.reference_orbitals,
-            orbital_type="mra" if name is None else name,
+            active_orbitals=active_orbitals,
+            reference_orbitals=reference_orbitals,
+            orbital_type=orbital_type,
             integral_kwargs=integral_kwargs,
             **kwargs,
         )
@@ -571,13 +666,8 @@ class FrayedEndsMixin:
         from .frayed_solvers import get_solver, spa
 
         solver = get_solver(solver)
-        mol = self
-        C = self.integral_manager.orbital_coefficients
-        if C.shape != (len(self.mra_orbitals),) * 2 or not numpy.allclose(
-            C, numpy.eye(C.shape[0])
-        ):
-            # the MRA orbitals have to be the molecular orbitals (e.g. not the AOs of the projector)
-            mol = self.transform_orbitals()
+        # the MRA functions have to be the orbitals (e.g. not the AOs of the projector)
+        mol = self if self._mra_orbitals_are_orbitals() else self.project_orbitals()
         solver_kwargs = dict(solver_kwargs or {})
         if (
             solver is spa
@@ -733,13 +823,8 @@ class FrayedEndsMixin:
             raise SunriseFrayedEndsException(
                 f"checkpoint only for circuit solvers, solver={solver} runs the whole loop in the worker"
             )
-        mol = self
-        C = self.integral_manager.orbital_coefficients
-        if C.shape != (len(self.mra_orbitals),) * 2 or not numpy.allclose(
-            C, numpy.eye(C.shape[0])
-        ):
-            # the MRA orbitals have to be the molecular orbitals (e.g. not the AOs of the projector)
-            mol = self.transform_orbitals()
+        # the MRA functions have to be the orbitals (e.g. not the AOs of the projector)
+        mol = self if self._mra_orbitals_are_orbitals() else self.project_orbitals()
 
         space = mol.integral_manager.active_space
         refinement_kwargs = refinement_kwargs or {}
@@ -828,7 +913,9 @@ class FrayedEndsMixin:
         """SPA edges from the PNO structure: each reference orbital with its PNOs (active indices), without PNOs as the base class"""
         if not any(o.pair is not None for o in self.orbitals):
             # the CLPO edges of the base class index pyscf CLPOs, not the orbitals of this molecule
-            raise SunriseFrayedEndsException("SPA without PNOs needs edges: give them with the keyword edges, or use MRA-PNOs (no basis_set).")
+            raise SunriseFrayedEndsException(
+                "SPA without PNOs needs edges: give them with the keyword edges, or use MRA-PNOs (no basis_set)."
+            )
         return [
             tuple(
                 [i.idx] + [a.idx for a in self.get_pair_orbitals(i=i, j=i, exclude=i)]
@@ -851,13 +938,41 @@ class FrayedEndsMixin:
                 for i, b in enumerate(self.mra_orbitals):
                     f[f"mra_orbitals/{i}"] = numpy.frombuffer(b, dtype=numpy.uint8)
 
+    def _use_base_orbitals(self, method: str, inplace: bool, **kwargs):
+        call = getattr(super(), method)
+        if method != "use_native_orbitals":
+            from sunrise.molecules import MoleculeToPyscf
+
+            if (
+                MoleculeToPyscf(self).nao
+                != self.integral_manager.overlap_integrals.shape[0]
+            ):
+                # shortcut: cartesian d shells of madness give more AOs than the gaussian basis the base methods work on,
+                # so they run on a pyscf copy with the default active space of the parameters (not the one of this molecule)
+                from .pyscf_interface import QuantumChemistryPySCF
+
+                call = getattr(
+                    QuantumChemistryPySCF(
+                        parameters=self.parameters, transformation=self.transformation
+                    ),
+                    method,
+                )
+        result = call(inplace=False, **kwargs)
+        mol, edges = result if isinstance(result, tuple) else (result, None)
+        new = self.transform_orbitals(source=mol)
+        if inplace:
+            # same MRA functions, only the coefficients (and with them the number of orbitals) change
+            self.integral_manager = new.integral_manager
+            new = self
+        return new if edges is None else (new, edges)
+
     def use_native_orbitals(
         self, inplace=False, core: list | None = None, *args, **kwargs
     ):
-        """
-        Currently not implemented, but should be easy in all pnos, projected and refined`
-        """
-        raise NotImplementedError
+        """Löwdin (native) orbitals of the MRA functions, see QuantumChemistryBase.use_native_orbitals"""
+        return self._use_base_orbitals(
+            "use_native_orbitals", inplace, core=core, **kwargs
+        )
 
     def use_CLPO_orbitals_and_edges(
         self,
@@ -866,55 +981,46 @@ class FrayedEndsMixin:
         atom_edges: list | None = None,
         *args,
         **kwargs,
-    ):  # TODO will be a shortcut of pyscf/psi4 if installed + CLPO + basis projection
-        """
-        Currently no janpa - frayedends interface is implemented. However it can be interfaced via pyscf. See `examples/VB_embedding/embeddings.py`
-        """
-        raise NotImplementedError
-
-    def use_CLPO_orbitals(
-        self,
-        use_active: bool = True,
-        inplace: bool = False,
-        atom_edges: list | None = None,
-        *args,
-        **kwargs,
-    ):  # TODO will be a shortcut of pyscf/psi4 if installed + CLPO + basis projection
-        """
-        Currently no janpa - frayedends interface is implemented. However it can be interfaced via pyscf. See `examples/VB_embedding/embeddings.py`
-        """
-        raise NotImplementedError
+    ):
+        """CLPOs (JANPA on the gaussian basis of the AO molecule) and their SPA edges, see QuantumChemistryBase.use_CLPO_orbitals_and_edges"""
+        return self._use_base_orbitals(
+            "use_CLPO_orbitals_and_edges",
+            inplace,
+            use_active=use_active,
+            atom_edges=atom_edges,
+            **kwargs,
+        )
 
     def use_HAO_orbitals(
-            self, use_active: bool = True, inplace: bool = False, *args, **kwargs
-    ):  # TODO will be a shortcut of pyscf/psi4 if installed + CLPO + basis projection
-        """
-        Currently no janpa - frayedends interface is implemented. However it can be interfaced via pyscf. See `examples/VB_embedding/embeddings.py`
-        """
-        raise NotImplementedError
+        self, use_active: bool = True, inplace: bool = False, *args, **kwargs
+    ):
+        """HAOs (JANPA on the gaussian basis of the AO molecule), see QuantumChemistryBase.use_HAO_orbitals"""
+        return self._use_base_orbitals(
+            "use_HAO_orbitals", inplace, use_active=use_active, **kwargs
+        )
 
     def use_HAO_orbitals_and_edges(
         self, use_active: bool = True, inplace: bool = False, *args, **kwargs
-    ):  # TODO will be a shortcut of pyscf/psi4 if installed + CLPO + basis projection
-        """
-        Currently no janpa - frayedends interface is implemented. However it can be interfaced via pyscf. See `examples/VB_embedding/embeddings.py`
-        """
-        raise NotImplementedError
+    ):
+        """HAOs and their SPA edges, see QuantumChemistryBase.use_HAO_orbitals_and_edges"""
+        return self._use_base_orbitals(
+            "use_HAO_orbitals_and_edges", inplace, use_active=use_active, **kwargs
+        )
 
     def use_MEAO_orbitals(
         self, use_active: bool = True, inplace: bool = False, *args, **kwargs
     ):
-        raise NotImplementedError
-
-    def use_orbitals(self, name: str, **kwargs):
-        raise NotImplementedError
+        """MEAOs (on the gaussian basis of the AO molecule), see QuantumChemistryBase.use_MEAO_orbitals"""
+        return self._use_base_orbitals(
+            "use_MEAO_orbitals", inplace, use_active=use_active, **kwargs
+        )
 
     def mo_representation(self):
         raise NotImplementedError
 
     def compute_orbital_irreps(self):
         raise NotImplementedError
-    
+
     def make_spa_ansatz(self, label=None, hcb=False, edges=None, **kwargs):
         """
         Shortcut for convenience
@@ -937,7 +1043,9 @@ class FrayedEndsMixin:
                 kwargs["hcb"] = hcb
             return super().make_spa_ansatz(edges=edges, label=label, **kwargs)
         if not any(o.pair is not None for o in self.orbitals):
-            raise SunriseFrayedEndsException("SPA without PNOs needs edges: give them with the keyword edges, or use MRA-PNOs (no basis_set).")
+            raise SunriseFrayedEndsException(
+                "SPA without PNOs needs edges: give them with the keyword edges, or use MRA-PNOs (no basis_set)."
+            )
         name = "SPA-UpCCD"  # NOTE: This is due to PNOs, will change
         if hcb and "HCB" not in name.upper():
             name = "HCB-" + name

@@ -184,7 +184,9 @@ def vqd(
         result = sun.minimize(objective, silent=silent, **minimize_kwargs)
         # sun.minimize gives back all initial_values (other roots too), keep the variables of this root
         result.variables = {v: result.variables[v] for v in Uk.extract_variables()}
-        energies.append(sun.simulate(sun.ExpectationValue(H=H, U=Uk, mol=mol), result.variables))
+        energies.append(
+            sun.simulate(sun.ExpectationValue(H=H, U=Uk, mol=mol), result.variables)
+        )
         if k > 0 and energies[-1] < energies[-2] - 1.0e-6:
             warn(
                 f"vqd root {k} energy {energies[-1]} below root {k - 1} ({energies[-2]}): "
