@@ -6,7 +6,7 @@ Benchmark of the fermionic backends: time to reach the minimum on linear H chain
 
 ```
 python miscellaneous/benchmark/fbackends_benchmark.py spa-oo          # run, writes fbackends_benchmark_spa-oo.json and .png
-python miscellaneous/benchmark/fbackends_benchmark.py spa-oo ffsim    # run only ffsim, the other backends stay in the json
+python miscellaneous/benchmark/fbackends_benchmark.py spa-oo spex     # run only spex, the other backends stay in the json
 python miscellaneous/benchmark/fbackends_benchmark.py upccgsd --plot  # only the figure, from the json
 ```
 
