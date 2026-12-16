@@ -1,5 +1,8 @@
 """Pytest configuration."""
 
+import random
+
+import numpy
 import pytest
 
 
@@ -27,6 +30,13 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if "slow" in item.keywords:
             item.add_marker(skip_slow)
+
+
+@pytest.fixture(autouse=True)
+def _fixed_random_inputs():
+    """Seed the random generators before each test, so every run uses the same inputs."""
+    random.seed(0)
+    numpy.random.seed(0)
 
 
 @pytest.fixture(scope="session", autouse=True)
