@@ -42,12 +42,12 @@ Converters: `MoleculeFromPyscf`, `MoleculeToPyscf`, `MoleculeFromOpenFermion`, `
 conda install -c conda-forge "nwchem=*=*mpi_ts*"
 ```
 
-The default backend is PySCF, choose NWChem with `backend="nwchem"`:
+Choose it with `backend="nwchem"`:
 ```python
 mol = sun.Molecule(geometry="Li 0 0 0\nH 0 0 1.6", basis_set="sto-3g", backend="nwchem")
 print(mol.compute_energy("ccsd(t)"))
 ```
 
-`compute_energy` gives its MP2 to MP4, CISD, CISDT, CCSD, CCSD(T) and CCSDT energies; FCI is computed by PySCF with the NWChem integrals (NWChem can do it only through its MCSCF module, for few orbitals). The exact integrals are always computed, Cholesky vectors are stored only with `cholesky_tolerance`.
+`compute_energy` gives its MP2 to MP4, CISD, CISDT, CCSD, CCSD(T) and CCSDT energies; FCI is computed from the NWChem integrals, as NWChem has no module for it (only workarounds for few orbitals, e.g. through MCSCF). The exact integrals are always computed, Cholesky vectors are stored only with `cholesky_tolerance`.
 
 **See also:** [hybrid example](../../../examples/hybrid_molecule/README_example.py) · [backends example](../../../examples/chemistry_backends/compare_backends.py) · [tests](../../../tests/test_chemistry.py), [hybrid tests](../../../tests/test_hybrid_molecule.py)

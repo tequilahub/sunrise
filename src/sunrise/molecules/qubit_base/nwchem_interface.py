@@ -15,12 +15,10 @@ from io import StringIO
 from pathlib import Path
 
 import numpy
-import pyscf
-from pyscf.tools import molden
+from janpa.io.molden import MoldenFile
 from tequila import TequilaException, TequilaWarning
 
 from .chemistry_tools import NBodyTensor, OrbitalData, ParametersQC
-from .pyscf_interface import PySCFMixin
 from .qc_base import QuantumChemistryBase
 
 # methods of the NWChem tensor contraction engine (TCE): name in the input and in the output
@@ -42,16 +40,16 @@ class TequilaNWChemException(TequilaException):
     """Exception for errors raised in the NWChem interface."""
 
 
-class NWChemMixin(PySCFMixin):
+class NWChemMixin:
     """Integrals and classical methods from NWChem, shared by the qubit, fermionic and hybrid
     molecules.
 
     Unless integrals are passed explicitly, a restricted Hartree-Fock (RHF) calculation is run with the
     ``nwchem`` executable and its molecular orbitals and integrals are used. Also provides HF, MP2, MP3,
-    MP4, CISD, CISDT, CISDTQ, CCSD, CCSD(T), CCSDT and CCSDTQ energies through ``compute_energy``. NWChem
-    has FCI only through its MCSCF module, for few orbitals, so ``compute_fci`` is the one of
-    ``PySCFMixin`` with the NWChem integrals. Only closed-shell molecules (multiplicity 1) are supported.
-    Put it first in the bases so that it overrides the methods of the backend base class.
+    MP4, CISD, CISDT, CISDTQ, CCSD, CCSD(T), CCSDT and CCSDTQ energies through ``compute_energy``, all
+    other methods (e.g. FCI) are the ones of the backend base class, which uses the NWChem integrals. Only
+    closed-shell molecules (multiplicity 1) are supported. Put it first in the bases so that it overrides
+    the methods of the backend base class.
 
     Parameters
     ----------
@@ -67,13 +65,13 @@ class NWChemMixin(PySCFMixin):
     -----
     NWChem runs without symmetry, in a temporary directory, and its outputs are kept in ``logs``. It writes
     the integrals in the molecular orbitals, they are transformed back to the atomic orbitals here. These are
-    in the PySCF order, as the orbital transformations and plots expect it.
+    in the order of the MOLDEN file of NWChem, which is kept in ``molden`` for JANPA.
     """
 
     def __init__(self, parameters: ParametersQC, *args, **kwargs):
         """See the class docstring."""
         self.logs = {}  # full NWChem outputs
-        self.hf_orbitals = None  # coefficients in the PySCF AOs and energies, for JANPA
+        self.molden = kwargs.pop("molden", None)  # MOLDEN file of the HF orbitals
         if "one_body_integrals" not in kwargs:
             with tempfile.TemporaryDirectory() as directory:
                 self.logs["hf"] = self._run_nwchem(
@@ -82,9 +80,9 @@ class NWChemMixin(PySCFMixin):
                     "fcidump\nend\ntask dft fcidump\n",
                     directory,
                 )
-                mol, energies, mo_coeff, *_ = molden.load(
-                    f"{directory}/molecule.molden"
-                )
+                molden = Path(f"{directory}/molecule.molden")
+                self.molden = molden.read_text()
+                orbitals = MoldenFile.load(molden)
                 _, _, integrals = (
                     Path(f"{directory}/molecule.fcidump")
                     .read_text()
@@ -92,6 +90,9 @@ class NWChemMixin(PySCFMixin):
                 )
             data = numpy.loadtxt(StringIO(integrals), ndmin=2)
             values, (i, j, k, l) = data[:, 0], data[:, 1:].astype(int).T - 1
+
+            mo_coeff = orbitals.get_mo_coef_matrix().T
+            energies = [mo.energy for mo in orbitals.mos]
 
             # (ij|kl), h_ij with k = l = 0 and the nuclear repulsion with only zeros; unique elements only
             n = mo_coeff.shape[1]
@@ -104,11 +105,8 @@ class NWChemMixin(PySCFMixin):
                     g[p[two], q[two], r[two], s[two]] = values[two]
                     g[r[two], s[two], p[two], q[two]] = values[two]
 
-            mo_coeff, basis_convention = self._to_pyscf_order(parameters, mol, mo_coeff)
-
-            if basis_convention == "pyscf":
-                self.hf_orbitals = (mo_coeff, numpy.asarray(energies))
-
+            # TODO: ask for the integrals in the atomic orbitals ("orbitals atomic" of the fcidump input) once NWChem
+            # implements it, it is documented but not available yet
             # back to the atomic orbitals: C^T S C = 1 gives S, and h_mo = C^T h_ao C gives h_ao
             inverse = numpy.linalg.inv(mo_coeff)
             kwargs["overlap_integrals"] = inverse.T @ inverse
@@ -127,7 +125,7 @@ class NWChemMixin(PySCFMixin):
             # keep "native": the base class transforms the hf orbitals to it after init
             if str(kwargs.get("orbital_type")).lower() != "native":
                 kwargs["orbital_type"] = "hf"
-            kwargs.setdefault("basis_convention", basis_convention)
+            kwargs.setdefault("basis_convention", "nwchem")
             kwargs.setdefault("nuclear_repulsion", float(values[constant][0]))
 
         super().__init__(parameters, *args, **kwargs)
@@ -198,55 +196,24 @@ class NWChemMixin(PySCFMixin):
             )
         return result.stdout
 
-    @staticmethod
-    def _to_pyscf_order(parameters, mol, mo_coeff):
-        """Return the orbital coefficients with the atomic orbitals in the order of PySCF, and the basis convention.
-
-        ``mol`` is the PySCF molecule of the NWChem basis. Pople basis sets have their shells in another order there.
-        If PySCF has no or another basis set of this name the order is kept, with a warning.
-        """
-        try:
-            reference = pyscf.gto.M(
-                atom=parameters.get_geometry(ghost="pyscf"),
-                basis=parameters.basis_set,
-                charge=parameters.charge,
-                verbose=0,
-            )
-            order = numpy.argmax(
-                pyscf.gto.intor_cross("int1e_ovlp", mol, reference), axis=0
-            )
-            S = mol.intor("int1e_ovlp")[numpy.ix_(order, order)]
-            if sorted(order) == list(range(mol.nao)) and numpy.allclose(
-                S, reference.intor("int1e_ovlp"), atol=1e-5
-            ):
-                return mo_coeff[order], "pyscf"
-        except (KeyError, pyscf.lib.exceptions.BasisNotFoundError):
-            pass
-        warnings.warn(
-            f"the basis set {parameters.basis_set} of NWChem is not the one of PySCF, "
-            "orbital transformations and plots that use PySCF will be wrong",
-            TequilaWarning,
-        )
-        return mo_coeff, None
-
     def _backend_data(self):
-        """Return no data, but not None: the molecule can be rebuilt from the integrals alone."""
-        return {}
+        """Return the MOLDEN file, the rest of the molecule is rebuilt from the integrals."""
+        return {"molden": self.molden}
 
     def compute_energy(self, method: str, *args, **kwargs) -> float:
         """Compute the energy of a classical method with NWChem.
 
         The frozen orbitals of the molecule are passed to NWChem. If NWChem can not represent the molecule (the
-        orbitals are not the HF ones, or the active orbitals are not contiguous) PySCF is used with the stored
-        integrals instead, with a warning.
+        orbitals are not the HF ones, or the active orbitals are not contiguous) the base class computes the
+        energy from the stored integrals instead, with a warning.
 
         Parameters
         ----------
         method : str {"hf", "mp2", "mp3", "mp4", "cisd", "cisdt", "cisdtq", "ccsd", "ccsd(t)", "ccsdt", "ccsdtq", "fci"}
-            Method name (case-insensitive). "fci" is computed with PySCF. "cisdtq" and "ccsdtq" are not
+            Method name (case-insensitive). "fci" is computed by the base class. "cisdtq" and "ccsdtq" are not
             compiled in every NWChem, e.g. not in the one of conda-forge.
         **kwargs
-            Passed to the PySCF calculation, if PySCF is used.
+            Passed to the base class, if it computes the energy.
 
         Returns
         -------
@@ -282,7 +249,7 @@ class NWChemMixin(PySCFMixin):
             or self.n_electrons != 2 * (n_occupied - n_core)
         ):
             warnings.warn(
-                f"NWChem can not represent the orbitals of this molecule, {method} is computed with PySCF",
+                f"NWChem can not represent the orbitals of this molecule, {method} is computed from its integrals",
                 TequilaWarning,
             )
             return super().compute_energy(method, *args, **kwargs)

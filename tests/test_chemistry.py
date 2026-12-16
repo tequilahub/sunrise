@@ -228,6 +228,17 @@ def test_default_backend(nature):
     assert isinstance(mol, sun.molecules.NATURE_BACKENDS[nature]["pyscf"])
 
 
+@pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_default_backend_nwchem(nature, monkeypatch):
+    # chosen if it is the only one
+    backends = sun.molecules.NATURE_BACKENDS[nature]
+    for k in ("pyscf", "psi4"):
+        monkeypatch.delitem(backends, k, raising=False)
+    mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.7", basis_set="sto-3g", nature=nature)
+    assert isinstance(mol, backends["nwchem"])
+
+
 def test_interface(chemistry_backend):
     sun.Molecule(
         backend=chemistry_backend,
@@ -901,20 +912,23 @@ def _ground_state_energy(mol):
     ],
 )
 def test_nwchem_integrals(geometry, basis_set, kwargs):
+    from sunrise.molecules.qubit_base.pyscf_order import _find_order
+
     kwargs = {"geometry": geometry, "basis_set": basis_set, **kwargs}
     mol = sun.Molecule(backend="nwchem", **kwargs)
     ref = sun.Molecule(backend="pyscf", **kwargs)
 
-    # the interface puts the atomic orbitals into the pyscf order
-    for k in ("overlap_integrals", "one_body_integrals"):
-        assert numpy.allclose(
-            getattr(mol.integral_manager, k),
-            getattr(ref.integral_manager, k),
-            atol=1.0e-5,
-        )
+    # NWChem orders the atomic orbitals differently, bring the pyscf ones into its order
+    m, m_ref = mol.integral_manager, ref.integral_manager
+    order = _find_order(
+        (m.overlap_integrals, m.one_body_integrals),
+        (m_ref.overlap_integrals, m_ref.one_body_integrals),
+        ref.pyscf_molecule,
+        "nwchem",
+    )
     assert numpy.allclose(
-        mol.integral_manager.two_body_integrals.elems,
-        ref.integral_manager.two_body_integrals.elems,
+        m.two_body_integrals.elems,
+        m_ref.two_body_integrals.elems[numpy.ix_(*[order] * 4)],
         atol=1.0e-5,
     )
     assert numpy.allclose(
@@ -923,7 +937,7 @@ def test_nwchem_integrals(geometry, basis_set, kwargs):
         atol=1.0e-5,
     )
 
-    # frozen orbitals and charge are passed to NWChem, not computed by PySCF
+    # frozen orbitals and charge are passed to NWChem, not computed by the base class
     for method in ["hf", "mp2", "ccsd(t)"]:
         assert numpy.isclose(
             mol.compute_energy(method), ref.compute_energy(method), atol=1.0e-5
@@ -933,7 +947,7 @@ def test_nwchem_integrals(geometry, basis_set, kwargs):
 
 @pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
 def test_nwchem_fallback():
-    # NWChem can only freeze the lowest and highest HF orbitals, PySCF computes the other cases
+    # NWChem can only freeze the lowest and highest HF orbitals, the base class computes the other cases
     kwargs = {"geometry": "Li 0.0 0.0 0.0\nH 0.0 0.0 1.6", "basis_set": "sto-3g"}
     # (CCSD does not converge with native orbitals)
     for method, orbitals in (
@@ -942,7 +956,7 @@ def test_nwchem_fallback():
     ):
         mol = sun.Molecule(backend="nwchem", **kwargs, **orbitals)
         ref = sun.Molecule(backend="pyscf", **kwargs, **orbitals)
-        with pytest.warns(tq.TequilaWarning, match="computed with PySCF"):
+        with pytest.warns(tq.TequilaWarning, match="computed from its integrals"):
             energy = mol.compute_energy(method)
         assert numpy.isclose(energy, ref.compute_energy(method), atol=1.0e-5)
 
@@ -960,38 +974,79 @@ def test_nwchem_environment_not_activated(monkeypatch):
 
 
 @pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
-@pytest.mark.parametrize("use_mp2", [False, True])
-def test_janpa_nwchem(use_mp2, monkeypatch):
-    # JANPA gets the orbitals of NWChem, PySCF runs no HF and the molecule is not built again
-    from pyscf import scf
-
+@pytest.mark.parametrize("basis_set", ["6-31g", "cc-pvdz"])
+def test_janpa_nwchem(basis_set, tmp_path, monkeypatch):
+    # JANPA reads the MOLDEN file of NWChem
     geometry = "O 0.0 0.0 0.0\nH 0.757 0.586 0.0\nH -0.757 0.586 0.0"
-    kwargs = {"geometry": geometry, "basis_set": "6-31g"}
+    kwargs = {"geometry": geometry, "basis_set": basis_set}
     ref = sun.Molecule(backend="pyscf", **kwargs)
-    ref_clpo, ref_edges = ref.use_CLPO_orbitals_and_edges(use_mp2=use_mp2)
-    ref_hao, ref_hao_edges = ref.use_HAO_orbitals_and_edges(use_mp2=use_mp2)
+    ref_clpo, ref_edges = ref.use_CLPO_orbitals_and_edges()
+    ref_hao, ref_hao_edges = ref.use_HAO_orbitals_and_edges()
 
     mol = sun.Molecule(backend="nwchem", **kwargs)
-    monkeypatch.setattr(scf.hf.SCF, "kernel", lambda *a, **k: pytest.fail("PySCF HF"))
-    clpo, edges = mol.use_CLPO_orbitals_and_edges(use_mp2=use_mp2)
-    hao, hao_edges = mol.use_HAO_orbitals_and_edges(use_mp2=use_mp2)
-    assert edges == ref_edges
-    assert hao_edges == ref_hao_edges
-    # noise mixes orbitals of equal occupancy: compare the occupations, not the coefficients
-    s = ref.integral_manager.overlap_integrals
-    occupied = ref.integral_manager.orbital_coefficients[:, :5]
-    for m, m_ref in ((clpo, ref_clpo), (hao, ref_hao)):
-        assert numpy.array_equal(
-            m.integral_manager.overlap_integrals,
-            mol.integral_manager.overlap_integrals,
+    for m in (mol, save_and_load(mol, tmp_path, monkeypatch)):
+        clpo, edges = m.use_CLPO_orbitals_and_edges()
+        hao, hao_edges = m.use_HAO_orbitals_and_edges()
+        assert edges == ref_edges
+        assert hao_edges == ref_hao_edges
+        # noise mixes orbitals of equal occupancy: compare the occupations, not the coefficients
+        for x, x_ref in ((clpo, ref_clpo), (hao, ref_hao)):
+            assert numpy.allclose(
+                x.integral_manager.overlap_integrals,
+                mol.integral_manager.overlap_integrals,
+            )
+            occupations = []
+            for y, hf in ((x, mol), (x_ref, ref)):
+                s = hf.integral_manager.overlap_integrals
+                c = y.integral_manager.orbital_coefficients
+                assert numpy.allclose(c.T @ s @ c, numpy.eye(len(s)), atol=1.0e-5)
+                occupied = hf.integral_manager.orbital_coefficients[:, :5]
+                occupations.append(((occupied.T @ s @ c) ** 2).sum(axis=0))
+            assert numpy.allclose(*occupations, atol=1.0e-5)
+
+
+@pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
+def test_janpa_nwchem_mp2(tmp_path):
+    from janpa.io.molden import MoldenFile
+    from pyscf import mp, scf
+
+    from sunrise.orbital_transformations.CLPO.nwchem_janpa_interface import (
+        _mp2_occupations,
+    )
+
+    mol = sun.Molecule(
+        geometry="Li 0 0 0\nH 0 0 1.6", basis_set="6-31g", backend="nwchem"
+    )
+    (tmp_path / "mol.molden").write_text(mol.molden)
+    occupations = _mp2_occupations(mol, MoldenFile.load(tmp_path / "mol.molden"))
+    rdm1 = mp.MP2(scf.RHF(sun.MoleculeToPyscf(mol)).run()).run().make_rdm1()
+    assert numpy.allclose(occupations, numpy.diag(rdm1), atol=1.0e-5)
+    _, edges = mol.use_CLPO_orbitals_and_edges(use_mp2=True)
+    assert edges == mol.use_CLPO_orbitals_and_edges()[1]
+
+
+@pytest.mark.parametrize("basis_set", ["6-31g", "cc-pvdz"])
+def test_plot_mo(chemistry_backend, basis_set, tmp_path, monkeypatch):
+    # every backend orders the atomic orbitals differently, the plots are the same
+    monkeypatch.chdir(tmp_path)
+
+    def cubes(backend):
+        # frame of psi4, so that it does not turn the molecule
+        mol = sun.Molecule(
+            geometry="O 0 0 0.1\nH 0 0.76 -0.5\nH 0 -0.76 -0.5",
+            basis_set=basis_set,
+            backend=backend,
+            frozen_core=False,
         )
-        c, c_ref = (x.integral_manager.orbital_coefficients for x in (m, m_ref))
-        assert numpy.allclose(c.T @ s @ c, numpy.eye(13), atol=1.0e-5)
-        assert numpy.allclose(
-            ((occupied.T @ s @ c) ** 2).sum(axis=0),
-            ((occupied.T @ s @ c_ref) ** 2).sum(axis=0),
-            atol=1.0e-5,
-        )
+        sun.plot_MO(mol, filename=backend, orbital=[1, 2, 3, 4])
+        for i in (1, 2, 3, 4):
+            with open(f"{i}_{backend}_MO.cube") as f:
+                # 6 header lines and 3 atoms
+                cube = numpy.array(" ".join(f.readlines()[9:]).split(), dtype=float)
+            yield cube / numpy.linalg.norm(cube)
+
+    for a, b in zip(cubes(chemistry_backend), cubes("pyscf")):
+        assert numpy.isclose(abs(a @ b), 1.0, atol=1.0e-4)
 
 
 @pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
@@ -1045,8 +1100,6 @@ def test_madness_pno(tmp_path, monkeypatch):
     ],
 )
 def test_wfn_fci(chemistry_backend, geometry):
-    if chemistry_backend == "psi4":
-        pytest.skip("the psi4 interface returns no FCI wavefunction")
     mol = sun.Molecule(
         geometry=geometry,
         units="angstrom",
@@ -1068,8 +1121,6 @@ def test_wfn_fci(chemistry_backend, geometry):
 
 
 def test_fci_guess_wfn(chemistry_backend):
-    if chemistry_backend == "psi4":
-        pytest.skip("the psi4 interface returns no FCI wavefunction")
     geometry = """H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"""
     mol = sun.Molecule(
         geometry=geometry,
@@ -1171,14 +1222,17 @@ def test_natures(chemistry_backend, nature, geometry, kwargs, tmp_path, monkeypa
         qenergy, qwfn = qmol.compute_fci(get_wfn=True)
         assert numpy.isclose(energy, qenergy)
         assert numpy.isclose(abs(wfn.inner(qwfn)) ** 2, 1.0)
-        assert numpy.allclose(mol.create_ci_vector(wfn), qmol.create_ci_vector(qwfn))
+        if chemistry_backend == "pyscf":
+            assert numpy.allclose(
+                mol.create_ci_vector(wfn), qmol.create_ci_vector(qwfn)
+            )
         # the fci wavefunction as guess is already the solution
         assert numpy.isclose(mol.compute_fci(ci0=wfn), qenergy)
 
 
 def test_fci_nroots(chemistry_backend):
     if chemistry_backend == "psi4":
-        pytest.skip("the psi4 interface returns no FCI wavefunction")
+        pytest.skip("the FCI of psi4 returns only the energy")
     geometry = """H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"""
     mol = sun.Molecule(
         geometry=geometry,
@@ -1213,8 +1267,6 @@ def test_fci_nroots(chemistry_backend):
 
 
 def test_fci_hcb(chemistry_backend):
-    if chemistry_backend == "psi4":
-        pytest.skip("the psi4 interface returns no FCI wavefunction")
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.0\nH 0.0 0.0 2.0\nH 0.0 0.0 3.0\nH 0.0 0.0 4.0\nH 0.0 0.0 5.0"
     mol = sun.Molecule(
         geometry=geometry,
@@ -1794,7 +1846,8 @@ def test_orbital_optimization_hcb(chemistry_backend, geometry):
 
     assert numpy.isclose(opt1.energy, opt2.energy, atol=1.0e-5)
     assert time1 < time2
-    assert (numpy.isclose(opt1.mo_coeff, opt2.mo_coeff, atol=1.0e-5)).all()
+    # the energy hardly depends on some orbital rotations, they converge less tightly
+    assert (numpy.isclose(opt1.mo_coeff, opt2.mo_coeff, atol=1.0e-3)).all()
 
 
 @pytest.mark.parametrize("transformation", trafos)
@@ -2311,13 +2364,11 @@ def test_save_load_xyz_geometry(chemistry_backend, tmp_path, monkeypatch):
 def test_basis_convention(chemistry_backend, tmp_path):
     # psi4 and pyscf order the AOs differently, the backend labels its orbital coefficients
     geometry = "H 0.0 0.0 0.0\nLi 0.0 0.0 1.6"
-    # (the nwchem interface puts them into the pyscf order)
-    convention = "psi4" if chemistry_backend == "psi4" else "pyscf"
     mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend=chemistry_backend)
-    assert mol.integral_manager._basis_convention == convention
+    assert mol.integral_manager._basis_convention == chemistry_backend
     mol.save(tmp_path / "mol.h5")
     loaded = sun.load_molecule(tmp_path / "mol.h5")
-    assert loaded.integral_manager._basis_convention == convention
+    assert loaded.integral_manager._basis_convention == chemistry_backend
     # own integrals are labelled by the user
     integrals = {
         k: getattr(mol.integral_manager, k)

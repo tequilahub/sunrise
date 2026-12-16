@@ -8,6 +8,7 @@ from numpy import ix_, ndarray, zeros
 from pyscf import gto, scf
 from pyscf.tools import cubegen
 
+from sunrise.molecules.qubit_base.pyscf_order import orbital_coefficients_for_pyscf
 from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
 from sunrise.utils.giuseppe import giuseppe_bar
 
@@ -88,17 +89,17 @@ def plot_MO(
         charge=molecule.parameters.charge,
         verbose=0,
     )
+    mo_coeff = orbital_coefficients_for_pyscf(molecule, pmol)
     if density or mep:
         mf = scf.RHF(pmol).run()
         if rdm1 is None:
-            rdm1 = mf.make_rdm1(mo_coeff=molecule.integral_manager.orbital_coefficients)
+            rdm1 = mf.make_rdm1(mo_coeff=mo_coeff)
         else:
-            mo_coeff = molecule.integral_manager.orbital_coefficients
             if (
-                rdm1.shape[0] != molecule.integral_manager.orbital_coefficients.shape[1]
+                rdm1.shape[0] != mo_coeff.shape[1]
             ):  # already provided on frozen_core = False
                 assert rdm1.shape[0] == molecule.n_orbitals, (
-                    f"RDM1 provided with unexpected shape ({rdm1.shape}), expected either the number of active orbitals ({molecule.n_orbitals})\n or the number of total orbitals ({molecule.integral_manager.orbital_coefficients.shape[1]})"
+                    f"RDM1 provided with unexpected shape ({rdm1.shape}), expected either the number of active orbitals ({molecule.n_orbitals})\n or the number of total orbitals ({mo_coeff.shape[1]})"
                 )
                 rdm = zeros(
                     shape=(mo_coeff.shape[1], mo_coeff.shape[1])
@@ -117,18 +118,14 @@ def plot_MO(
                     )
                 ] = rdm1
                 rdm1 = rdm
-            rdm1 = (
-                molecule.integral_manager.orbital_coefficients
-                @ rdm1
-                @ molecule.integral_manager.orbital_coefficients.T
-            )
+            rdm1 = mo_coeff @ rdm1 @ mo_coeff.T
     if print_orbital:
         for i, idx in enumerate(orbital):
             giuseppe_bar(step=i, total_steps=len(orbital))
             cubegen.orbital(
                 pmol,
                 str(label[i]) + "_" + filename + "_MO.cube",
-                molecule.integral_manager.orbital_coefficients[:, idx],
+                mo_coeff[:, idx],
             )
         giuseppe_bar(step=i + 1, total_steps=len(orbital))
         sys.stdout.write("\n")

@@ -1734,7 +1734,7 @@ class IntegralManager:
     orbitals : list of OrbitalData, optional
         Orbital properties. Default is one entry per orbital with only the indices set.
     basis_convention : str, optional
-        AO ordering of the orbital coefficients: "pyscf", "psi4", "frayedends", "custom" or
+        AO ordering of the orbital coefficients: "pyscf", "psi4", "nwchem", "frayedends", "custom" or
         None (unknown).
 
     Raises
@@ -1751,7 +1751,7 @@ class IntegralManager:
     _basis_name: str = "unknown"
     _orbital_type: str = "unknown"  # e.g. "hf", "pno", "native"
     # the program whose AO ordering the rows of the orbital coefficients follow, set by the backend
-    # ("pyscf", "psi4", "frayedends"), "custom" for an own AO basis, None if unknown or without AOs
+    # ("pyscf", "psi4", "nwchem", "frayedends"), "custom" for an own AO basis, None if unknown or without AOs
     _basis_convention: str | None = None
     _orbital_coefficients: numpy.ndarray | None = None
     _active_space: ActiveSpaceData | None = None
@@ -1777,9 +1777,16 @@ class IntegralManager:
         self._constant_term = constant_term
         self._basis_name = basis_name
         self._orbital_type = orbital_type
-        if basis_convention not in ("pyscf", "psi4", "frayedends", "custom", None):
+        if basis_convention not in (
+            "pyscf",
+            "psi4",
+            "nwchem",
+            "frayedends",
+            "custom",
+            None,
+        ):
             raise TequilaException(
-                f"unknown basis_convention {basis_convention}, use pyscf, psi4, frayedends, custom or None"
+                f"unknown basis_convention {basis_convention}, use pyscf, psi4, nwchem, frayedends, custom or None"
             )
         self._basis_convention = basis_convention
 

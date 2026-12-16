@@ -71,7 +71,7 @@ Localized orbital bases that look like the chemist's picture of bonds and lone p
 - **HAO** – hybrid atomic orbitals (sp, sp², sp³-like hybrids on each atom).
 - **CLPO** – Chemist's Localized Property-optimized Orbitals: bonding/antibonding orbitals and lone pairs built from the HAOs.
 
-Because each bond becomes an orbital *pair*, CLPOs also give a natural graph of **edges** to use in pair ansätze such as SPA ([Kottmann & Aspuru-Guzik, PRA 2022](https://doi.org/10.1103/PhysRevA.105.032449)). The localization is done with [JANPA](https://janpa.sourceforge.net/) ([Nikolaienko et al., Comput. Theor. Chem. 2014](https://doi.org/10.1016/j.comptc.2014.10.002)); CLPOs are introduced in [Nikolaienko & Bulavin, Int. J. Quantum Chem. 2019](https://doi.org/10.1002/qua.25798) through a PySCF or Psi4 interface; NWChem molecules pass their own Hartree-Fock orbitals to the PySCF one.
+Because each bond becomes an orbital *pair*, CLPOs also give a natural graph of **edges** to use in pair ansätze such as SPA ([Kottmann & Aspuru-Guzik, PRA 2022](https://doi.org/10.1103/PhysRevA.105.032449)). The localization is done with [JANPA](https://janpa.sourceforge.net/) ([Nikolaienko et al., Comput. Theor. Chem. 2014](https://doi.org/10.1016/j.comptc.2014.10.002)); CLPOs are introduced in [Nikolaienko & Bulavin, Int. J. Quantum Chem. 2019](https://doi.org/10.1002/qua.25798) through a PySCF, Psi4 or NWChem interface.
 
 <p align="center"><img src="clpo_h4.png" width="650" alt="CLPO orbitals of H4"/></p>
 

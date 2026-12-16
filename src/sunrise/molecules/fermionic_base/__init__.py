@@ -70,7 +70,7 @@ def FerMolecule(
     backend : str {"base", "psi4", "pyscf", "nwchem", "madness"}, optional
         Quantum chemistry backend. "base" needs ``one_body_integrals`` and ``two_body_integrals``.
         "nwchem" needs the ``nwchem`` executable. Default with a basis set is "pyscf" ("psi4" if ``guess_wfn``
-        is given).
+        is given), or the installed one.
     guess_wfn : psi4.core.Wavefunction or str, optional
         Psi4 wavefunction (or the file it is stored in) to start the SCF cycle from. Only for Psi4.
     name : str, optional
@@ -166,6 +166,8 @@ def FerMolecule(
                 backend = "psi4"
             elif "pyscf" in INSTALLED_QCHEMISTRY_BACKENDS:
                 backend = "pyscf"
+            elif "nwchem" in INSTALLED_QCHEMISTRY_BACKENDS:
+                backend = "nwchem"
             else:
                 raise ImportError(
                     "No quantum chemistry backends installed on your system"
