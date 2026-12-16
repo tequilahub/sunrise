@@ -1961,6 +1961,27 @@ def test_clpo_psi4():
 
 
 @pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
+def test_clpo_psi4_custom_wfn_and_mp2():
+    # both crashed on psi4 molecules: a wfn kwarg was read with getattr on the kwargs dict, and use_mp2 used an
+    # undefined psi4 molecule. Passing the molecule's own SCF wfn must give the default CLPOs
+    geometry = "O 0.0 0.0 0.0\nH 0.757 0.586 0.0\nH -0.757 0.586 0.0"
+    mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="psi4")
+    default, edges = mol.use_CLPO_orbitals_and_edges()
+    custom, custom_edges = mol.use_CLPO_orbitals_and_edges(wfn=mol.ref_wfn)
+    assert custom_edges == edges
+    assert numpy.allclose(
+        custom.integral_manager.orbital_coefficients,
+        default.integral_manager.orbital_coefficients,
+        atol=1.0e-8,
+    )
+    mp2, mp2_edges = mol.use_CLPO_orbitals_and_edges(use_mp2=True)
+    c = mp2.integral_manager.orbital_coefficients
+    s = mp2.integral_manager.overlap_integrals
+    assert numpy.allclose(c.T @ s @ c, numpy.eye(c.shape[1]), atol=1.0e-8)
+    assert len(mp2_edges) == len(edges)
+
+
+@pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
 def test_clpo_uhf_spin_average_psi4():
     # a UHF psi4 wavefunction on a closed shell has the RHF density: the same edges and CLPO occupations, up to
     # rotations among the O hybrids of equal occupancy (compare occupations, not coefficients). Without spin_average

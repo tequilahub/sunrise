@@ -82,8 +82,8 @@ def generate_CLPO_molecule_edges(
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         Passed to the backend. PySCF: ``pyscf_object`` or ``mo_coeff`` + ``mo_occ`` + ``mo_energy``
         replace the internal Hartree-Fock run, the result is then the responsibility of the user
-        (JANPA only considers HF or MP2 references). Psi4: a custom ``wfn`` is currently not
-        supported.
+        (JANPA only considers HF or MP2 references). Psi4: a Psi4 wavefunction passed as ``wfn``
+        replaces the internal Hartree-Fock run; with ``use_mp2``, MP2 runs on top of it.
         ``spin_average``: True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff`` (PySCF), or of
         a UHF Psi4 wavefunction, from the spin-averaged density; False (default) raises for UHF orbitals.
         With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
@@ -187,8 +187,8 @@ def generate_HAO_molecule(
     **kwargs
         Passed to the backend. PySCF: ``pyscf_object`` or ``mo_coeff`` + ``mo_occ`` + ``mo_energy``
         replace the internal Hartree-Fock run, the result is then the responsibility of the user
-        (JANPA only considers HF or MP2 references). Psi4: a custom ``wfn`` is currently not
-        supported.
+        (JANPA only considers HF or MP2 references). Psi4: a Psi4 wavefunction passed as ``wfn``
+        replaces the internal Hartree-Fock run; with ``use_mp2``, MP2 runs on top of it.
         ``spin_average``: True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff`` (PySCF), or of
         a UHF Psi4 wavefunction, from the spin-averaged density; False (default) raises for UHF orbitals.
         With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
@@ -358,8 +358,8 @@ def generate_CLPO_molecule(
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         Passed to the backend. PySCF: ``pyscf_object`` or ``mo_coeff`` + ``mo_occ`` + ``mo_energy``
         replace the internal Hartree-Fock run, the result is then the responsibility of the user
-        (JANPA only considers HF or MP2 references). Psi4: a custom ``wfn`` is currently not
-        supported.
+        (JANPA only considers HF or MP2 references). Psi4: a Psi4 wavefunction passed as ``wfn``
+        replaces the internal Hartree-Fock run; with ``use_mp2``, MP2 runs on top of it.
         ``spin_average``: True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff`` (PySCF), or of
         a UHF Psi4 wavefunction, from the spin-averaged density; False (default) raises for UHF orbitals.
         With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
