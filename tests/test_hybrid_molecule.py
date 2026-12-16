@@ -1,3 +1,5 @@
+import time
+
 import numpy
 import pytest
 import tequila as tq
@@ -398,6 +400,32 @@ def test_spinful_rdms(transformation, encoding):
     rdm1, rdm2 = mol.compute_rdms(circuits[0])
     assert numpy.allclose(rdm1, sum1, atol=1.0e-6)
     assert numpy.allclose(rdm2, sum2, atol=1.0e-6)
+
+
+@pytest.mark.parametrize("spin_free", [True, False])
+def test_hybrid_rdms_are_cheaper(spin_free):
+    # the hybrid molecule gives the RDMs of the qubit one with fewer qubits and in less time (about 4x)
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8"
+    rdms, qubits, times = {}, {}, {}
+    for nature in ["qubit", "hybrid"]:
+        mol = sun.Molecule(
+            geometry=geom, basis_set="sto-3g", backend="pyscf", nature=nature
+        )
+        if nature == "hybrid":
+            mol.update_select([1, 2])
+        U = mol.make_ansatz("SPA", edges=[(0, 1), (2, 3)])
+        U += mol.UR(1, 2, numpy.pi / 3)
+        variables = {k: 0.7 for k in U.extract_variables()}
+        qubits[nature] = U.n_qubits
+        times[nature] = []
+        for _ in range(3):  # the fastest run is the least disturbed by the machine
+            start = time.perf_counter()
+            rdms[nature] = mol.compute_rdms(U, variables, spin_free=spin_free)
+            times[nature].append(time.perf_counter() - start)
+    for rdm, ref in zip(rdms["hybrid"], rdms["qubit"]):
+        assert numpy.allclose(rdm, ref, atol=1.0e-6)
+    assert qubits["hybrid"] < qubits["qubit"]
+    assert min(times["hybrid"]) < min(times["qubit"])
 
 
 @pytest.mark.parametrize("nature", ["qubit", "hybrid"])
