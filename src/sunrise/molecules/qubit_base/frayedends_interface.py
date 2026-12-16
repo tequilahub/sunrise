@@ -173,6 +173,8 @@ class FrayedEndsMixin:
                 kwargs["one_body_integrals"] = h_ao
                 kwargs["orbital_coefficients"] = mf.mo_coeff
                 kwargs["orbital_type"] = "hf"
+                # TODO: label the projected AOs with kwargs.setdefault("basis_convention", "frayedends");
+                #  the PNOs below have no AOs (None)
 
         # the MRA orbitals are kept as bytes (SavedFct content): they do not need a madness world, so the molecule
         # can live in a process without madness. mra_from_bytes gives them back as functions inside a world
