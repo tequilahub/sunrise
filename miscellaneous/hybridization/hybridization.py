@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from copy import deepcopy
-
 import numpy as np
 
 from .atom import Atom
@@ -690,19 +688,17 @@ class Graph:
                         edges.append((index,))
                         remaining_unbondable_electrons -= 1
                         index += 1
-        for atom in edges_to_append:
-            for bond in edges_to_append[atom]:
-                assert bond in edges_to_append[atom]
+        for atom, atom_bonds in edges_to_append.items():
+            for bond in atom_bonds:
+                assert bond in atom_bonds
                 assert atom in edges_to_append[bond]
-                assert len(edges_to_append[atom][bond]) == len(
-                    edges_to_append[bond][atom]
-                )
-                for i in range(len(edges_to_append[atom][bond])):
+                assert len(atom_bonds[bond]) == len(edges_to_append[bond][atom])
+                for i in range(len(atom_bonds[bond])):
                     edges.append(
                         tuple(
                             sorted(
                                 (
-                                    edges_to_append[atom][bond][i],
+                                    atom_bonds[bond][i],
                                     edges_to_append[bond][atom][i],
                                 )
                             )
