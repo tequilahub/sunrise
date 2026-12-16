@@ -637,14 +637,13 @@ class Graph:
                 AtomUtils.max_electrons_by_shell
             )  # Shell electron limits
             if strip_orbitals:
-                ebs = deepcopy(electrons_by_shell)
-                mebs = deepcopy(max_electrons_by_shell)
-                for i in range(atom.number_of_shells):
-                    if (
-                        electrons_by_shell[i] == max_electrons_by_shell[i]
-                    ):  # Shell i fully occupied
-                        ebs.pop(i)
-                        mebs.pop(i)
+                open_shells = [
+                    i
+                    for i in range(atom.number_of_shells)
+                    if electrons_by_shell[i] != max_electrons_by_shell[i]
+                ]  # drop fully occupied shells
+                ebs = [electrons_by_shell[i] for i in open_shells]
+                mebs = [max_electrons_by_shell[i] for i in open_shells]
                 electrons_by_shell = ebs
                 max_electrons_by_shell = mebs
             for shell_idx, electrons_in_shell in enumerate(electrons_by_shell):
@@ -691,7 +690,7 @@ class Graph:
                         edges.append((index,))
                         remaining_unbondable_electrons -= 1
                         index += 1
-        for atom in edges_to_append.items():
+        for atom in edges_to_append:
             for bond in edges_to_append[atom]:
                 assert bond in edges_to_append[atom]
                 assert atom in edges_to_append[bond]
