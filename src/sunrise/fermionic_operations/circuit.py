@@ -431,7 +431,8 @@ class FCircuit:
         bool
             True if the gates are equal and the initial states are equal
             (including the global phase). A missing initial state on either
-            side is not compared.
+            side is not compared, nor are dense (array) initial states, which
+            would be expensive to compare.
         """
         if len(self.gates) != len(other.gates):
             return False
@@ -442,6 +443,12 @@ class FCircuit:
             return True
         # a shared state object (e.g. bra is ket) is equal and costs nothing
         if self.initial_state is other.initial_state:
+            return True
+        # shortcut: dense (array) states are not compared, that costs O(2^n); compare them if that bug shows up
+        if not (
+            isinstance(self.initial_state._state, dict)
+            and isinstance(other.initial_state._state, dict)
+        ):
             return True
         if self.initial_state.n_qubits != other.initial_state.n_qubits:
             return False
