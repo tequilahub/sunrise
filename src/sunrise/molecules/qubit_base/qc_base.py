@@ -1529,6 +1529,7 @@ class QuantumChemistryBase:
             # the point group only depends on the nuclei, so the basis is not needed (it can be custom)
             pyscf_mol = pyscf.gto.M(
                 atom=self.parameters.get_geometry(ghost="pyscf"),
+                unit="angstrom",
                 charge=self.parameters.charge,
                 symmetry=True,
                 verbose=0,
@@ -1615,6 +1616,7 @@ class QuantumChemistryBase:
         )
         pyscf_mol = pyscf.gto.M(
             atom=self.parameters.get_geometry(ghost="pyscf"),
+            unit="angstrom",
             basis=self.parameters.basis_set,
             charge=self.parameters.charge,
             verbose=0,
@@ -1749,6 +1751,7 @@ class QuantumChemistryBase:
         """
         pyscf_mol = pyscf.gto.M(
             atom=self.parameters.get_geometry(ghost="pyscf"),
+            unit="angstrom",
             basis=self.parameters.basis_set,
             symmetry=True,
             symmetry_subgroup=self.abelian_point_group.schoenflies_label,
