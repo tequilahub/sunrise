@@ -514,6 +514,33 @@ def test_backends_match(backend, phases):
     assert isclose(expected.inner(wfn), 1)
 
 
+@pytest.mark.parametrize("angle", [-0.5, 7.0])
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_fixed_angle_equals_variable(backend, angle):
+    # the gates have period 4 pi: a fixed angle must not be wrapped at 2 pi (backend tcc did)
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.0\nH 0.0 0.0 2.0\nH 0.0 0.0 3.0"
+    mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    # UC is a single pair rotation: a wrapped UR flips one sign per spin, which cancel on closed-shell states
+    U = sun.FCircuit(initial_state="1.0|11001100>") + sun.gates.UR(1, 2, 1.0)
+    U_fixed = U + sun.gates.UC(1, 3, angle) + sun.gates.UR(0, 1, "a")
+    U_var = U + sun.gates.UC(1, 3, "c") + sun.gates.UR(0, 1, "a")
+    variables = {"a": 0.4, "c": angle}
+    E_fixed = Braket(ket=U_fixed, mol=mol)
+    E_var = Braket(ket=U_var, mol=mol)
+    e_fixed = sun.simulate(E_fixed, variables, backend=backend)
+    e_var = sun.simulate(E_var, variables, backend=backend)
+    assert isclose(np.real(e_fixed), np.real(e_var), atol=1.0e-10)
+    g_fixed = sun.simulate(sun.grad(E_fixed, "a"), variables, backend=backend)
+    g_var = sun.simulate(sun.grad(E_var, "a"), variables, backend=backend)
+    assert isclose(np.real(g_fixed), np.real(g_var), atol=1.0e-10)
+    ov = sun.simulate(
+        Braket(bra=U_var, ket=U_fixed, mol=mol, operator="I"),
+        variables,
+        backend=backend,
+    )
+    assert isclose(np.real(ov), 1, atol=1.0e-10)
+
+
 @pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_hcb_operator(backend):
     # on a seniority-zero state the hardcore-boson Hamiltonian gives the same energy as H
