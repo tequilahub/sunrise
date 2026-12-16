@@ -66,6 +66,18 @@ def test_point_group_detection(geometry, expected) -> None:
     assert mol.point_group.schoenflies_label == ("C2h" if expected != "C2v" else "Cs")
 
 
+# Tests the point group detection and orbital irreps with every accepted ghost atom spelling
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("ghost", ["ghost:He", "@He", "Gh(He)", "X-He"])
+def test_ghost_atom_symmetry(ghost) -> None:
+    mol = sun.Molecule(
+        geometry=f"He 0 0 0\n{ghost} 0 0 2.5", basis_set="sto-3g", backend="pyscf"
+    )
+    assert mol.point_group.schoenflies_label == "C2v"
+    mol.compute_orbital_irreps()
+    mol.mo_representation()
+
+
 # Tests the point group given with the point_group keyword, the backend computes in its Abelian subgroup
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize(

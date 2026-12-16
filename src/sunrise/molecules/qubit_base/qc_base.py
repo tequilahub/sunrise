@@ -1528,9 +1528,8 @@ class QuantumChemistryBase:
         if self._point_group is None:
             # the point group only depends on the nuclei, so the basis is not needed (it can be custom)
             pyscf_mol = pyscf.gto.M(
-                atom=str(self.parameters.geometry),
+                atom=self.parameters.get_geometry(ghost="pyscf"),
                 charge=self.parameters.charge,
-                unit=self.parameters.units,
                 symmetry=True,
                 verbose=0,
             )
@@ -1615,10 +1614,9 @@ class QuantumChemistryBase:
             self.point_group, self.parameters.get_geometry()
         )
         pyscf_mol = pyscf.gto.M(
-            atom=str(self.parameters.geometry),
+            atom=self.parameters.get_geometry(ghost="pyscf"),
             basis=self.parameters.basis_set,
             charge=self.parameters.charge,
-            unit=self.parameters.units,
             verbose=0,
         )
         S_ao = pyscf_mol.intor("int1e_ovlp")
@@ -1750,12 +1748,11 @@ class QuantumChemistryBase:
         >>> irreps = mol.compute_orbital_irreps()
         """
         pyscf_mol = pyscf.gto.M(
-            atom=str(self.parameters.geometry),
+            atom=self.parameters.get_geometry(ghost="pyscf"),
             basis=self.parameters.basis_set,
             symmetry=True,
             symmetry_subgroup=self.abelian_point_group.schoenflies_label,
             charge=self.parameters.charge,
-            unit=self.parameters.units,
             verbose=0,
         )
         orbital_coefficients = numpy.asarray(

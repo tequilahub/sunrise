@@ -83,7 +83,7 @@ def plot_MO(
 
     pmol = gto.Mole()
     pmol.build(
-        atom=molecule.parameters.geometry,
+        atom=molecule.parameters.get_geometry(ghost="pyscf"),
         basis=molecule.parameters.basis_set,
         charge=molecule.parameters.charge,
         verbose=0,
