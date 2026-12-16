@@ -430,9 +430,10 @@ class FCircuit:
         -------
         bool
             True if the gates are equal and the initial states are equal
-            (including the global phase). A missing initial state on either
-            side is not compared, nor are dense (array) initial states, which
-            would be expensive to compare.
+            (including the global phase). A circuit without initial state equals
+            only another circuit without one: it has no molecule to know what
+            Hartree-Fock is. Dense (array) initial states are not compared,
+            which would be expensive.
         """
         if len(self.gates) != len(other.gates):
             return False
@@ -440,7 +441,7 @@ class FCircuit:
             if gate != other.gates[i]:
                 return False
         if self.initial_state is None or other.initial_state is None:
-            return True
+            return self.initial_state is other.initial_state
         # a shared state object (e.g. bra is ket) is equal and costs nothing
         if self.initial_state is other.initial_state:
             return True

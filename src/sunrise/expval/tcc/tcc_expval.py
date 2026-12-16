@@ -19,7 +19,7 @@ from numpy import allclose, ceil, eye, pi, prod, zeros
 from openfermion import FermionOperator
 from openfermion.transforms.opconversions.term_reordering import reorder
 from openfermion.utils.indexing import up_then_down
-from tencirchem.static.ci_utils import get_ci_strings
+from tencirchem.static.ci_utils import get_ci_strings, get_init_civector
 from tencirchem.static.hamiltonian import get_h_fcifunc_from_integral
 from tequila import (
     Objective,
@@ -122,9 +122,6 @@ class TCCBraket:
             bra = bra.to_upthendown(molecule.n_orbitals)
         if ket is not None:
             ket = ket.to_upthendown(molecule.n_orbitals)
-        run_hf = (bra is None or bra.initial_state is None) and (
-            ket is None or ket.initial_state is None
-        )
         mo_coeff = molecule.integral_manager.orbital_coefficients
         if not allclose(mo_coeff, eye(len(mo_coeff))) and not _is_pyscf_molecule(
             molecule
@@ -150,7 +147,7 @@ class TCCBraket:
                 mo_coeff=mo_coeff,
                 init_method="zeros",
                 engine=engine,
-                run_hf=run_hf,
+                run_hf=False,
                 run_mp2=False,
                 run_ccsd=False,
                 run_fci=False,
@@ -163,7 +160,7 @@ class TCCBraket:
             molecule = MoleculeToPyscf(molecule)
             self.BK: EXPVAL = EXPVAL(
                 mol=molecule,
-                run_hf=run_hf,
+                run_hf=False,
                 run_mp2=False,
                 run_ccsd=False,
                 run_fci=False,
@@ -174,6 +171,8 @@ class TCCBraket:
                 mo_coeff=mo_coeff,
                 **backend_kwargs,
             )
+        # a side without initial state starts from Hartree-Fock
+        self.init_state = get_init_civector(self.BK.civector_size)
         if ket is not None:
             self.ket = ket
         if bra is not None:
