@@ -118,7 +118,7 @@ def test_transition_same_gates_different_states(backend):
     bra = sun.FCircuit(gates=gates.gates, initial_state="1.0|11001100>")
     ket = sun.FCircuit(gates=gates.gates, initial_state="1.0|01100110>")
     assert bra == sun.FCircuit(gates=gates.gates, initial_state="1.0|11001100>")
-    assert bra == bra
+    assert bra == sun.FCircuit(gates=gates.gates, initial_state=bra.initial_state)
     assert bra != ket
     assert bra != sun.FCircuit(gates=gates.gates, initial_state="-1.0|11001100>")
     variables = {"a": 0.3, "b": 0.7}
