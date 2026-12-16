@@ -12,6 +12,8 @@ from ._compute_rdms import _assemble_rdm1, _assemble_rdm2, compute_rdms
 from .decompose import make_decomposed_circuits
 
 
+# TODO: support FCircuit: with a fixed electron number per cluster, cross-cluster RDM elements are a reordering sign
+# times products of the cluster RDMs (no Jordan-Wigner strings)
 def fast_rdm(
     U, mol, clusters, variables=None, test=False, backend="qulacs", evaluate=True
 ):
