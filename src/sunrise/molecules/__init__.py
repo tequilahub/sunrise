@@ -68,7 +68,7 @@ def Molecule(
         Orbitals to use: "hf" (default) or "native" with a basis set, "pno" with MADNESS.
     backend : str, optional
         Quantum chemistry backend (``"pyscf"``, ``"psi4"``, ``"nwchem"``, ``"madness"`` or ``"base"`` if the integrals are given).
-        Default is the first installed one that fits (NWChem is only used if asked for).
+        Default is PySCF with a basis set (Psi4 if ``guess_wfn`` is given) and MADNESS without.
     guess_wfn : optional
         Psi4 wavefunction (or filename of a stored one) to start the SCF cycle from.
     name : str, optional

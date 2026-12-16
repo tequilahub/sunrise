@@ -49,9 +49,9 @@ class NWChemMixin(PySCFMixin):
     Unless integrals are passed explicitly, a restricted Hartree-Fock (RHF) calculation is run with the
     ``nwchem`` executable and its molecular orbitals and integrals are used. Also provides HF, MP2, MP3,
     MP4, CISD, CISDT, CISDTQ, CCSD, CCSD(T), CCSDT and CCSDTQ energies through ``compute_energy``. NWChem
-    has no FCI, so ``compute_fci`` is the one of ``PySCFMixin`` with the NWChem integrals. Only
-    closed-shell molecules (multiplicity 1) are supported. Put it first in the bases so that it overrides
-    the methods of the backend base class.
+    has FCI only through its MCSCF module, for few orbitals, so ``compute_fci`` is the one of
+    ``PySCFMixin`` with the NWChem integrals. Only closed-shell molecules (multiplicity 1) are supported.
+    Put it first in the bases so that it overrides the methods of the backend base class.
 
     Parameters
     ----------

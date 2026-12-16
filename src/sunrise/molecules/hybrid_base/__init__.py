@@ -72,7 +72,8 @@ def HyMolecule(
         Orbitals to use: "hf" (default) or "native" with a basis set, "pno" with MADNESS.
     backend : str {"base", "psi4", "pyscf", "nwchem", "madness"}, optional
         Quantum chemistry backend. "base" needs ``one_body_integrals`` and ``two_body_integrals``.
-        "nwchem" needs the ``nwchem`` executable and is only used if asked for.
+        "nwchem" needs the ``nwchem`` executable. Default with a basis set is "pyscf" ("psi4" if ``guess_wfn``
+        is given).
     guess_wfn : psi4.core.Wavefunction or str, optional
         Psi4 wavefunction (or the file it is stored in) to start the SCF cycle from. Only for Psi4.
     name : str, optional
@@ -166,7 +167,10 @@ def HyMolecule(
             if orbital_type is None:
                 orbital_type = "hf"
 
-            if "psi4" in INSTALLED_QCHEMISTRY_BACKENDS:
+            # guess_wfn only works for psi4
+            if "psi4" in INSTALLED_QCHEMISTRY_BACKENDS and (
+                guess_wfn is not None or "pyscf" not in INSTALLED_QCHEMISTRY_BACKENDS
+            ):
                 backend = "psi4"
             elif "pyscf" in INSTALLED_QCHEMISTRY_BACKENDS:
                 backend = "pyscf"

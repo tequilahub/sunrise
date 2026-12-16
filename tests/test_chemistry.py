@@ -220,6 +220,14 @@ def test_dependencies():
         assert key in qc.INSTALLED_QCHEMISTRY_BACKENDS or key == "nwchem"
 
 
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_default_backend(nature):
+    # pyscf, also if psi4 and nwchem are installed
+    mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.7", basis_set="sto-3g", nature=nature)
+    assert isinstance(mol, sun.molecules.NATURE_BACKENDS[nature]["pyscf"])
+
+
 def test_interface(chemistry_backend):
     sun.Molecule(
         backend=chemistry_backend,
@@ -403,7 +411,9 @@ def test_energies_psi4(method):
 
 @pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
 def test_restart_psi4():
-    h2 = sun.Molecule(geometry="data/h2.xyz", units="angstrom", basis_set="6-31g")
+    h2 = sun.Molecule(
+        backend="psi4", geometry="data/h2.xyz", units="angstrom", basis_set="6-31g"
+    )
     wfn = h2.logs["hf"].wfn
     h2x = sun.Molecule(
         geometry="data/h2x.xyz", units="angstrom", basis_set="6-31g", guess_wfn=wfn
@@ -443,6 +453,7 @@ def test_restart_psi4():
 )
 def test_psi4_active_spaces(active):
     mol = sun.Molecule(
+        backend="psi4",
         geometry="data/h2o.xyz",
         units="angstrom",
         basis_set="sto-3g",
