@@ -1357,6 +1357,8 @@ def test_tcc_refuses_phase():
 def test_fcircuit_save_load(tmp_path):
     U = sun.FCircuit.from_edges([(0, 1), (2, 3)], n_orb=4)
     U += sun.gates.UC(0, 1, "a") + sun.gates.UR(1, 2, tq.Variable("b") * 2 + 1)
+    # with jax, * and / are different kinds of function: both have to be pickled
+    U += sun.gates.UR(0, 3, tq.Variable("b") / 2 - tq.Variable("a"))
     U.save(tmp_path / "U.bin")
     U2 = sun.load_circuit(tmp_path / "U.bin")
     assert U2.extract_variables() == U.extract_variables()

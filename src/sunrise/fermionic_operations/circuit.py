@@ -1220,9 +1220,24 @@ class FCircuit:
         ----------
         filename : str
             Output file. Load it back with ``FCircuit.load``.
-        """
-        import dill
 
+        Notes
+        -----
+        If tequila uses ``jax``, the jax functions inside ``Objective`` parameters are stored by name,
+        so the file can only be loaded where ``jax`` is installed.
+        """
+        from pydoc import locate
+
+        import dill
+        from tequila.autograd_imports import numpy
+
+        if numpy.__name__ == "jax.numpy":  # jax functions can not be pickled
+            for t in (type(numpy.multiply), type(numpy.true_divide)):
+                dill.register(t)(
+                    lambda p, f: p.save_reduce(
+                        locate, (f"{f.__module__}.{f.__name__}",), obj=f
+                    )
+                )
         with open(filename, "wb") as f:
             dill.dump(self, f)
 
