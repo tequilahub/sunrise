@@ -56,7 +56,7 @@ class FFS_EXPVAL:
 
     The molecule is converted to ``ffsim.MolecularData``. Circuits are converted once to ffsim
     linear operators of their generators and applied to the initial state (Hartree-Fock unless a
-    circuit defines one; if only one side defines it, the other side starts from zero, as in spex).
+    circuit defines one; each side without one starts from Hartree-Fock).
 
     Parameters
     ----------
@@ -89,9 +89,6 @@ class FFS_EXPVAL:
         molecule = braket.molecule
         operator = braket.operator
 
-        run_hf = (bra is None or bra.initial_state is None) and (
-            ket is None or ket.initial_state is None
-        )
         if isinstance(molecule, qc_base.QuantumChemistryBase):
             c, h, g = molecule.get_integrals()
             g = g.reorder("chem").elems
@@ -109,7 +106,7 @@ class FFS_EXPVAL:
                 two_body_integrals=g,
                 norb=molecule.n_orbitals,
                 nelec=(n_alpha, n_beta),
-                atom=molecule.parameters.get_geometry(),
+                atom=molecule.parameters.get_geometry(ghost="pyscf"),
                 basis=molecule.parameters.basis_set,
                 spin=spin,
                 symmetry=point_group,
@@ -130,11 +127,8 @@ class FFS_EXPVAL:
             bitstring_type=ffsim.BitstringType.INT,
         )
 
-        if run_hf:
-            hf_state = ffsim.hartree_fock_state(self.molecule.norb, self.molecule.nelec)
-        else:
-            # a side without initial state stays zero, as in spex
-            hf_state = zeros(len(self._cistrings), dtype=complex128)
+        # a side without initial state starts from Hartree-Fock
+        hf_state = ffsim.hartree_fock_state(self.molecule.norb, self.molecule.nelec)
         self._init_state_bra = hf_state
         self._init_state_ket = hf_state
 
@@ -396,14 +390,15 @@ class FFS_EXPVAL:
     def build_operator(
         self, operator: str | FermionOperator | QubitHamiltonian = None
     ) -> None | Callable | LinearOperator:
-        """Convert an operator into an ffsim linear operator on the CI vector.
+        r"""Convert an operator into an ffsim linear operator on the CI vector.
 
         Parameters
         ----------
         operator : str or number or FermionOperator or QubitHamiltonian
             "I" (identity), "H" (molecular Hamiltonian), "HCB" (hard-core boson Hamiltonian), a
             constant, an ffsim FermionOperator, an openfermion FermionOperator (interleaved spin
-            orbital ordering) or a tequila QubitHamiltonian.
+            orbital ordering, terms changing :math:`S_z` are dropped since they vanish in the
+            :math:`(n_\alpha, n_\beta)` sector) or a tequila QubitHamiltonian.
 
         Returns
         -------
@@ -412,7 +407,8 @@ class FFS_EXPVAL:
         Raises
         ------
         TequilaException
-            If the operator is not supported or does not conserve N and :math:`S_z`.
+            If the operator is not supported or does not conserve N (and :math:`S_z`, for an ffsim
+            FermionOperator).
 
         Notes
         -----
@@ -445,11 +441,13 @@ class FFS_EXPVAL:
                 FermionOperator({(): complex(operator)}), norb, nelec
             )
         elif isinstance(operator, OFFermionOperator):
-            # openfermion numbers spin-orbitals interleaved (even=alpha, odd=beta)
+            # openfermion numbers spin-orbitals interleaved (even=alpha, odd=beta); spin-flip terms
+            # are dropped, they vanish in the fixed (n_alpha, n_beta) sector anyway
             operator = FermionOperator(
                 {
                     tuple((a == 1, bool(p % 2), p // 2) for p, a in term): weight
                     for term, weight in operator.terms.items()
+                    if sum((1 - 2 * (p % 2)) * (2 * a - 1) for p, a in term) == 0
                 }
             )
             operator = _linear_operator(operator, norb, nelec)

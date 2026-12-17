@@ -391,7 +391,13 @@ class FermionicBase(QuantumChemistryBase):
         return op
 
     def make_hardcore_boson_excitation_gate(
-        self, indices, angle, control=None, assume_real=True, compile_options="optimize"
+        self,
+        indices,
+        angle,
+        control=None,
+        assume_real=True,
+        compile_options="optimize",
+        anti_control=None,
     ) -> FCircuit:
         """Return the pair excitation gate, moving both electrons of a spatial-orbital pair.
 
@@ -405,7 +411,9 @@ class FermionicBase(QuantumChemistryBase):
         angle : float, hashable or tq.Objective
             Angle (variables) of the gate.
         control : int or list of int, optional
-            Not supported: raises NotImplementedError if given.
+            Spatial orbitals that must be doubly occupied, see ``FCircuit.add_controls``.
+        anti_control : int or list of int, optional
+            Spatial orbitals that must be empty.
         assume_real : bool, optional
             Not used.
         compile_options : str, optional
@@ -414,21 +422,26 @@ class FermionicBase(QuantumChemistryBase):
         Returns
         -------
         FCircuit
-
-        Raises
-        ------
-        NotImplementedError
-            If ``control`` is given.
         """
-        if control is not None:
-            raise NotImplementedError("Not implemented yet for Fermionic Backends")
         spin_indices = []
         for p, q in indices:
             spin_indices += [(2 * p, 2 * q), (2 * p + 1, 2 * q + 1)]
-        return gates.FermionicExcitation(indices=spin_indices, variables=angle)
+        return gates.FermionicExcitation(
+            indices=spin_indices, variables=angle
+        ).add_controls(
+            gates._both_spins(control), True, gates._both_spins(anti_control)
+        )
 
     def UR(
-        self, i, j, angle=None, label=None, control=None, *args, **kwargs
+        self,
+        i,
+        j,
+        angle=None,
+        label=None,
+        control=None,
+        *args,
+        anti_control=None,
+        **kwargs,
     ) -> FCircuit:
         """Return the orbital rotation circuit between spatial orbitals ``i`` and ``j``.
 
@@ -443,7 +456,9 @@ class FermionicBase(QuantumChemistryBase):
         label : hashable, optional
             Used instead of ``angle`` to name the variable ``("R", i, j, label)``, e.g. to repeat the gate with independent variables.
         control : int or list of int, optional
-            Not supported: raises NotImplementedError if given.
+            Spatial orbitals that must be doubly occupied, see ``FCircuit.add_controls``.
+        anti_control : int or list of int, optional
+            Spatial orbitals that must be empty.
 
         Returns
         -------
@@ -458,12 +473,18 @@ class FermionicBase(QuantumChemistryBase):
                 angle = Variable(name=("R", i, j)) * numpy.pi
             else:
                 angle = Variable(name=("R", i, j, label)) * numpy.pi
-        if control is not None:
-            raise NotImplementedError("Not implemented yet for Fermionic Backends")
-        return gates.UR(i, j, angle)
+        return gates.UR(i, j, angle, control, anti_control)
 
     def UC(
-        self, i, j, angle=None, label=None, control=None, *args, **kwargs
+        self,
+        i,
+        j,
+        angle=None,
+        label=None,
+        control=None,
+        *args,
+        anti_control=None,
+        **kwargs,
     ) -> FCircuit:
         """Return the orbital correlator circuit between spatial orbitals ``i`` and ``j``.
 
@@ -478,7 +499,9 @@ class FermionicBase(QuantumChemistryBase):
         label : hashable, optional
             Used instead of ``angle`` to name the variable ``("C", i, j, label)``.
         control : int or list of int, optional
-            Not supported: raises NotImplementedError if given.
+            Spatial orbitals that must be doubly occupied, see ``FCircuit.add_controls``.
+        anti_control : int or list of int, optional
+            Spatial orbitals that must be empty.
 
         Returns
         -------
@@ -493,11 +516,11 @@ class FermionicBase(QuantumChemistryBase):
                 angle = Variable(name=("C", i, j)) * numpy.pi
             else:
                 angle = Variable(name=("C", i, j, label)) * numpy.pi
-        if control is not None:
-            raise NotImplementedError("Not implemented yet for Fermionic Backends")
-        return gates.UC(i, j, angle)
+        return gates.UC(i, j, angle, control, anti_control)
 
-    def make_excitation_gate(self, indices, angle, control=None, **kwargs) -> FCircuit:
+    def make_excitation_gate(
+        self, indices, angle, control=None, anti_control=None, **kwargs
+    ) -> FCircuit:
         r"""Return a fermionic excitation gate ``exp(-i a/2 G)``.
 
         The generator is :math:`G = i(\prod_k a^\dagger_{q_k} a_{p_k} - \mathrm{h.c.})` for the given pairs.
@@ -509,7 +532,9 @@ class FermionicBase(QuantumChemistryBase):
         angle : float, hashable or tq.Objective
             Rotation angle ``a``.
         control : int or list of int, optional
-            Not supported: raises NotImplementedError if given.
+            Spin orbitals that must be occupied, see ``FCircuit.add_controls``.
+        anti_control : int or list of int, optional
+            Spin orbitals that must be empty.
 
         Returns
         -------
@@ -519,11 +544,9 @@ class FermionicBase(QuantumChemistryBase):
         --------
         >>> U = mol.make_excitation_gate(indices=[(0, 4), (1, 5)], angle="a")  # pair excitation
         """
-        if control is not None:
-            raise NotImplementedError(
-                "Not implemented yet for Fermionic Backends"
-            )  # TODO
-        return gates.FermionicExcitation(indices=indices, variables=angle)
+        return gates.FermionicExcitation(indices=indices, variables=angle).add_controls(
+            control, True, anti_control
+        )
 
     def transform_orbitals(
         self,
@@ -1510,21 +1533,22 @@ class FermionicBase(QuantumChemistryBase):
             Index ordering of the 2-RDM. Default is "dirac", the physics ordering
             ``rdm2[p, q, r, s] = <psi|a^p a^q a_s a_r|psi>``; "chem" (Mulliken) and "openfermion" are
             also possible.
-        rdm_trafo : optional
-            Transformation ``T`` applied to the operators, ``a^dagger_i a_j -> T^dagger a^dagger_i a_j T``.
-            Currently not supported for fermionic molecules (it fails for both FermionOperators and
-            QubitHamiltonians). Default is identity.
+        rdm_trafo : openfermion.FermionOperator, optional
+            Transformation ``T`` applied to the operators, ``a^dagger_i a_j -> T^dagger a^dagger_i a_j T``,
+            with spin orbitals in the interleaved (up, down) ordering. Default is the identity.
         evaluate : bool, optional
             If True (default) the expectation values are evaluated directly; if False the RDMs are returned as tq.QTensor.
         backend : str, optional
-            Simulation backend. Default is the ``fermionic_backend`` of the molecule.
+            Simulation backend. Default is the ``fermionic_backend`` of the molecule. Only used with
+            ``evaluate=True``; otherwise pass it to ``simulate`` when evaluating the returned tq.QTensor.
         use_hcb : bool, optional
             The state is restricted to doubly occupied spatial orbitals (hard-core boson picture) so fewer operators are needed.
 
         Returns
         -------
-        numpy.ndarray or tuple of numpy.ndarray
-            ``rdm1``, ``rdm2`` or both (as tuple), depending on ``get_rdm1`` and ``get_rdm2``.
+        numpy.ndarray or tq.QTensor, or tuple of them
+            ``rdm1``, ``rdm2`` or both (as tuple), depending on ``get_rdm1`` and ``get_rdm2``;
+            tq.QTensor if ``evaluate=False``.
 
         Examples
         --------
@@ -1857,33 +1881,19 @@ class FermionicBase(QuantumChemistryBase):
         rdm2 = None
         if backend is None:
             backend = self.fermionic_backend
+        if rdm_trafo is not None:
+            qops = [hermitian_conjugated(rdm_trafo) * op * rdm_trafo for op in qops]
         if evaluate:
-            if rdm_trafo is None:
-                evals = simulate(
-                    Braket(operator=qops, ket=U, shape=[len(qops)], molecule=self),
-                    backend=backend,
-                    variables=variables,
-                )
-            else:
-                # TODO: rdm_trafo fails here, the operators are FermionOperators (no .dagger(), no product with QubitHamiltonian)
-                qops = [
-                    rdm_trafo.dagger() * qops[i] * rdm_trafo for i in range(len(qops))
-                ]
-                evals = simulate(
-                    Braket(operator=qops, ket=U, shape=[len(qops)], molecule=self),
-                    backend=backend,
-                    variables=variables,
-                )
+            evals = simulate(
+                Braket(operator=qops, ket=U, shape=[len(qops)], molecule=self),
+                backend=backend,
+                variables=variables,
+            )
         else:
-            if rdm_trafo is None:
-                evals = [Braket(operator=x, ket=U, molecule=self) for x in qops]
-                N = n_MOs if spin_free else n_SOs
-                rdm1 = QTensor(shape=[N, N])
-                rdm2 = QTensor(shape=[N, N, N, N])
-            else:
-                raise TequilaException(
-                    "compute_rdms: rdm_trafo was set but evaluate flag is False (not supported)"
-                )
+            evals = [Braket(operator=x, ket=U, molecule=self) for x in qops]
+            N = n_MOs if spin_free else n_SOs
+            rdm1 = QTensor(shape=[N, N])
+            rdm2 = QTensor(shape=[N, N, N, N])
 
         # Assemble density matrices
         # If self._rdm1, self._rdm2 exist, reset them if they are of the other spin-type

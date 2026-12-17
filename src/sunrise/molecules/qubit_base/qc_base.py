@@ -42,6 +42,7 @@ from .chemistry_tools import (
     to_json_data,
 )
 from .encodings import EncodingBase, known_encodings
+from .pyscf_order import orbital_coefficients_for_pyscf
 
 try:
     # if you are experiencing import errors you need to update openfermion
@@ -1431,7 +1432,7 @@ class QuantumChemistryBase:
     ):
         """Return the molecule in Maximally Entangled Atomic Orbitals (MEAO).
 
-        The orbitals come from the original MEAO code (installed separately, see the README),
+        The orbitals come from the original MEAO code (installed separately, see the README of ``orbital_transformations``),
         through ``sunrise.orbital_transformations.MEAO.generate_MEAO_molecule``.
 
         Parameters
@@ -1443,7 +1444,7 @@ class QuantumChemistryBase:
             Update the current molecule instead of returning a new one. Default is False.
         **kwargs
             Passed on to ``generate_MEAO_molecule``, e.g. ``minao`` (the reference basis of the MEAOs,
-            default ``"minao"``) or ``pyscf_object``.
+            by default ``"minao"``, with ``"sto-3g"`` where it lacks shells, e.g. 2p on Be) or ``pyscf_object``.
 
         Returns
         -------
@@ -1545,9 +1546,9 @@ class QuantumChemistryBase:
         if self._point_group is None:
             # the point group only depends on the nuclei, so the basis is not needed (it can be custom)
             pyscf_mol = pyscf.gto.M(
-                atom=str(self.parameters.geometry),
+                atom=self.parameters.get_geometry(ghost="pyscf"),
+                unit="angstrom",
                 charge=self.parameters.charge,
-                unit=self.parameters.units,
                 symmetry=True,
                 verbose=0,
             )
@@ -1632,10 +1633,10 @@ class QuantumChemistryBase:
             self.point_group, self.parameters.get_geometry()
         )
         pyscf_mol = pyscf.gto.M(
-            atom=str(self.parameters.geometry),
+            atom=self.parameters.get_geometry(ghost="pyscf"),
+            unit="angstrom",
             basis=self.parameters.basis_set,
             charge=self.parameters.charge,
-            unit=self.parameters.units,
             verbose=0,
         )
         S_ao = pyscf_mol.intor("int1e_ovlp")
@@ -1645,7 +1646,7 @@ class QuantumChemistryBase:
         n_ao = pyscf_mol.nao_nr()
 
         # the matrices are written in the orbitals the states are written in, signs included
-        C_mo = numpy.asarray(self.integral_manager.orbital_coefficients)[
+        C_mo = orbital_coefficients_for_pyscf(self, pyscf_mol)[
             :, [orbital.idx_total for orbital in self.orbitals]
         ]
 
@@ -1767,17 +1768,17 @@ class QuantumChemistryBase:
         >>> irreps = mol.compute_orbital_irreps()
         """
         pyscf_mol = pyscf.gto.M(
-            atom=str(self.parameters.geometry),
+            atom=self.parameters.get_geometry(ghost="pyscf"),
+            unit="angstrom",
             basis=self.parameters.basis_set,
             symmetry=True,
             symmetry_subgroup=self.abelian_point_group.schoenflies_label,
             charge=self.parameters.charge,
-            unit=self.parameters.units,
             verbose=0,
         )
-        orbital_coefficients = numpy.asarray(
-            self.integral_manager.orbital_coefficients
-        )[:, [orbital.idx_total for orbital in self.orbitals]]
+        orbital_coefficients = orbital_coefficients_for_pyscf(self, pyscf_mol)[
+            :, [orbital.idx_total for orbital in self.orbitals]
+        ]
 
         labels = pyscf.symm.label_orb_symm(
             pyscf_mol, pyscf_mol.irrep_name, pyscf_mol.symm_orb, orbital_coefficients
@@ -1930,8 +1931,8 @@ class QuantumChemistryBase:
 
         Spin orbitals are labeled ``2i`` (up) and ``2i+1`` (down) in every encoding. The number
         operator is transformed as a whole, so it also works for ``BravyiKitaevFast``,
-        which maps only parity-preserving operators, and ``TaperedBinary``. Not supported: the
-        qubit ``TaperedBravyiKitaev`` and bosonic orbitals.
+        which maps only parity-preserving operators, ``TaperedBinary`` and bosonic orbitals of
+        hybrid molecules. Not supported: the qubit ``TaperedBravyiKitaev``.
 
         Parameters
         ----------
@@ -3356,10 +3357,18 @@ class QuantumChemistryBase:
                 return molx.compute_energy(method=method, **kwargs)
 
     def compute_fci(self, *args, **kwargs):
-        """Raise NotImplementedError, FCI is only implemented in the PySCF backend."""
-        raise NotImplementedError(
-            "compute_fci only implemented for the 'pyscf' backend"
-        )
+        """Compute the FCI energy, and the wavefunction with ``get_wfn=True``, with PySCF from the integrals of the molecule.
+
+        See ``PySCFMixin.compute_fci`` for the arguments and returns.
+        """
+        from sunrise.molecules import NATURE_BACKENDS
+
+        # fermionic molecules have no transformation, their wavefunctions are ordered differently
+        nature = "fermionic" if self.transformation is None else "qubit"
+        if "pyscf" not in NATURE_BACKENDS[nature]:
+            raise TequilaException("PySCF needs to be installed to compute FCI")
+        molx = NATURE_BACKENDS[nature]["pyscf"].from_tequila(self)
+        return molx.compute_fci(*args, **kwargs)
 
     def compute_fock_matrix(self):
         """Return the closed-shell Fock matrix in the current orbital basis."""
@@ -3692,9 +3701,10 @@ class QuantumChemistryBase:
             qop = self.transformation(of_operator)
             # qop = QubitHamiltonian(self.transformation(of_operator))
             real, _imag = qop.split(hermitian=True)
-            if real:
+            # operators breaking the pair of a bosonic orbital (hybrid molecules) are zero
+            if real or not qop:
                 return real
-            elif not real:
+            else:
                 raise TequilaException(
                     f"Qubit Hamiltonian does not have a Hermitian part. Operator ={of_operator}"
                 )

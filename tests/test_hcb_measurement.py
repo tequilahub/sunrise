@@ -8,29 +8,13 @@ import sunrise as sun
 from sunrise.molecules.fermionic_base.fer_base import FermionicBase
 from sunrise.molecules.hybrid_base.hybridbase import HybridBase
 
-HAS_PYSCF = "pyscf" in sun.chemistry.INSTALLED_QCHEMISTRY_BACKENDS
-HAS_PSI4 = "psi4" in sun.chemistry.INSTALLED_QCHEMISTRY_BACKENDS
 
-# base needs integrals by hand; with the madness PNOs the three rotations leave too much in the residual
-BACKENDS = [
-    pytest.param(
-        "pyscf",
-        marks=pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found"),
-    ),
-    pytest.param(
-        "psi4",
-        marks=pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found"),
-    ),
-]
-
-
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_hcb_measurement_linearH4_scenario2(backend):
+def test_hcb_measurement_linearH4_scenario2(chemistry_backend):
     # Create the molecule
     mol = sun.Molecule(
         geometry="h 0.0 0.0 0.0\nh 0.0 0.0 1.5\nh 0.0 0.0 3.0\nh 0.0 0.0 4.5",
         basis_set="sto-3g",
-        backend=backend,
+        backend=chemistry_backend,
     ).use_native_orbitals()
     H = mol.make_hamiltonian()
 
@@ -119,13 +103,12 @@ def test_hcb_measurement_linearH4_scenario2(backend):
     assert np.isclose(test_energy + wfn.inner(H_res * wfn).real, energy, 10**-7)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
-def test_hcb_measurement_linearH4_scenario1(backend):
+def test_hcb_measurement_linearH4_scenario1(chemistry_backend):
     # Create the molecule
     mol = sun.Molecule(
         geometry="h 0.0 0.0 0.0\nh 0.0 0.0 1.5\nh 0.0 0.0 3.0\nh 0.0 0.0 4.5",
         basis_set="sto-3g",
-        backend=backend,
+        backend=chemistry_backend,
     ).use_native_orbitals()
     fci = mol.compute_energy("fci")
     H = mol.make_hamiltonian()
@@ -167,17 +150,25 @@ def test_hcb_measurement_linearH4_scenario1(backend):
     assert np.isclose(test_energy + wfn.inner(H_res * wfn).real, energy, 10**-7)
 
 
-@pytest.mark.parametrize("backend", BACKENDS)
 @pytest.mark.parametrize("nature, select", [("fermionic", None), ("hybrid", "FBBF")])
-def test_fold_rotators_fcircuit(backend, nature, select):
+def test_fold_rotators_fcircuit(chemistry_backend, nature, select):
     geometry = "h 0.0 0.0 0.0\nh 0.0 0.0 1.5\nh 0.0 0.0 3.0\nh 0.0 0.0 4.5"
-    qmol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend=backend)
+    qmol = sun.Molecule(
+        geometry=geometry, basis_set="sto-3g", backend=chemistry_backend
+    )
     kwargs = {"select": select} if select else {}
     mol = sun.Molecule(
-        geometry=geometry, basis_set="sto-3g", backend=backend, nature=nature, **kwargs
+        geometry=geometry,
+        basis_set="sto-3g",
+        backend=chemistry_backend,
+        nature=nature,
+        **kwargs,
     )
     fmol = sun.Molecule(
-        geometry=geometry, basis_set="sto-3g", backend=backend, nature="fermionic"
+        geometry=geometry,
+        basis_set="sto-3g",
+        backend=chemistry_backend,
+        nature="fermionic",
     )
     URq = qmol.UR(0, 1, angle=0.3) + qmol.UR(2, 3, angle=-0.2)
     URf = fmol.UR(0, 1, angle=0.3) + fmol.UR(2, 3, angle=-0.2)
@@ -194,13 +185,12 @@ def test_fold_rotators_fcircuit(backend, nature, select):
     assert mol.parameters.basis_set == "sto-3g"
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-def test_num_meas_hybrid():
+def test_num_meas_hybrid(chemistry_backend):
     # hard-core boson qubits have no terms in the third measurement group
     mol = sun.Molecule(
         geometry="h 0.0 0.0 0.0\nh 0.0 0.0 1.5\nh 0.0 0.0 3.0\nh 0.0 0.0 4.5",
         basis_set="sto-3g",
-        backend="pyscf",
+        backend=chemistry_backend,
         nature="hybrid",
     )
     U = mol.make_ansatz("HCB-UpCCGD")

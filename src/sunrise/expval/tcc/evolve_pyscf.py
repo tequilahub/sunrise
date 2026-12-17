@@ -103,18 +103,25 @@ def get_expval_and_grad_pyscf(
 
     ang_grad = np.zeros((len(params), len(total_variables)))
     ang_grad_bra = np.zeros((len(params_bra), len(total_variables)))
-    # TODO: Improve this using tequila Objective, and copy paste in the other functions
     # the tcc angle of a gate is -p(theta)/2 with theta = -2*angle, so d(gate angle)/d(angle) = dp/dtheta at theta
     for i, pa in enumerate(params):
         if not isinstance(pa, (Variable, Objective)):
             continue
+        # only the variables pa depends on have a nonzero derivative
+        pa = 1 * pa
+        pa_variables = pa.extract_variables()
         for j, an in enumerate(total_variables):
-            ang_grad[i, j] = simulate(grad(1 * pa, an), variables=theta)
+            if an in pa_variables:
+                ang_grad[i, j] = simulate(grad(pa, an), variables=theta)
     for i, pa in enumerate(params_bra):
         if not isinstance(pa, (Variable, Objective)):
             continue
+        # only the variables pa depends on have a nonzero derivative
+        pa = 1 * pa
+        pa_variables = pa.extract_variables()
         for j, an in enumerate(total_variables):
-            ang_grad_bra[i, j] = simulate(grad(1 * pa, an), variables=theta)
+            if an in pa_variables:
+                ang_grad_bra[i, j] = simulate(grad(pa, an), variables=theta)
     gradients = np.add(
         gradients_beforesum.dot(ang_grad), gradients_beforesum_bra.dot(ang_grad_bra)
     )
@@ -176,8 +183,12 @@ def get_energy_and_grad_pyscf(
     for i, pa in enumerate(params):
         if not isinstance(pa, (Variable, Objective)):
             continue
+        # only the variables pa depends on have a nonzero derivative
+        pa = 1 * pa
+        pa_variables = pa.extract_variables()
         for j, an in enumerate(total_variables):
-            ang_grad[i, j] = simulate(grad(1 * pa, an), variables=theta)
+            if an in pa_variables:
+                ang_grad[i, j] = simulate(grad(pa, an), variables=theta)
     gradients = gradients_beforesum.dot(ang_grad)
 
     return energy, 2 * gradients

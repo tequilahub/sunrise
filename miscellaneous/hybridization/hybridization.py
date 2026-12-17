@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from copy import deepcopy
-
 import numpy as np
 
 from .atom import Atom
@@ -637,9 +635,9 @@ class Graph:
                 AtomUtils.max_electrons_by_shell
             )  # Shell electron limits
             if strip_orbitals:
-                ebs = deepcopy(electrons_by_shell)
-                mebs = deepcopy(max_electrons_by_shell)
-                for i in range(atom.number_of_shells):
+                ebs = list(electrons_by_shell)
+                mebs = list(max_electrons_by_shell)
+                for i in reversed(range(atom.number_of_shells)):
                     if (
                         electrons_by_shell[i] == max_electrons_by_shell[i]
                     ):  # Shell i fully occupied
@@ -691,7 +689,7 @@ class Graph:
                         edges.append((index,))
                         remaining_unbondable_electrons -= 1
                         index += 1
-        for atom in edges_to_append.items():
+        for atom in edges_to_append:  # noqa: PLC0206
             for bond in edges_to_append[atom]:
                 assert bond in edges_to_append[atom]
                 assert atom in edges_to_append[bond]

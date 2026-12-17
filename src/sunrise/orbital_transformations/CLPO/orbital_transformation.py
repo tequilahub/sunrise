@@ -1,5 +1,5 @@
-"""Entry points to generate CLPO and HAO orbitals with JANPA, dispatching to the PySCF or Psi4
-implementation.
+"""Entry points to generate CLPO and HAO orbitals with JANPA, dispatching to the PySCF, Psi4 or
+NWChem implementation.
 
 References
 ----------
@@ -30,6 +30,16 @@ try:
         generate_CLPO_molecule_psi4,
         generate_HAO_molecule_edges_psi4,
         generate_HAO_molecule_psi4,
+    )
+except ImportError:
+    pass
+
+try:
+    from .nwchem_janpa_interface import (
+        generate_CLPO_molecule_edges_nwchem,
+        generate_CLPO_molecule_nwchem,
+        generate_HAO_molecule_edges_nwchem,
+        generate_HAO_molecule_nwchem,
     )
 except ImportError:
     pass
@@ -75,15 +85,15 @@ def generate_CLPO_molecule_edges(
         (the same information as the emitted warnings).
     use_mp2 : bool
         If True, use MP2 to initialize JANPA, otherwise Hartree-Fock.
-    backend : {"pyscf", "psi4"}, optional
-        Chemistry backend for the HF/MP2 calculation and the MOLDEN file. If None it is guessed
-        from the molecule type, the kwargs or the installed backends.
+    backend : {"pyscf", "psi4", "nwchem"}, optional
+        Chemistry backend for the HF/MP2 calculation and the MOLDEN file. "nwchem" is only for NWChem
+        molecules and their default, the others are guessed from the molecule type, the kwargs or the installed backends.
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         Passed to the backend. PySCF: ``pyscf_object`` or ``mo_coeff`` + ``mo_occ`` + ``mo_energy``
         replace the internal Hartree-Fock run, the result is then the responsibility of the user
-        (JANPA only considers HF or MP2 references). Psi4: a custom ``wfn`` is currently not
-        supported.
+        (JANPA only considers HF or MP2 references). Psi4: a Psi4 wavefunction passed as ``wfn``
+        replaces the internal Hartree-Fock run; with ``use_mp2``, MP2 runs on top of it.
         ``spin_average``: True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff`` (PySCF), or of
         a UHF Psi4 wavefunction, from the spin-averaged density; False (default) raises for UHF orbitals.
         With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
@@ -138,6 +148,17 @@ def generate_CLPO_molecule_edges(
             use_mp2=use_mp2,
             **kwargs,
         )
+    elif backend.lower() == "nwchem":
+        return generate_CLPO_molecule_edges_nwchem(
+            mol=mol,
+            atom_edges=atom_edges,
+            thres=thres,
+            silent=silent,
+            use_active=use_active,
+            return_aviso=return_aviso,
+            use_mp2=use_mp2,
+            **kwargs,
+        )
     else:
         return generate_CLPO_molecule_edges_pyscf(
             mol=mol,
@@ -158,7 +179,7 @@ def generate_HAO_molecule(
     use_active: bool = True,
     ret2act: bool = False,
     use_mp2: bool = False,
-    backend: str = "pyscf",
+    backend: str | None = None,
     **kwargs,
 ) -> QuantumChemistryBase:
     """Generate a molecule with HAO (hybrid atomic orbital) orbitals.
@@ -181,14 +202,14 @@ def generate_HAO_molecule(
         in the full list to its index after the active-space transformation.
     use_mp2 : bool
         If True, use MP2 to initialize JANPA, otherwise Hartree-Fock.
-    backend : {"pyscf", "psi4"}, optional
-        Chemistry backend for the HF/MP2 calculation and the MOLDEN file. If None it is guessed
-        from the molecule type, the kwargs or the installed backends.
+    backend : {"pyscf", "psi4", "nwchem"}, optional
+        Chemistry backend for the HF/MP2 calculation and the MOLDEN file. "nwchem" is only for NWChem
+        molecules and their default, for the others it is "pyscf".
     **kwargs
         Passed to the backend. PySCF: ``pyscf_object`` or ``mo_coeff`` + ``mo_occ`` + ``mo_energy``
         replace the internal Hartree-Fock run, the result is then the responsibility of the user
-        (JANPA only considers HF or MP2 references). Psi4: a custom ``wfn`` is currently not
-        supported.
+        (JANPA only considers HF or MP2 references). Psi4: a Psi4 wavefunction passed as ``wfn``
+        replaces the internal Hartree-Fock run; with ``use_mp2``, MP2 runs on top of it.
         ``spin_average``: True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff`` (PySCF), or of
         a UHF Psi4 wavefunction, from the spin-averaged density; False (default) raises for UHF orbitals.
         With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
@@ -211,9 +232,19 @@ def generate_HAO_molecule(
     >>> mol = sun.CLPO.generate_HAO_molecule(mol, silent=True)
     """
     if backend is None:
-        backend = __pick_chem_backend(mol, **kwargs)
+        backend = "nwchem" if __use_nwchem(mol, **kwargs) else "pyscf"
     if backend.lower() == "psi4":
         return generate_HAO_molecule_psi4(
+            mol=mol,
+            thres=thres,
+            silent=silent,
+            use_active=use_active,
+            ret2act=ret2act,
+            use_mp2=use_mp2,
+            **kwargs,
+        )
+    elif backend.lower() == "nwchem":
+        return generate_HAO_molecule_nwchem(
             mol=mol,
             thres=thres,
             silent=silent,
@@ -241,7 +272,7 @@ def generate_HAO_molecule_edges(
     use_active: bool = True,
     ret2act: bool = False,
     use_mp2: bool = False,
-    backend: str = "pyscf",
+    backend: str | None = None,
     **kwargs,
 ) -> tuple[QuantumChemistryBase, list]:
     """Generate a molecule with HAO orbitals together with the SPA edges on the HAOs.
@@ -265,9 +296,9 @@ def generate_HAO_molecule_edges(
         in the full list to its index after the active-space transformation.
     use_mp2 : bool
         If True, use MP2 to initialize JANPA, otherwise Hartree-Fock.
-    backend : {"pyscf", "psi4"}, optional
-        Chemistry backend for the HF/MP2 calculation and the MOLDEN file. If None it is guessed
-        from the molecule type, the kwargs or the installed backends.
+    backend : {"pyscf", "psi4", "nwchem"}, optional
+        Chemistry backend for the HF/MP2 calculation and the MOLDEN file. "nwchem" is only for NWChem
+        molecules and their default, for the others it is "pyscf".
     **kwargs
         Passed to the backend, see ``generate_HAO_molecule``.
 
@@ -292,9 +323,19 @@ def generate_HAO_molecule_edges(
     >>> U = mol.make_ansatz("SPA", edges=edges)
     """
     if backend is None:
-        backend = __pick_chem_backend(mol, **kwargs)
+        backend = "nwchem" if __use_nwchem(mol, **kwargs) else "pyscf"
     if backend.lower() == "psi4":
         return generate_HAO_molecule_edges_psi4(
+            mol=mol,
+            thres=thres,
+            silent=silent,
+            use_active=use_active,
+            ret2act=ret2act,
+            use_mp2=use_mp2,
+            **kwargs,
+        )
+    elif backend.lower() == "nwchem":
+        return generate_HAO_molecule_edges_nwchem(
             mol=mol,
             thres=thres,
             silent=silent,
@@ -323,7 +364,7 @@ def generate_CLPO_molecule(
     use_active: bool = True,
     return_aviso: bool = False,
     use_mp2: bool = False,
-    backend: str = "pyscf",
+    backend: str | None = None,
     **kwargs,
 ) -> QuantumChemistryBase:
     """Generate a molecule with CLPO orbitals.
@@ -351,15 +392,15 @@ def generate_CLPO_molecule(
         (the same information as the emitted warnings).
     use_mp2 : bool
         If True, use MP2 to initialize JANPA, otherwise Hartree-Fock.
-    backend : {"pyscf", "psi4"}, optional
-        Chemistry backend for the HF/MP2 calculation and the MOLDEN file. If None it is guessed
-        from the molecule type, the kwargs or the installed backends.
+    backend : {"pyscf", "psi4", "nwchem"}, optional
+        Chemistry backend for the HF/MP2 calculation and the MOLDEN file. "nwchem" is only for NWChem
+        molecules and their default, for the others it is "pyscf".
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         Passed to the backend. PySCF: ``pyscf_object`` or ``mo_coeff`` + ``mo_occ`` + ``mo_energy``
         replace the internal Hartree-Fock run, the result is then the responsibility of the user
-        (JANPA only considers HF or MP2 references). Psi4: a custom ``wfn`` is currently not
-        supported.
+        (JANPA only considers HF or MP2 references). Psi4: a Psi4 wavefunction passed as ``wfn``
+        replaces the internal Hartree-Fock run; with ``use_mp2``, MP2 runs on top of it.
         ``spin_average``: True builds the orbitals of UHF ``pyscf_object`` or ``mo_coeff`` (PySCF), or of
         a UHF Psi4 wavefunction, from the spin-averaged density; False (default) raises for UHF orbitals.
         With ``use_active``, ``frozen``, ``core``, ``active`` and ``unfreeze`` are passed
@@ -396,9 +437,20 @@ def generate_CLPO_molecule(
     >>> mol = sun.CLPO.generate_CLPO_molecule(mol)
     """
     if backend is None:
-        backend = __pick_chem_backend(mol, **kwargs)
+        backend = "nwchem" if __use_nwchem(mol, **kwargs) else "pyscf"
     if backend.lower() == "psi4":
         return generate_CLPO_molecule_psi4(
+            mol=mol,
+            atom_edges=atom_edges,
+            thres=thres,
+            silent=silent,
+            use_active=use_active,
+            return_aviso=return_aviso,
+            use_mp2=use_mp2,
+            **kwargs,
+        )
+    elif backend.lower() == "nwchem":
+        return generate_CLPO_molecule_nwchem(
             mol=mol,
             atom_edges=atom_edges,
             thres=thres,
@@ -421,8 +473,17 @@ def generate_CLPO_molecule(
         )
 
 
+def __use_nwchem(mol: QuantumChemistryBase, **kwargs) -> bool:
+    """Return whether the orbitals of ``mol`` were computed by NWChem and no PySCF ones are given instead."""
+    return getattr(mol, "molden", None) is not None and not (
+        "pyscf_object" in kwargs or "mo_coeff" in kwargs
+    )
+
+
 def __pick_chem_backend(mol: QuantumChemistryBase, **kwargs) -> str:
-    """Return "pyscf" or "psi4" from the installed backends, the molecule type or the kwargs (default "pyscf")."""
+    """Return "nwchem" for NWChem molecules, otherwise "pyscf" or "psi4" from the installed backends, the molecule type or the kwargs (default "pyscf")."""
+    if __use_nwchem(mol, **kwargs):
+        return "nwchem"
     if not HAS_PSI4 and HAS_PYSCF:
         return "pyscf"
     if not HAS_PYSCF and HAS_PSI4:

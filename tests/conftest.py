@@ -1,5 +1,8 @@
 """Pytest configuration."""
 
+import random
+
+import numpy
 import pytest
 
 
@@ -29,6 +32,13 @@ def pytest_collection_modifyitems(config, items):
             item.add_marker(skip_slow)
 
 
+@pytest.fixture(autouse=True)
+def _fixed_random_inputs():
+    """Seed the random generators before each test, so every run uses the same inputs."""
+    random.seed(0)
+    numpy.random.seed(0)
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _run_from_tests_directory():
     """Run the suite from the tests directory.
@@ -46,3 +56,13 @@ def _run_from_tests_directory():
         yield
     finally:
         os.chdir(previous)
+
+
+@pytest.fixture(params=["pyscf", "psi4", "nwchem"])
+def chemistry_backend(request):
+    """Run the test with every quantum chemistry backend that computes molecules from a geometry and a basis set."""
+    from sunrise.molecules.qubit_base import INSTALLED_QCHEMISTRY_BACKENDS
+
+    if request.param not in INSTALLED_QCHEMISTRY_BACKENDS:
+        pytest.skip(f"{request.param} not found")
+    return request.param

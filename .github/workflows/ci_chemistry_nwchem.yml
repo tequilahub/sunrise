@@ -1,0 +1,49 @@
+# This workflow will install Python dependencies, run tests and lint with a variety of Python versions
+# For more information see: https://help.github.com/actions/language-and-framework-guides/using-python-with-github-actions
+
+name: Test-NWChem
+
+on:
+  push:
+    branches: [ master, devel ]
+  pull_request:
+    branches: [ master, devel ]
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout the code
+        uses: actions/checkout@v5
+
+      - name: Set up Conda
+        uses: conda-incubator/setup-miniconda@v3
+        with:
+          miniconda-version: 'latest'
+          auto-activate: false
+          python-version: '3.12' 
+          
+      - name: Initialize Conda for the shell
+        run: |
+          which conda
+          # Initialize Conda
+          conda init bash
+          # Restart the shell to apply changes
+          bash 
+          
+      - name: Create Conda environment and install NWChem
+        run: |
+          # the mpi_ts builds of nwchem run without mpirun
+          conda create --name nwchem_env -c conda-forge --override-channels python=3.12 "nwchem=7.3.1=*mpi_ts*" -y
+          conda run -n nwchem_env which nwchem
+          lscpu | grep "Model name"
+
+      - name: Set up virtual environment and run tests
+        run: |
+
+          conda run -n nwchem_env pip install -e .
+          conda run -n nwchem_env pip install pyscf pytest
+          cp -r tests/data data
+          # only the NWChem tests, the other backends run in the other workflows
+          conda run -n nwchem_env pytest tests/test_chemistry.py tests/test_hcb_measurement.py -k nwchem

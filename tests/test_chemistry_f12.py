@@ -13,6 +13,7 @@ def test_correction_psi4_active():
     geomstring = "He 0.0 0.0 0.0"
     # This active space does not need to make sense
     mol = sun.Molecule(
+        backend="psi4",
         geometry=geomstring,
         units="angstrom",
         basis_set="cc-pvqz",
@@ -29,6 +30,7 @@ def test_correction_psi4_cabsplus():
     # Choice of CABS not sensible here
     geomstring = "He 0.0 0.0 0.0"
     mol = sun.Molecule(
+        backend="psi4",
         geometry=geomstring,
         units="angstrom",
         basis_set="cc-pvdz",

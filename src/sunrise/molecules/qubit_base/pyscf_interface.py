@@ -88,7 +88,7 @@ class PySCFMixin:
 
     def __init__(self, parameters: ParametersQC, *args, **kwargs):
         """See the class docstring."""
-        orbitals = None
+        orbitals = kwargs.pop("orbitals", None)
         if "one_body_integrals" not in kwargs:
             geometry = parameters.get_geometry(ghost="pyscf")
             pyscf_geomstring = ""
@@ -161,9 +161,12 @@ class PySCFMixin:
 
             mf.kernel()
 
-            self.irreps = pyscf.symm.label_orb_symm(
-                mol, mol.irrep_name, mol.symm_orb, mf.mo_coeff
-            ).tolist()
+            if mol.symmetry:
+                self.irreps = pyscf.symm.label_orb_symm(
+                    mol, mol.irrep_name, mol.symm_orb, mf.mo_coeff
+                ).tolist()
+            else:
+                self.irreps = ["A"] * mf.mo_coeff.shape[1]
 
             orbital_energies = mf.mo_energy
 

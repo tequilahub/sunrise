@@ -654,13 +654,13 @@ class ParametersQC:
         OpenFermion needs capitalized element names. Ghost atoms can be given with any of the
         (case insensitive) prefixes ``ghost:``, ``ghost-``, ``ghost_``, ``ghost``, ``x:``, ``x-``,
         ``x_``, ``gh(`` or ``@`` (e.g. "ghost:H", "@H", "Gh(H)"). They are always returned in one
-        format per backend: ``ghost:H`` for pyscf, ``@H`` for psi4 and ``H`` for openfermion.
+        format per backend: ``ghost:H`` for pyscf, ``@H`` for psi4, ``bqH`` for nwchem and ``H`` for openfermion.
 
         Parameters
         ----------
         string : str
             Element name, possibly with a ghost prefix.
-        ghost : str {"of", "openfermion", "pyscf", "psi4"}, optional
+        ghost : str {"of", "openfermion", "pyscf", "psi4", "nwchem"}, optional
             Backend whose ghost atom syntax is used. For openfermion only the atom name is kept.
 
         Returns
@@ -709,9 +709,11 @@ class ParametersQC:
                 return f"ghost:{atom_name}"
             elif ghost_backend == "psi4":
                 return f"@{atom_name}"
+            elif ghost_backend == "nwchem":
+                return f"bq{atom_name}"
             else:
                 raise NotImplementedError(
-                    f"ghost format '{ghost}' not implemented (yet). Supported: ['openfermion', 'pyscf', 'psi4']"
+                    f"ghost format '{ghost}' not implemented (yet). Supported: ['openfermion', 'pyscf', 'psi4', 'nwchem']"
                 )
 
         assert len(string) > 0
@@ -1472,6 +1474,7 @@ class NBodyTensor:
 
         to = self.Ordering(scheme=to)
 
+        tensor_type = type(self.elems)
         if self.ordering == to:
             return self
         elif self.ordering.is_chem():
@@ -1490,6 +1493,8 @@ class NBodyTensor:
             elif to.is_of():
                 self.elems = numpy.einsum("pqsr -> pqrs", self.elems, optimize="greedy")
 
+        # einsum returns a plain array, keep e.g. tq.QTensor
+        self.elems = self.elems.view(tensor_type)
         self.ordering = to
         return self
 
@@ -1732,7 +1737,7 @@ class IntegralManager:
     orbitals : list of OrbitalData, optional
         Orbital properties. Default is one entry per orbital with only the indices set.
     basis_convention : str, optional
-        AO ordering of the orbital coefficients: "pyscf", "psi4", "frayedends", "custom" or
+        AO ordering of the orbital coefficients: "pyscf", "psi4", "nwchem", "frayedends", "custom" or
         None (unknown).
 
     Raises
@@ -1749,7 +1754,7 @@ class IntegralManager:
     _basis_name: str = "unknown"
     _orbital_type: str = "unknown"  # e.g. "hf", "pno", "native"
     # the program whose AO ordering the rows of the orbital coefficients follow, set by the backend
-    # ("pyscf", "psi4", "frayedends"), "custom" for an own AO basis, None if unknown or without AOs
+    # ("pyscf", "psi4", "nwchem", "frayedends"), "custom" for an own AO basis, None if unknown or without AOs
     _basis_convention: str | None = None
     _orbital_coefficients: numpy.ndarray | None = None
     _active_space: ActiveSpaceData | None = None
@@ -1775,9 +1780,16 @@ class IntegralManager:
         self._constant_term = constant_term
         self._basis_name = basis_name
         self._orbital_type = orbital_type
-        if basis_convention not in ("pyscf", "psi4", "frayedends", "custom", None):
+        if basis_convention not in (
+            "pyscf",
+            "psi4",
+            "nwchem",
+            "frayedends",
+            "custom",
+            None,
+        ):
             raise TequilaException(
-                f"unknown basis_convention {basis_convention}, use pyscf, psi4, frayedends, custom or None"
+                f"unknown basis_convention {basis_convention}, use pyscf, psi4, nwchem, frayedends, custom or None"
             )
         self._basis_convention = basis_convention
 

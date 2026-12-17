@@ -788,7 +788,10 @@ class HybridBase(qc_base):
         variables : dict or tq.Variables, optional
             Values of the circuit parameters, if ``U`` is parametrized.
         spin_free : bool, optional
-            Unused, the RDMs are always spin-free (summed over spin, size ``n_orbitals``).
+            Sum over spin (RDMs in spatial orbitals) instead of spin orbitals ``2*i`` (alpha) and
+            ``2*i+1`` (beta). Default is True. In the spin orbital RDMs the alpha and beta occupation
+            of a bosonic orbital are both the occupation of its pair (1 if full, 0 if empty), and
+            the elements that break a pair are zero.
         get_rdm1, get_rdm2 : bool, optional
             Which RDMs to compute. Computing both at once is more efficient.
         ordering : str {"dirac", "phys", "chem", "openfermion"}, optional
@@ -820,6 +823,18 @@ class HybridBase(qc_base):
         # Check whether unitary circuit is not 0
         if U is None:
             raise TequilaException("Need to specify a Quantum Circuit.")
+        if not spin_free:
+            # the encoding restricts the spin orbital operators to paired bosonic orbitals
+            return super().compute_rdms(
+                U=U,
+                variables=variables,
+                spin_free=False,
+                get_rdm1=get_rdm1,
+                get_rdm2=get_rdm2,
+                ordering=ordering,
+                rdm_trafo=rdm_trafo,
+                evaluate=evaluate,
+            )
 
         def _build_1bdy_operators_mix() -> list:
             """Return the one-body operators (fermionic orbital pairs and bosonic diagonal terms) as symmetry-reduced list of QubitHamiltonians."""
@@ -1409,10 +1424,11 @@ class HybridBase(qc_base):
                         ops += [Zero()]
             return ops
 
-        def _assemble_rdm1_mix(evals) -> numpy.ndarray:
+        def _assemble_rdm1_mix(evals, rdm1=None) -> numpy.ndarray:
             """Assemble the one-particle RDM from the expectation values using the symmetries."""
             N = self.n_orbitals
-            rdm1 = numpy.zeros([N, N])
+            if rdm1 is None:
+                rdm1 = numpy.zeros([N, N])
             ctr: int = 0
             for p in range(N):
                 for q in range(p + 1):
@@ -1422,12 +1438,11 @@ class HybridBase(qc_base):
                     ctr += 1
             return rdm1
 
-        def _assemble_rdm2_mix(evals) -> numpy.ndarray:
+        def _assemble_rdm2_mix(evals, rdm2=None) -> numpy.ndarray:
             """Assemble the spin-free two-particle RDM from the expectation values using the symmetries."""
             ctr: int = 0
-            rdm2 = numpy.zeros(
-                [self.n_orbitals, self.n_orbitals, self.n_orbitals, self.n_orbitals]
-            )
+            if rdm2 is None:
+                rdm2 = numpy.zeros([self.n_orbitals] * 4)
             for p, q, r, s in product(range(self.n_orbitals), repeat=4):
                 if p * self.n_orbitals + q >= r * self.n_orbitals + s and (
                     p >= q or r >= s
@@ -1483,15 +1498,18 @@ class HybridBase(qc_base):
         else:
             len_1 = 0
         evals_1, evals_2 = evals[:len_1], evals[len_1:]
-        rdm1 = []
-        rdm2 = []
         # Build matrices using the expectation values
-        rdm1 = _assemble_rdm1_mix(evals_1) if get_rdm1 else rdm1
-        rdm2 = _assemble_rdm2_mix(evals_2) if get_rdm2 else rdm2
+        rdm1 = _assemble_rdm1_mix(evals_1, rdm1=rdm1) if get_rdm1 else rdm1
+        rdm2 = _assemble_rdm2_mix(evals_2, rdm2=rdm2) if get_rdm2 else rdm2
         if get_rdm2:
-            rdm2_ = NBodyTensor(elems=rdm2, ordering="dirac")
+            rdm2_ = NBodyTensor(elems=rdm2, ordering="dirac", verify=False)
             rdm2_.reorder(to=ordering)
             rdm2 = rdm2_.elems
+        # reset stored spin orbital RDMs, they are of the other spin-type
+        if self._rdm1 is not None and self._rdm1.shape[0] != self.n_orbitals:
+            self._rdm1 = None
+        if self._rdm2 is not None and self._rdm2.shape[0] != self.n_orbitals:
+            self._rdm2 = None
         if get_rdm1:
             if get_rdm2:
                 self._rdm2 = rdm2
