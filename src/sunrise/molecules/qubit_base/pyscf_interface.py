@@ -212,9 +212,10 @@ class PySCFMixin:
         return self.transformation.up_then_down
 
     def compute_fci(self, get_wfn=False, ci0=None, use_hcb=False, **kwargs):
-        """Compute the FCI energy with PySCF (``fci.direct_nosym``).
+        """Compute the FCI energy with PySCF (``fci.direct_spin1``).
 
-        The two-body integrals need no 8-fold symmetry, only (pq|rs) = (rs|pq).
+        Integrals with (pq|rs) != (qp|rs), e.g. of model Hamiltonians, are solved with the
+        slower ``fci.direct_nosym``, which needs only (pq|rs) = (rs|pq).
 
         Parameters
         ----------
@@ -249,11 +250,15 @@ class PySCFMixin:
         if ci0 is not None:
             ci0 = self.create_ci_vector(ci0, use_hcb=use_hcb)
 
-        # direct_nosym keeps the integrals as given, direct_spin1 would pack them to 4-fold
-        # symmetry (p<->q) and give wrong energies for e.g. pairing models with (pq|pq) only
+        # direct_spin1 packs the integrals to 4-fold symmetry and gives wrong energies if
+        # (pq|rs) != (qp|rs), e.g. for pairing models with only (pq|pq); direct_nosym is slower
+        if numpy.allclose(h2.elems, h2.elems.transpose(1, 0, 2, 3)):
+            kernel = fci.direct_spin1.kernel
+        else:
+            kernel = fci.direct_nosym.FCI().kernel
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message="direct_nosym.kernel")
-            e, fcivecs = fci.direct_nosym.FCI().kernel(
+            e, fcivecs = kernel(
                 h1,
                 h2.elems,
                 norb,
@@ -305,7 +310,7 @@ class PySCFMixin:
         return e + c
 
     def create_ci_vector(self, wfn, use_hcb=False):
-        """Reduce a full Fock space vector to the (na, nb) CI matrix used by ``fci.direct_nosym``.
+        """Reduce a full Fock space vector to the (na, nb) CI matrix used by ``fci.direct_spin1``.
 
         Only components with the correct numbers of alpha and beta electrons are kept.
 
