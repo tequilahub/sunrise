@@ -56,7 +56,7 @@ class FFS_EXPVAL:
 
     The molecule is converted to ``ffsim.MolecularData``. Circuits are converted once to ffsim
     linear operators of their generators and applied to the initial state (Hartree-Fock unless a
-    circuit defines one; if only one side defines it, the other side starts from zero, as in spex).
+    circuit defines one; each side without one starts from Hartree-Fock).
 
     Parameters
     ----------
@@ -89,9 +89,6 @@ class FFS_EXPVAL:
         molecule = braket.molecule
         operator = braket.operator
 
-        run_hf = (bra is None or bra.initial_state is None) and (
-            ket is None or ket.initial_state is None
-        )
         if isinstance(molecule, qc_base.QuantumChemistryBase):
             c, h, g = molecule.get_integrals()
             g = g.reorder("chem").elems
@@ -130,11 +127,8 @@ class FFS_EXPVAL:
             bitstring_type=ffsim.BitstringType.INT,
         )
 
-        if run_hf:
-            hf_state = ffsim.hartree_fock_state(self.molecule.norb, self.molecule.nelec)
-        else:
-            # a side without initial state stays zero, as in spex
-            hf_state = zeros(len(self._cistrings), dtype=complex128)
+        # a side without initial state starts from Hartree-Fock
+        hf_state = ffsim.hartree_fock_state(self.molecule.norb, self.molecule.nelec)
         self._init_state_bra = hf_state
         self._init_state_ket = hf_state
 

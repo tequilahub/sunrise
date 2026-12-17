@@ -419,18 +419,45 @@ class FCircuit:
         return result
 
     def __eq__(self, other) -> bool:
+        """Compare gates and initial states.
+
+        Parameters
+        ----------
+        other : FCircuit
+            Circuit to compare with.
+
+        Returns
+        -------
+        bool
+            True if the gates are equal and the initial states are equal
+            (including the global phase). A circuit without initial state equals
+            only another circuit without one: it has no molecule to know what
+            Hartree-Fock is. Dense (array) initial states are not compared,
+            which would be expensive.
+        """
         if len(self.gates) != len(other.gates):
             return False
         for i, gate in enumerate(self.gates):
             if gate != other.gates[i]:
                 return False
-        return True  # IDEA avoiding initial state comparations to avoid
-        if len(self.initial_state.to_array()) != len(other.initial_state.to_array()):
+        if self.initial_state is None or other.initial_state is None:
+            return self.initial_state is other.initial_state
+        # a shared state object (e.g. bra is ket) is equal and costs nothing
+        if self.initial_state is other.initial_state:
+            return True
+        # shortcut: dense (array) states are not compared, that costs O(2^n); compare them if that bug shows up
+        if not (
+            isinstance(self.initial_state._state, dict)
+            and isinstance(other.initial_state._state, dict)
+        ):
+            return True
+        if self.initial_state.n_qubits != other.initial_state.n_qubits:
             return False
-        if self.initial_state.numbering != other.initial_state.numbering:
-            return False
-        return isclose(
-            self.initial_state.inner(other=other.initial_state), 1.0, atol=1.0e-4
+        # tight tolerance: the overlap changes only to second order in the state difference
+        return bool(
+            self.initial_state.isclose(
+                other.initial_state, rtol=0.0, atol=1.0e-12, ignore_global_phase=False
+            )
         )
 
     def __repr__(self):

@@ -71,17 +71,13 @@ class SpexExpval:
         ket = braket.ket
         self.molecule = braket.molecule
         operator = braket.operator
-        run_hf = (bra is None or bra.initial_state is None) and (
-            ket is None or ket.initial_state is None
-        )
-
-        if run_hf:
-            occupied = [i for i in range(self.n_alpha)] + [
-                self.norb + i for i in range(self.n_beta)
-            ]
-            hf_state = {sum(1 << o for o in occupied): 1.0}
-            self._init_state_bra = hf_state
-            self._init_state_ket = hf_state
+        # a side without initial state starts from Hartree-Fock
+        occupied = [i for i in range(self.n_alpha)] + [
+            self.norb + i for i in range(self.n_beta)
+        ]
+        hf_state = {sum(1 << o for o in occupied): 1.0}
+        self._init_state_bra = hf_state
+        self._init_state_ket = hf_state
 
         if ket is not None:
             self.ket = ket

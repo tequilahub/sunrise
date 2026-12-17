@@ -107,6 +107,119 @@ def test_transition(backend):
     assert isclose(tq_ov, sn_ov, atol=1.0e-3)
 
 
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_transition_same_gates_different_states(backend):
+    geom = "H 0. 0. 0. \n H 0. 0. 1. \n H 0. 0. 2. \n H 0. 0. 3."
+    mol = sun.Molecule(
+        geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
+    ).use_native_orbitals()
+    H = mol.make_hamiltonian()
+    gates = sun.gates.UR(0, 1, "a") + sun.gates.UC(1, 2, "b")
+    bra = sun.FCircuit(gates=gates.gates, initial_state="1.0|11001100>")
+    ket = sun.FCircuit(gates=gates.gates, initial_state="1.0|01100110>")
+    assert bra == sun.FCircuit(gates=gates.gates, initial_state="1.0|11001100>")
+    assert bra == sun.FCircuit(gates=gates.gates, initial_state=bra.initial_state)
+    assert bra != ket
+    assert bra != sun.FCircuit(gates=gates.gates, initial_state="-1.0|11001100>")
+    variables = {"a": 0.3, "b": 0.7}
+    ov = sun.simulate(
+        Braket(molecule=mol, bra=bra, ket=ket, operator="I"),
+        backend=backend,
+        variables=variables,
+    )
+    assert isclose(ov, 0.0, atol=1.0e-6)
+    tq_braket = tq.BraKet(bra=bra.to_qcircuit(mol), ket=ket.to_qcircuit(mol), H=H)
+    sn_braket = Braket(molecule=mol, bra=bra, ket=ket)
+    assert isclose(
+        sun.simulate(sn_braket, backend=backend, variables=variables),
+        tq.simulate(tq_braket, variables=variables),
+        atol=1.0e-6,
+    )
+    grad = sun.simulate(sun.grad(sn_braket, "a"), backend=backend, variables=variables)
+    eps = 1.0e-4
+    fd = (
+        sun.simulate(
+            sn_braket, backend=backend, variables={**variables, "a": 0.3 + eps}
+        )
+        - sun.simulate(
+            sn_braket, backend=backend, variables={**variables, "a": 0.3 - eps}
+        )
+    ) / (2 * eps)
+    assert isclose(grad, fd, atol=1.0e-5)
+
+
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_missing_initial_state_is_hartree_fock(backend):
+    mol = sun.Molecule(
+        geometry="H 0. 0. 0. \n H 0. 0. 1. \n H 0. 0. 2. \n H 0. 0. 3.",
+        basis_set="sto-3g",
+        backend="pyscf",
+    ).use_native_orbitals()
+    hf = "1.0|11001100>"
+    x = "1.0|01100110>"
+    same = sun.gates.UR(0, 1, "a") + sun.gates.UC(1, 2, "b")
+    other = sun.gates.UR(0, 1, "a") + sun.gates.UC(2, 3, "b")
+    variables = {"a": 0.3, "b": 0.7}
+
+    def circuit(gates, state):
+        return sun.FCircuit(gates=gates.gates, initial_state=state)
+
+    for bra_state, ket_state in [
+        (None, None),
+        (None, hf),
+        (hf, None),
+        (None, x),
+        (x, None),
+    ]:
+        for ket_gates in (same, other):
+            # the braket with Hartree-Fock written explicitly, on the tequila path
+            # which does not depend on the fix, is the reference
+            for operator in ("I", "H"):
+                braket = Braket(
+                    molecule=mol,
+                    bra=circuit(same, bra_state),
+                    ket=circuit(ket_gates, ket_state),
+                    operator=operator,
+                )
+                explicit = Braket(
+                    molecule=mol,
+                    bra=circuit(same, bra_state or hf),
+                    ket=circuit(ket_gates, ket_state or hf),
+                    operator=operator,
+                )
+                assert isclose(
+                    sun.simulate(braket, backend=backend, variables=variables),
+                    sun.simulate(explicit, backend="tequila", variables=variables),
+                    atol=1.0e-6,
+                )
+                assert isclose(
+                    sun.simulate(
+                        sun.grad(braket, "a"), backend=backend, variables=variables
+                    ),
+                    sun.simulate(
+                        sun.grad(explicit, "a"), backend="tequila", variables=variables
+                    ),
+                    atol=1.0e-6,
+                )
+    # an expectation value of a lone ket without initial state
+    ket = circuit(same, None)
+    explicit = circuit(same, hf)
+    assert isclose(
+        sun.simulate(
+            Braket(molecule=mol, ket=ket), backend=backend, variables=variables
+        ),
+        sun.simulate(
+            Braket(molecule=mol, ket=explicit), backend="tequila", variables=variables
+        ),
+        atol=1.0e-6,
+    )
+    # no initial state equals no initial state and nothing else
+    assert circuit(same, None) == circuit(same, None)
+    assert circuit(same, None) != circuit(same, hf)
+    assert circuit(same, hf) != circuit(same, None)
+    assert circuit(same, hf) == circuit(same, hf)
+
+
 @pytest.mark.parametrize(
     "geom",
     [
