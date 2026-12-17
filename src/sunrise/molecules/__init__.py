@@ -57,6 +57,7 @@ def Molecule(
     ----------
     geometry : str, optional
         Molecular geometry as string, or filename of an xyz file (ending ``.xyz``).
+        Not needed if the integrals are given, e.g. for lattice or nuclear models.
     basis_set : str, optional
         Basis set name as understood by Psi4 and PySCF, e.g. ``"sto-3g"`` (minimal), ``"6-31g"``,
         ``"6-31g*"``, ``"cc-pvdz"``, ``"cc-pvtz"``, ``"aug-cc-pvdz"`` or ``"def2-svp"``. Without a
@@ -75,7 +76,9 @@ def Molecule(
         Name of the molecule. Default is deduced from the geometry (and vice versa the geometry is read from ``name.xyz``).
     *args, **kwargs
         Passed to the molecule class, e.g. ``charge``, ``frozen_core``, ``active_orbitals``, ``transformation``,
-        ``n_pno``, or the integrals for the base backend. ``units`` defaults to ``"angstrom"``.
+        ``n_pno``, or the integrals for the base backend: ``one_body_integrals``, ``two_body_integrals``
+        (with ``ordering``, e.g. ``"chem"``), ``nuclear_repulsion`` (constant term) and ``n_electrons``,
+        which is required without geometry. ``units`` defaults to ``"angstrom"``.
         For ``nature="hybrid"`` ``select`` sets the encoding of the orbitals.
         ``cholesky_tolerance`` (float) stores Cholesky vectors of the two-body integrals up to this
         tolerance instead of the N**4 tensor; ``False`` keeps the exact integrals. By default PySCF
@@ -90,7 +93,12 @@ def Molecule(
     Raises
     ------
     TequilaException
-        If the nature is unknown.
+        If the nature is unknown, or ``n_electrons`` is missing for a molecule without geometry.
+
+    Notes
+    -----
+    A molecule without geometry has no atoms: ``plot_MO``, ``MoleculeToPyscf``, frozen core and
+    other features that need them raise a ``TequilaException``.
 
     See Also
     --------
@@ -104,6 +112,7 @@ def Molecule(
     >>> import sunrise as sun
     >>> mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", backend="pyscf")
     >>> fmol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", nature="fermionic")
+    >>> hubbard = sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4, ordering="chem")
     """
     if "units" not in kwargs:
         kwargs["units"] = "angstrom"
@@ -308,6 +317,7 @@ def load_molecule(
         active_orbitals=data["active_orbitals"],
         reference_orbitals=data["reference_orbitals"],
         frozen_orbitals=[],  # the active space is given, no core is frozen on top of it
+        n_electrons=2 * len(data["reference_orbitals"]),  # needed without geometry
         point_group=data["point_group"],
         **kwargs,
     )

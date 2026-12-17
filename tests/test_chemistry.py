@@ -239,6 +239,58 @@ def test_default_backend_nwchem(nature, monkeypatch):
     assert isinstance(mol, backends["nwchem"])
 
 
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_molecule_without_geometry(nature):
+    # 4-site open Hubbard chain at half filling, given only by its integrals
+    t, U, L = 1.0, 4.0, 4
+    h = numpy.diag(numpy.full(L - 1, -t), 1) + numpy.diag(numpy.full(L - 1, -t), -1)
+    g = numpy.zeros((L,) * 4)
+    for i in range(L):
+        g[i, i, i, i] = U
+    kwargs = {
+        "one_body_integrals": h,
+        "two_body_integrals": g,
+        "nuclear_repulsion": 0.0,
+        "n_electrons": 4,
+        "ordering": "chem",
+        "nature": nature,
+    }
+    mol = sun.Molecule(**kwargs)
+    dummy = sun.Molecule(geometry="He 0 0 0", **kwargs)
+    hubbard = openfermion.fermi_hubbard(1, L, t, U, periodic=False)
+    exact = openfermion.jw_get_ground_state_at_particle_number(
+        openfermion.get_sparse_operator(hubbard), 4
+    )[0]
+    assert mol.n_electrons == 4
+    assert numpy.isclose(mol.compute_energy("fci"), exact)
+    assert numpy.isclose(dummy.compute_energy("fci"), exact)
+    if nature == "qubit":
+        H = openfermion.get_sparse_operator(mol.make_hamiltonian().to_openfermion())
+        assert numpy.isclose(
+            openfermion.jw_get_ground_state_at_particle_number(H, 4)[0], exact
+        )
+    if nature == "fermionic":
+        # the fermionic circuit energy equals the one of the qubit circuit at the same angles
+        braket = sun.Braket(molecule=mol, ket=mol.make_ansatz("UpCCGSD"))
+        variables = {k: 0.1 * (i + 1) for i, k in enumerate(braket.extract_variables())}
+        qmol = sun.Molecule(
+            **{**kwargs, "nature": "qubit"}, transformation="reordered-jordan-wigner"
+        )
+        qubit_energy = tq.ExpectationValue(
+            H=qmol.make_hamiltonian(), U=qmol.make_ansatz("UpCCGSD")
+        )
+        assert numpy.isclose(
+            sun.simulate(braket, variables=variables),
+            tq.simulate(qubit_energy, variables=variables),
+        )
+    with pytest.raises(tq.TequilaException, match="no geometry"):
+        sun.MoleculeToPyscf(mol)
+    del kwargs["n_electrons"]
+    with pytest.raises(tq.TequilaException, match="n_electrons is required"):
+        sun.Molecule(**kwargs)
+
+
 def test_interface(chemistry_backend):
     sun.Molecule(
         backend=chemistry_backend,

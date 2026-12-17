@@ -448,9 +448,10 @@ class ParametersQC:
     ----------
     basis_set : str
         Basis set name, e.g. "sto-3g", "6-31g", "cc-pvdz" or "def2-svp".
-    geometry : str
+    geometry : str, optional
         Either the path to an ``.xyz`` file or the geometry as string, one atom per line,
-        e.g. ``"H 0.0 0.0 0.0\\nH 0.0 0.0 0.75"``.
+        e.g. ``"H 0.0 0.0 0.0\\nH 0.0 0.0 0.75"``. Without ``geometry`` and ``name`` the
+        molecule has no atoms (a model given by its integrals).
     units : str, optional
         Units of the geometry, "angstrom" or "bohr". Default is angstrom.
     description : str, optional
@@ -463,11 +464,6 @@ class ParametersQC:
         Name of the molecule, used for file names.
     frozen_core : bool, optional
         Whether to freeze the core orbitals. Default is True.
-
-    Raises
-    ------
-    TequilaException
-        If neither ``name`` nor ``geometry`` is given.
 
     Examples
     --------
@@ -579,9 +575,8 @@ class ParametersQC:
 
     def __post_init__(self, *args, **kwargs):
         if self.name is None and self.geometry is None:
-            raise TequilaException(
-                "no geometry or name given to molecule\nprovide geometry=filename.xyz or geometry=`h 0.0 0.0 0.0\\n...`\nor name=whatever with file whatever.xyz being present"
-            )
+            # no atoms, e.g. a lattice model given by its integrals
+            return
         # determine units, default Angstrom
         if self.units is None:
             warnings.warn(
@@ -640,7 +635,10 @@ class ParametersQC:
         """dict : the parameters in the format of openfermion's ``MolecularData``."""
         return {
             "basis": self.basis_set,
-            "geometry": self.get_geometry(desired_units="angstrom", ghost="of"),
+            # openfermion only needs atoms for its electron count, the integrals are set separately
+            "geometry": ""
+            if self.geometry is None
+            else self.get_geometry(desired_units="angstrom", ghost="of"),
             "description": self.description,
             "charge": self.charge,
             "multiplicity": self.multiplicity,
@@ -837,7 +835,7 @@ class ParametersQC:
         Raises
         ------
         TequilaException
-            If ``geometry`` is None.
+            If there is no geometry (a molecule created from integrals only).
 
         Examples
         --------
@@ -855,6 +853,11 @@ class ParametersQC:
             )
             desired_units = "angstrom"
 
+        if self.geometry is None:
+            raise TequilaException(
+                "this molecule has no geometry (it was created from integrals), geometry-dependent features "
+                "(atoms, nuclear charges, core orbitals, plots, PySCF/Psi4 conversions) are not available"
+            )
         if self.geometry.split(".")[-1] == "xyz":
             geomstring, comment = self.read_xyz_from_file(self.geometry)
             if self.description == "":
@@ -865,15 +868,13 @@ class ParametersQC:
                 desired_units=desired_units,
                 ghost=ghost,
             )
-        elif self.geometry is not None:
+        else:
             return self.convert_to_list(
                 self.geometry,
                 initial_units=self.units,
                 desired_units=desired_units,
                 ghost=ghost,
             )
-        else:
-            raise TequilaException("Parameters.qc.geometry is None")
 
     @staticmethod
     def read_xyz_from_file(filename):

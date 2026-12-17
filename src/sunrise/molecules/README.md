@@ -16,6 +16,21 @@ Integrals come from [PySCF](https://pyscf.org/), [Psi4](https://psicode.org/), [
 
 Above 2 GB of two-body integrals, PySCF and Psi4 store Cholesky vectors instead (tolerance 1e-8); `cholesky_tolerance=False` keeps the exact ones.
 
+Any fermionic Hamiltonian can be given by its integrals instead, e.g. a Hubbard chain or a nuclear pairing model.
+No geometry is needed then, but `n_electrons` is; features that need atoms (`plot_MO`, `MoleculeToPyscf`, core orbitals, Psi4 and PySCF methods other than FCI) raise an error.
+
+```python
+import numpy
+
+h = numpy.diag([-1.0] * 3, 1) + numpy.diag([-1.0] * 3, -1)  # hopping t=1 on 4 sites
+g = numpy.zeros((4, 4, 4, 4))
+for i in range(4):
+    g[i, i, i, i] = 4.0  # on-site U=4, (pq|rs) ordering
+mol = sun.Molecule(
+    one_body_integrals=h, two_body_integrals=g, n_electrons=4, ordering="chem"
+)
+```
+
 Useful methods: `make_ansatz("SPA", edges=...)`, `make_hamiltonian()`, `compute_energy("fci")`, `use_native_orbitals()`, `use_CLPO_orbitals_and_edges()`, `save()`.
 
 ```python

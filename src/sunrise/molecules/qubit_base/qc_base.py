@@ -94,7 +94,7 @@ class QuantumChemistryBase:
         ``one_body_integrals``, ``two_body_integrals`` and optionally
         ``nuclear_repulsion`` are required. Keys starting with ``transformation__``
         are passed to the encoding.
-        Also ``n_electrons`` (overrides the number from ``parameters``), ``point_group`` and
+        Also ``n_electrons`` (overrides the number from ``parameters``, required without geometry), ``point_group`` and
         ``integral_manager`` (an existing integral manager to reuse).
     """
 
@@ -113,9 +113,16 @@ class QuantumChemistryBase:
         """See the class docstring."""
 
         self.parameters = parameters
-        n_electrons = parameters.total_n_electrons
         if "n_electrons" in kwargs:
             n_electrons = kwargs["n_electrons"]
+        elif parameters.geometry is not None:
+            n_electrons = parameters.total_n_electrons
+        elif "integral_manager" in kwargs:
+            n_electrons = 2 * len(kwargs["integral_manager"].reference_orbitals)
+        else:
+            raise TequilaException(
+                "n_electrons is required for a molecule without geometry, e.g. sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4)"
+            )
 
         if reference_orbitals is None:
             reference_orbitals = [i for i in range(n_electrons // 2)]
@@ -131,7 +138,9 @@ class QuantumChemistryBase:
         # determine frozen core automatically if set
         # only if molecule is computed from scratch and not passed down from above
         overriding_freeze_instruction = (
-            overriding_freeze_instruction or n_electrons != parameters.total_n_electrons
+            overriding_freeze_instruction
+            or parameters.geometry is None
+            or n_electrons != parameters.total_n_electrons
         )
         overriding_freeze_instruction = (
             overriding_freeze_instruction or frozen_orbitals is not None
@@ -206,6 +215,11 @@ class QuantumChemistryBase:
             transformation = molecule.transformation
         parameters = molecule.parameters
         parameters.frozen_core = False
+        if parameters.geometry is None:
+            # without atoms the electron count comes from the reference orbitals
+            kwargs.setdefault(
+                "n_electrons", 2 * len(molecule.integral_manager.reference_orbitals)
+            )
         return cls(
             *args,
             nuclear_repulsion=c,
@@ -264,7 +278,7 @@ class QuantumChemistryBase:
             )
 
         parameters = asdict(self.parameters)
-        if parameters["geometry"].split(".")[-1] == "xyz":
+        if (parameters["geometry"] or "").split(".")[-1] == "xyz":
             # keep the coordinates instead of the file name, the file is not around where the molecule is loaded
             parameters["geometry"], comment = self.parameters.read_xyz_from_file(
                 parameters["geometry"]
@@ -919,9 +933,10 @@ class QuantumChemistryBase:
         see ``CholeskyTensor``; a ``CholeskyTensor`` given as ``two_body_integrals`` is kept as it is.
         """
 
-        n_electrons = self.parameters.total_n_electrons
-        if "n_electrons" in kwargs:
-            n_electrons = kwargs["n_electrons"]
+        # no default in get: total_n_electrons needs atoms, which integral-only molecules lack
+        n_electrons = kwargs.get("n_electrons")
+        if n_electrons is None:
+            n_electrons = self.parameters.total_n_electrons
 
         assert "one_body_integrals" in kwargs
         assert "two_body_integrals" in kwargs
