@@ -212,7 +212,9 @@ class PySCFMixin:
         return self.transformation.up_then_down
 
     def compute_fci(self, get_wfn=False, ci0=None, use_hcb=False, **kwargs):
-        """Compute the FCI energy with PySCF (``fci.direct_spin1``).
+        """Compute the FCI energy with PySCF (``fci.direct_nosym``).
+
+        The two-body integrals need no 8-fold symmetry, only (pq|rs) = (rs|pq).
 
         Parameters
         ----------
@@ -247,9 +249,20 @@ class PySCFMixin:
         if ci0 is not None:
             ci0 = self.create_ci_vector(ci0, use_hcb=use_hcb)
 
-        e, fcivecs = fci.direct_spin1.kernel(
-            h1, h2.elems, norb, nelec, max_cycle=2000, max_space=100, ci0=ci0, **kwargs
-        )
+        # direct_nosym keeps the integrals as given, direct_spin1 would pack them to 4-fold
+        # symmetry (p<->q) and give wrong energies for e.g. pairing models with (pq|pq) only
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="direct_nosym.kernel")
+            e, fcivecs = fci.direct_nosym.FCI().kernel(
+                h1,
+                h2.elems,
+                norb,
+                nelec,
+                max_cycle=2000,
+                max_space=100,
+                ci0=ci0,
+                **kwargs,
+            )
 
         if get_wfn:
             if not ("nroots" in kwargs and kwargs["nroots"] > 1):
@@ -257,9 +270,11 @@ class PySCFMixin:
                 e = [e]
             wfns = []
             energies = [x + c for x in e]
+            alpha_strs = fci.cistring.make_strings(range(norb), nelec // 2)
             for fcivec in fcivecs:
+                # direct_nosym returns flat CI vectors
+                fcivec = fcivec.reshape(len(alpha_strs), len(alpha_strs))
                 if use_hcb:
-                    alpha_strs = fci.cistring.make_strings(range(norb), nelec // 2)
                     # sparse: a dense 2**n array runs out of memory for larger active spaces
                     wfn = QubitWaveFunction(norb, numbering=BitNumbering.LSB)
                     for i, alpha_str in enumerate(alpha_strs):
@@ -267,7 +282,6 @@ class PySCFMixin:
                         merged_str = int(alpha_str_b, 2)
                         wfn[merged_str] = fcivec[i, i]
                 else:
-                    alpha_strs = fci.cistring.make_strings(range(norb), nelec // 2)
                     beta_strs = alpha_strs.copy()
                     wfn = QubitWaveFunction(2 * norb, numbering=BitNumbering.LSB)
                     for i, alpha_str in enumerate(alpha_strs):
@@ -291,7 +305,7 @@ class PySCFMixin:
         return e + c
 
     def create_ci_vector(self, wfn, use_hcb=False):
-        """Reduce a full Fock space vector to the (na, nb) CI matrix used by ``fci.direct_spin1``.
+        """Reduce a full Fock space vector to the (na, nb) CI matrix used by ``fci.direct_nosym``.
 
         Only components with the correct numbers of alpha and beta electrons are kept.
 
