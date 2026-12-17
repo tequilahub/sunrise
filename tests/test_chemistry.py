@@ -291,6 +291,44 @@ def test_molecule_without_geometry(nature):
         sun.Molecule(**kwargs)
 
 
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_molecule_geometry_and_integrals(nature):
+    geometry = "Li 0 0 0\nH 0 0 1.6"
+    ref = sun.Molecule(geometry=geometry, basis_set="sto-3g", frozen_core=False)
+    c, h, g = ref.get_integrals()
+    # the atoms do not freeze a core in given integrals
+    mol = sun.Molecule(
+        geometry=geometry,
+        basis_set="sto-3g",
+        one_body_integrals=h,
+        two_body_integrals=g,
+        nuclear_repulsion=c,
+        nature=nature,
+    )
+    assert mol.n_electrons == 4
+    assert mol.n_orbitals == 6
+    assert numpy.isclose(mol.compute_energy("fci"), ref.compute_energy("fci"))
+    # more orbitals than the basis of the geometry
+    with pytest.raises(tq.TequilaException, match="do not match"):
+        sun.Molecule(
+            geometry="H 0 0 0\nH 0 0 0.7",
+            basis_set="sto-3g",
+            one_body_integrals=h,
+            two_body_integrals=g,
+            nature=nature,
+        )
+    # more electrons from the atoms than fit into the orbitals
+    with pytest.raises(tq.TequilaException, match="do not fit"):
+        sun.Molecule(
+            geometry="Ne 0 0 0",
+            one_body_integrals=h[:2, :2],
+            two_body_integrals=g.elems[:2, :2, :2, :2],
+            ordering=g.ordering,
+            nature=nature,
+        )
+
+
 def test_interface(chemistry_backend):
     sun.Molecule(
         backend=chemistry_backend,

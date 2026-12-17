@@ -93,12 +93,16 @@ def Molecule(
     Raises
     ------
     TequilaException
-        If the nature is unknown, or ``n_electrons`` is missing for a molecule without geometry.
+        If the nature is unknown, ``n_electrons`` is missing for a molecule without geometry, the
+        electrons do not fit into the orbitals of the integrals, or the integrals have more orbitals
+        than the geometry has basis functions in ``basis_set``.
 
     Notes
     -----
-    A molecule without geometry has no atoms: ``plot_MO``, ``MoleculeToPyscf``, frozen core and
-    other features that need them raise a ``TequilaException``.
+    A molecule without geometry has no atoms: ``plot_MO``, ``MoleculeToPyscf`` and other
+    features that need them raise a ``TequilaException``. Given integrals keep all their orbitals,
+    ``frozen_core`` defaults to False for them. With a geometry as well, the atoms give the number
+    of electrons unless ``n_electrons`` is given.
 
     See Also
     --------
@@ -116,6 +120,42 @@ def Molecule(
     """
     if "units" not in kwargs:
         kwargs["units"] = "angstrom"
+    if "one_body_integrals" in kwargs:
+        # the atoms must not decide the active space of the given integrals
+        kwargs.setdefault("frozen_core", False)
+        n_orbitals = len(kwargs["one_body_integrals"])
+        n_electrons = kwargs.get("n_electrons")
+        if geometry is not None:
+            parameters = ParametersQC(
+                geometry=geometry, units=kwargs["units"], charge=kwargs.get("charge", 0)
+            )
+            if n_electrons is None:
+                n_electrons = parameters.total_n_electrons
+            if basis_set is not None:
+                try:
+                    n_basis = pyscf.gto.M(
+                        atom=parameters.get_geometry(ghost="pyscf"),
+                        basis=basis_set,
+                        charge=parameters.charge,
+                        spin=parameters.total_n_electrons % 2,
+                        verbose=0,
+                    ).nao
+                except Exception:  # noqa: BLE001
+                    n_basis = n_orbitals  # basis unknown to PySCF, nothing to compare
+                if n_orbitals > n_basis:
+                    raise TequilaException(
+                        f"the integrals have {n_orbitals} orbitals, but the geometry has only {n_basis} "
+                        f"basis functions in {basis_set}: integrals and geometry do not match"
+                    )
+        if n_electrons is not None and n_electrons > 2 * n_orbitals:
+            raise TequilaException(
+                f"{n_electrons} electrons do not fit into the {n_orbitals} orbitals of the integrals"
+                + (
+                    ", the geometry does not match the integrals"
+                    if "n_electrons" not in kwargs
+                    else ""
+                )
+            )
     if nature.lower() in ("qubit", "q", "tequila", "t"):
         return QubitMolecule(
             *args,

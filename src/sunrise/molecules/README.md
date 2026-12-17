@@ -18,6 +18,8 @@ Above 2 GB of two-body integrals, PySCF and Psi4 store Cholesky vectors instead 
 
 Any fermionic Hamiltonian can be given by its integrals instead, e.g. a Hubbard chain or a nuclear pairing model.
 No geometry is needed then, but `n_electrons` is; features that need atoms (`plot_MO`, `MoleculeToPyscf`, core orbitals, Psi4 and PySCF methods other than FCI) raise an error.
+Given integrals keep all their orbitals: no core is frozen automatically (freeze orbitals with `frozen_orbitals=[...]`, or pass `frozen_core=True` together with a geometry).
+With a geometry as well, the atoms set the number of electrons unless `n_electrons` is given. An error is raised if the electrons do not fit into the orbitals of the integrals, or if the integrals have more orbitals than the geometry has basis functions in `basis_set`.
 
 ```python
 import numpy
