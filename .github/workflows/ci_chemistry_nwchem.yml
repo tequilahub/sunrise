@@ -12,6 +12,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # UCX fails to create a worker on some runners (AMD EPYC 9V45) and NWChem then segfaults; use the ob1 PML instead
+      OMPI_MCA_pml: ob1
 
     steps:
       - name: Checkout the code
