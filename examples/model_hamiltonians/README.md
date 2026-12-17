@@ -5,7 +5,9 @@ given as one- and two-body integrals, can be used with every nature, ansatz and 
 a geometry or basis set:
 
 ```python
-mol = sun.Molecule(one_body_integrals=h, two_body_integrals=g, ordering="chem", n_electrons=N)
+mol = sun.Molecule(
+    one_body_integrals=h, two_body_integrals=g, ordering="chem", n_electrons=N
+)
 ```
 
 The two scripts demonstrate this interface on two textbook models; they are not benchmarks of
