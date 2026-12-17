@@ -42,6 +42,7 @@ from .chemistry_tools import (
     to_json_data,
 )
 from .encodings import EncodingBase, known_encodings
+from .pyscf_order import orbital_coefficients_for_pyscf
 
 try:
     # if you are experiencing import errors you need to update openfermion
@@ -1414,7 +1415,7 @@ class QuantumChemistryBase:
     ):
         """Return the molecule in Maximally Entangled Atomic Orbitals (MEAO).
 
-        The orbitals come from the original MEAO code (installed separately, see the README),
+        The orbitals come from the original MEAO code (installed separately, see the README of ``orbital_transformations``),
         through ``sunrise.orbital_transformations.MEAO.generate_MEAO_molecule``.
 
         Parameters
@@ -1628,7 +1629,7 @@ class QuantumChemistryBase:
         n_ao = pyscf_mol.nao_nr()
 
         # the matrices are written in the orbitals the states are written in, signs included
-        C_mo = numpy.asarray(self.integral_manager.orbital_coefficients)[
+        C_mo = orbital_coefficients_for_pyscf(self, pyscf_mol)[
             :, [orbital.idx_total for orbital in self.orbitals]
         ]
 
@@ -1758,9 +1759,9 @@ class QuantumChemistryBase:
             charge=self.parameters.charge,
             verbose=0,
         )
-        orbital_coefficients = numpy.asarray(
-            self.integral_manager.orbital_coefficients
-        )[:, [orbital.idx_total for orbital in self.orbitals]]
+        orbital_coefficients = orbital_coefficients_for_pyscf(self, pyscf_mol)[
+            :, [orbital.idx_total for orbital in self.orbitals]
+        ]
 
         labels = pyscf.symm.label_orb_symm(
             pyscf_mol, pyscf_mol.irrep_name, pyscf_mol.symm_orb, orbital_coefficients
@@ -3339,10 +3340,18 @@ class QuantumChemistryBase:
                 return molx.compute_energy(method=method, **kwargs)
 
     def compute_fci(self, *args, **kwargs):
-        """Raise NotImplementedError, FCI is only implemented in the PySCF backend."""
-        raise NotImplementedError(
-            "compute_fci only implemented for the 'pyscf' backend"
-        )
+        """Compute the FCI energy, and the wavefunction with ``get_wfn=True``, with PySCF from the integrals of the molecule.
+
+        See ``PySCFMixin.compute_fci`` for the arguments and returns.
+        """
+        from sunrise.molecules import NATURE_BACKENDS
+
+        # fermionic molecules have no transformation, their wavefunctions are ordered differently
+        nature = "fermionic" if self.transformation is None else "qubit"
+        if "pyscf" not in NATURE_BACKENDS[nature]:
+            raise TequilaException("PySCF needs to be installed to compute FCI")
+        molx = NATURE_BACKENDS[nature]["pyscf"].from_tequila(self)
+        return molx.compute_fci(*args, **kwargs)
 
     def compute_fock_matrix(self):
         """Return the closed-shell Fock matrix in the current orbital basis."""

@@ -25,7 +25,7 @@ __all__ = [
     "show_supported_modules",
 ]
 
-SUPPORTED_QCHEMISTRY_BACKENDS = ["base", "psi4", "madness", "pyscf"]
+SUPPORTED_QCHEMISTRY_BACKENDS = ["base", "psi4", "madness", "pyscf", "nwchem"]
 INSTALLED_QCHEMISTRY_BACKENDS = {
     "base": QuantumChemistryBase,
     "madness": QuantumChemistryMadness,
@@ -42,6 +42,15 @@ try:
     from .pyscf_interface import QuantumChemistryPySCF
 
     INSTALLED_QCHEMISTRY_BACKENDS["pyscf"] = QuantumChemistryPySCF
+except ImportError:
+    pass
+
+try:
+    from .nwchem_interface import QuantumChemistryNWChem
+
+    # a program, not a python package: only installed if the executable is found
+    if QuantumChemistryNWChem.find_executable() is not None:
+        INSTALLED_QCHEMISTRY_BACKENDS["nwchem"] = QuantumChemistryNWChem
 except ImportError:
     pass
 
@@ -87,8 +96,10 @@ def Molecule(
         Fermion-to-qubit encoding, e.g. "jordan-wigner", "bravyi-kitaev" or "bravyi-kitaev-tree".
     orbital_type : str, optional
         Orbitals to use: "hf" (default) or "native" with a basis set, "pno" with MADNESS.
-    backend : str {"base", "psi4", "pyscf", "madness"}, optional
+    backend : str {"base", "psi4", "pyscf", "nwchem", "madness"}, optional
         Quantum chemistry backend. "base" needs ``one_body_integrals`` and ``two_body_integrals``.
+        "nwchem" needs the ``nwchem`` executable. Default with a basis set is "pyscf" ("psi4" if ``guess_wfn``
+        is given), or the installed one.
     guess_wfn : psi4.core.Wavefunction or str, optional
         Psi4 wavefunction (or the file it is stored in) to start the SCF cycle from. Only for Psi4.
     name : str, optional
@@ -178,10 +189,15 @@ def Molecule(
             if orbital_type is None:
                 orbital_type = "hf"
 
-            if "psi4" in INSTALLED_QCHEMISTRY_BACKENDS:
+            # guess_wfn only works for psi4
+            if "psi4" in INSTALLED_QCHEMISTRY_BACKENDS and (
+                guess_wfn is not None or "pyscf" not in INSTALLED_QCHEMISTRY_BACKENDS
+            ):
                 backend = "psi4"
             elif "pyscf" in INSTALLED_QCHEMISTRY_BACKENDS:
                 backend = "pyscf"
+            elif "nwchem" in INSTALLED_QCHEMISTRY_BACKENDS:
+                backend = "nwchem"
             else:
                 raise ImportError(
                     "No quantum chemistry backends installed on your system"
@@ -201,7 +217,10 @@ def Molecule(
         raise ValueError(str(backend) + " is not (yet) supported by sunrise")
 
     if backend not in INSTALLED_QCHEMISTRY_BACKENDS:
-        raise ImportError(str(backend) + " was not found on your system")
+        raise ImportError(
+            str(backend)
+            + " was not found on your system, see the README of sunrise.molecules"
+        )
 
     if guess_wfn is not None and backend != "psi4":
         raise ValueError("guess_wfn only works for psi4")

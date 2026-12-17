@@ -56,3 +56,13 @@ def _run_from_tests_directory():
         yield
     finally:
         os.chdir(previous)
+
+
+@pytest.fixture(params=["pyscf", "psi4", "nwchem"])
+def chemistry_backend(request):
+    """Run the test with every quantum chemistry backend that computes molecules from a geometry and a basis set."""
+    from sunrise.molecules.qubit_base import INSTALLED_QCHEMISTRY_BACKENDS
+
+    if request.param not in INSTALLED_QCHEMISTRY_BACKENDS:
+        pytest.skip(f"{request.param} not found")
+    return request.param

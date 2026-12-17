@@ -12,7 +12,7 @@ Entry point of sunrise. `sun.Molecule(...)` returns a molecule holding the integ
 
 *A hybrid circuit drawn with [`sunrise.graphical`](../graphical): red wires (0, 3) are bosonic (paired) orbitals, black wires (1, 2) are fermionic.*
 
-Integrals come from [PySCF](https://pyscf.org/), [Psi4](https://psicode.org/) or [MADNESS](https://github.com/m-a-d-n-e-s-s/madness) (PNO-based basis-set-free orbitals, [Kottmann et al., JPCL 2021](https://doi.org/10.1021/acs.jpclett.0c03410)).
+Integrals come from [PySCF](https://pyscf.org/), [Psi4](https://psicode.org/), [NWChem](https://nwchemgit.github.io/) or [MADNESS](https://github.com/m-a-d-n-e-s-s/madness) (PNO-based basis-set-free orbitals, [Kottmann et al., JPCL 2021](https://doi.org/10.1021/acs.jpclett.0c03410)).
 
 Above 2 GB of two-body integrals, PySCF and Psi4 store Cholesky vectors instead (tolerance 1e-8); `cholesky_tolerance=False` keeps the exact ones.
 
@@ -36,4 +36,19 @@ Its circuits can be built gate by gate with `mol.UR`, `mol.UC` and `mol.make_exc
 
 Converters: `MoleculeFromPyscf`, `MoleculeToPyscf`, `MoleculeFromOpenFermion`, `MoleculeFromSunrise`.
 
-**See also:** [hybrid example](../../../examples/hybrid_molecule/README_example.py) · [tests](../../../tests/test_chemistry.py), [hybrid tests](../../../tests/test_hybrid_molecule.py)
+## NWChem
+
+[NWChem](https://nwchemgit.github.io/) is a program, not a Python package, and is not installed with sunrise. Install it from conda-forge into the environment of sunrise and it is found automatically (the `mpi_ts` builds run without `mpirun`); any other installation is found if `nwchem` is in the `PATH`:
+```bash
+conda install -c conda-forge "nwchem=*=*mpi_ts*"
+```
+
+Choose it with `backend="nwchem"`:
+```python
+mol = sun.Molecule(geometry="Li 0 0 0\nH 0 0 1.6", basis_set="sto-3g", backend="nwchem")
+print(mol.compute_energy("ccsd(t)"))
+```
+
+`compute_energy` gives its MP2 to MP4, CISD, CISDT, CCSD, CCSD(T) and CCSDT energies; FCI is computed from the NWChem integrals, as NWChem has no module for it (only workarounds for few orbitals, e.g. through MCSCF). The exact integrals are always computed, Cholesky vectors are stored only with `cholesky_tolerance`.
+
+**See also:** [hybrid example](../../../examples/hybrid_molecule/README_example.py) · [backends example](../../../examples/chemistry_backends/compare_backends.py) · [tests](../../../tests/test_chemistry.py), [hybrid tests](../../../tests/test_hybrid_molecule.py)
