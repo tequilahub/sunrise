@@ -2127,7 +2127,13 @@ def test_hao_molecule_edges(chemistry_backend):
     c, c_ref = (m.integral_manager.orbital_coefficients for m in (hao, ref))
     # (psi4 molecules get another AO order than mol)
     overlap = abs(c.T @ hao.integral_manager.overlap_integrals @ c_ref)
-    assert numpy.allclose(overlap.max(axis=1), 1.0, atol=1.0e-4)
+    # the two equivalent hybrids can also come out rotated into each other: orbitals that match
+    # no single orbital of the other set must span the same space as the unmatched ones there
+    mixed, mixed_ref = (overlap.max(axis=a) < 1.0 - 1.0e-4 for a in (1, 0))
+    assert mixed.sum() == mixed_ref.sum() <= 2
+    assert numpy.allclose(
+        (overlap[numpy.ix_(mixed, mixed_ref)] ** 2).sum(axis=1), 1.0, atol=1.0e-4
+    )
     _, edges = mol.use_HAO_orbitals_and_edges()
     assert edges == [(0, 2), (1, 3)]
 
