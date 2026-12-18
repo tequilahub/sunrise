@@ -449,9 +449,10 @@ class ParametersQC:
     basis_set : str
         Basis set name, e.g. "sto-3g", "6-31g", "cc-pvdz" or "def2-svp".
     geometry : str, optional
-        Either the path to an ``.xyz`` file or the geometry as string, one atom per line,
+        Either the path to an ``.xyz`` or ``.zmat`` file or the geometry as string, one atom per line,
         e.g. ``"H 0.0 0.0 0.0\\nH 0.0 0.0 0.75"``. A Z-matrix is accepted as well, e.g.
-        ``"O\\nH 1 0.96\\nH 1 0.96 2 104.5"`` (lengths in ``units``, angles in degrees).
+        ``"O\\nH 1 0.96\\nH 1 0.96 2 104.5"`` (lengths in ``units``, angles in degrees), also
+        from a ``.zmat`` file holding only these rows.
         Without ``geometry`` and ``name`` the molecule has no atoms (a model given by its
         integrals).
     units : str, optional
@@ -600,8 +601,8 @@ class ParametersQC:
                 self.units = "angstrom"
         # auto naming
         if self.name is None:
-            if ".xyz" in self.geometry:
-                self.name = self.geometry.split(".xyz")[0]
+            if ".xyz" in self.geometry or ".zmat" in self.geometry:
+                self.name = self.geometry.rsplit(".", 1)[0]
                 if self.description is None:
                     _coord, description = self.read_xyz_from_file()
                     self.description = description
@@ -622,7 +623,9 @@ class ParametersQC:
         if self.geometry is None:
             self.geometry = self.name + ".xyz"
 
-        if ".xyz" in self.geometry and not os.path.isfile(self.geometry):
+        if (".xyz" in self.geometry or ".zmat" in self.geometry) and not os.path.isfile(
+            self.geometry
+        ):
             raise TequilaException(
                 f"could not find file for molecular coordinates {self.geometry}"
             )
@@ -750,7 +753,7 @@ class ParametersQC:
         c_bohrtoang = physical_constants["Bohr radius"][0] * 10**10
         result = []
         # Remove blank lines
-        lines = [l for l in geometry.split("\n") if l]
+        lines = [l for l in geometry.split("\n") if l.strip()]
 
         # a Z-matrix has 1, 3, 5 and then 7 words per row, an xyz line has 4
         rows = [l.split() for l in lines]
@@ -833,8 +836,9 @@ class ParametersQC:
     def get_geometry(self, desired_units="angstrom", ghost="of"):
         """Return the geometry as list of atoms with coordinates.
 
-        The geometry is read from the file if ``geometry`` is the name of an ``.xyz`` file,
-        otherwise it is parsed from the string.
+        The geometry is read from the file if ``geometry`` is the name of an ``.xyz`` or
+        ``.zmat`` file, otherwise it is parsed from the string. A Z-matrix is converted to
+        Cartesian coordinates.
 
         Parameters
         ----------
@@ -875,23 +879,20 @@ class ParametersQC:
                 "this molecule has no geometry (it was created from integrals), geometry-dependent features "
                 "(atoms, nuclear charges, core orbitals, plots, PySCF/Psi4 conversions) are not available"
             )
+        geomstring = self.geometry
         if self.geometry.split(".")[-1] == "xyz":
             geomstring, comment = self.read_xyz_from_file(self.geometry)
             if self.description == "":
                 self.description = comment
-            return self.convert_to_list(
-                geomstring,
-                initial_units=self.units,
-                desired_units=desired_units,
-                ghost=ghost,
-            )
-        else:
-            return self.convert_to_list(
-                self.geometry,
-                initial_units=self.units,
-                desired_units=desired_units,
-                ghost=ghost,
-            )
+        elif self.geometry.split(".")[-1] == "zmat":
+            with open(self.geometry, "r") as file:
+                geomstring = file.read()
+        return self.convert_to_list(
+            geomstring,
+            initial_units=self.units,
+            desired_units=desired_units,
+            ghost=ghost,
+        )
 
     @staticmethod
     def read_xyz_from_file(filename):
@@ -935,6 +936,68 @@ class ParametersQC:
         for at in geom:
             f += f"{at[0]} {at[1][0]} {at[1][1]} {at[1][2]}\n"
         return f
+
+    def get_zmatrix(self, desired_units="angstrom", ghost="of") -> str:
+        """Return the geometry as a Z-matrix.
+
+        Each atom is bonded to the nearest atom before it; the angle and the dihedral refer
+        to the next nearest ones, skipping a dihedral reference in line with the other two.
+
+        Parameters
+        ----------
+        desired_units : str, optional
+            Units of the bond lengths, "angstrom" (default) or "bohr".
+        ghost : str, optional
+            Ghost atom format, see ``format_element_name``. Default is "of".
+
+        Returns
+        -------
+        str
+            One atom per line, e.g. ``"O\\nH 1 0.96\\nH 1 0.96 2 104.5"``; angles in degrees.
+
+        See Also
+        --------
+        get_xyz : The geometry in Cartesian coordinates.
+
+        Examples
+        --------
+        >>> mol = sun.Molecule(geometry="O 0 0 0\\nH 0 0 0.96\\nH 0.93 0 -0.24", basis_set="sto-3g")
+        >>> mol.parameters.get_zmatrix()
+        """
+        geometry = self.get_geometry(desired_units=desired_units, ghost=ghost)
+        r = numpy.array([c for _, c in geometry], dtype=float)
+
+        def angle(i, j, k):
+            u, v = r[i] - r[j], r[k] - r[j]
+            cos = u @ v / numpy.linalg.norm(u) / numpy.linalg.norm(v)
+            return numpy.degrees(numpy.arccos(numpy.clip(cos, -1.0, 1.0)))
+
+        rows = []
+        for i, (name, _) in enumerate(geometry):
+            earlier = sorted(range(i), key=lambda j: numpy.linalg.norm(r[i] - r[j]))
+            row = [name]
+            if i > 0:
+                a = earlier[0]
+                row += [a + 1, numpy.linalg.norm(r[i] - r[a])]
+            if i > 1:
+                b = earlier[1]
+                row += [b + 1, angle(i, a, b)]
+            if i > 2:
+                # with a, b and c in line the dihedral is undefined
+                c = next(
+                    (c for c in earlier[2:] if 1e-3 < angle(a, b, c) < 180 - 1e-3),
+                    earlier[2],
+                )
+                # dihedral of i-a-b-c, the sign convention of pyscf's from_zmatrix
+                axis = (r[b] - r[a]) / numpy.linalg.norm(r[b] - r[a])
+                v = r[i] - r[a] - (r[i] - r[a]) @ axis * axis
+                w = r[c] - r[b] - (r[c] - r[b]) @ axis * axis
+                dihedral = numpy.degrees(numpy.arctan2(numpy.cross(axis, v) @ w, v @ w))
+                row += [c + 1, dihedral]
+            rows.append(
+                " ".join(f"{x:.10g}" if isinstance(x, float) else str(x) for x in row)
+            )
+        return "\n".join(rows)
 
 
 @dataclass

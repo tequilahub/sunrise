@@ -87,7 +87,8 @@ def Molecule(
     Parameters
     ----------
     geometry : str, optional
-        Geometry as string (xyz lines or a Z-matrix), or file name of an xyz file (with ``.xyz`` ending).
+        Geometry as string (xyz lines or a Z-matrix), or file name of an ``.xyz`` file or of a
+        ``.zmat`` file holding only the Z-matrix rows.
     basis_set : str, optional
         Basis set name as understood by Psi4 and PySCF, e.g. "sto-3g" (minimal), "6-31g",
         "6-31g*", "cc-pvdz", "cc-pvtz", "aug-cc-pvdz" or "def2-svp". None (or "madness", "mra",

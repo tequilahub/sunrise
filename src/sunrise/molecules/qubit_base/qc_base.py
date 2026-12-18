@@ -285,6 +285,9 @@ class QuantumChemistryBase:
             )
             if not parameters["description"]:
                 parameters["description"] = comment
+        elif (parameters["geometry"] or "").split(".")[-1] == "zmat":
+            with open(parameters["geometry"], "r") as file:
+                parameters["geometry"] = file.read()
 
         transformation = None
         if isinstance(self.transformation, EncodingBase):
@@ -1184,6 +1187,16 @@ class QuantumChemistryBase:
         for at in geom:
             f += f"{at[0]} {at[1][0]} {at[1][1]} {at[1][2]}\n"
         return f
+
+    def get_zmatrix(self) -> str:
+        """Return the geometry as a Z-matrix, lengths in angstrom and angles in degrees.
+
+        See Also
+        --------
+        get_xyz : The geometry in Cartesian coordinates, also of a molecule given as Z-matrix.
+        ParametersQC.get_zmatrix : How the reference atoms are chosen.
+        """
+        return self.parameters.get_zmatrix()
 
     def get_spa_edges(self, use_active: bool = True, **kwargs):
         """Return the SPA edges determined by the pure Python JANPA CLPO algorithm.
