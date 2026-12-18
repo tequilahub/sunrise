@@ -222,6 +222,7 @@ class QuantumChemistryBase:
             basis_convention=getattr(
                 molecule.integral_manager, "_basis_convention", None
             ),
+            cartesian=getattr(molecule.integral_manager, "_cartesian", None),
             parameters=parameters,
             reference_orbitals=molecule.integral_manager.active_space.reference_orbitals,
             **kwargs,
@@ -316,6 +317,7 @@ class QuantumChemistryBase:
             "basis_name": manager._basis_name,
             "orbital_type": manager._orbital_type,
             "basis_convention": manager._basis_convention,
+            "cartesian": manager._cartesian,
             "active_orbitals": manager.active_space.active_orbitals,
             "reference_orbitals": manager.active_space.reference_orbitals,
             "orbitals": [asdict(o) for o in manager.orbitals],
@@ -1468,9 +1470,16 @@ class QuantumChemistryBase:
         )
 
         if inplace:
-            self.integral_manager.orbital_coefficients = (
-                meao_mol.integral_manager.orbital_coefficients.copy()
-            )
+            s = self.integral_manager.overlap_integrals
+            if s.shape == meao_mol.integral_manager.overlap_integrals.shape and numpy.allclose(
+                s, meao_mol.integral_manager.overlap_integrals
+            ):
+                self.integral_manager.orbital_coefficients = (
+                    meao_mol.integral_manager.orbital_coefficients.copy()
+                )
+            else:
+                # other AOs (e.g. psi4): the MEAOs are on the pyscf AOs, so the whole integral manager of the new molecule
+                self.integral_manager = meao_mol.integral_manager
             try:
                 # hybrid molecules also take the encoding of the new molecule
                 self.transformation = meao_mol.transformation
@@ -1637,6 +1646,7 @@ class QuantumChemistryBase:
             unit="angstrom",
             basis=self.parameters.basis_set,
             charge=self.parameters.charge,
+            cart=bool(self.integral_manager._cartesian),
             verbose=0,
         )
         S_ao = pyscf_mol.intor("int1e_ovlp")
@@ -1774,6 +1784,7 @@ class QuantumChemistryBase:
             symmetry=True,
             symmetry_subgroup=self.abelian_point_group.schoenflies_label,
             charge=self.parameters.charge,
+            cart=bool(self.integral_manager._cartesian),
             verbose=0,
         )
         orbital_coefficients = orbital_coefficients_for_pyscf(self, pyscf_mol)[

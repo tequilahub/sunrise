@@ -1739,6 +1739,9 @@ class IntegralManager:
     basis_convention : str, optional
         AO ordering of the orbital coefficients: "pyscf", "psi4", "nwchem", "frayedends", "custom" or
         None (unknown).
+    cartesian : bool, optional
+        True if the AOs are cartesian (6 d functions), False if spherical (5 d functions), None if unknown or
+        without AOs.
 
     Raises
     ------
@@ -1756,6 +1759,7 @@ class IntegralManager:
     # the program whose AO ordering the rows of the orbital coefficients follow, set by the backend
     # ("pyscf", "psi4", "nwchem", "frayedends"), "custom" for an own AO basis, None if unknown or without AOs
     _basis_convention: str | None = None
+    _cartesian: bool | None = None
     _orbital_coefficients: numpy.ndarray | None = None
     _active_space: ActiveSpaceData | None = None
     _orbitals: list[OrbitalData] | None = None
@@ -1772,6 +1776,7 @@ class IntegralManager:
         overlap_integrals=None,
         orbitals=None,
         basis_convention=None,
+        cartesian=None,
         *args,
         **kwargs,
     ):
@@ -1792,6 +1797,7 @@ class IntegralManager:
                 f"unknown basis_convention {basis_convention}, use pyscf, psi4, nwchem, frayedends, custom or None"
             )
         self._basis_convention = basis_convention
+        self._cartesian = cartesian
 
         assert len(self._one_body_integrals.shape) == 2
         if isinstance(two_body_integrals, CholeskyTensor):
@@ -2173,6 +2179,7 @@ class IntegralManager:
             *args,
             **kwargs,
         )
+        print("{:15} : {}".format("cartesian", self._cartesian), *args, **kwargs)
         print(
             "{:15} : {}".format("orthogonal basis", self.basis_is_orthogonal()),
             *args,

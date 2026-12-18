@@ -103,6 +103,7 @@ def plot_MO(
         atom=molecule.parameters.get_geometry(ghost="pyscf"),
         basis=molecule.parameters.basis_set,
         charge=molecule.parameters.charge,
+        cart=bool(molecule.integral_manager._cartesian),
         verbose=0,
     )
     mo_coeff = orbital_coefficients_for_pyscf(molecule, pmol)

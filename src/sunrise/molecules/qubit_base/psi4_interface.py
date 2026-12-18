@@ -479,6 +479,7 @@ class Psi4Mixin:
 
             basisset = ref_wfn.basisset()
             mints = psi4.core.MintsHelper(basisset)
+            kwargs.setdefault("cartesian", not basisset.has_puream())
 
             # get integrals in atomic basis
             S = numpy.asarray(mints.ao_overlap())

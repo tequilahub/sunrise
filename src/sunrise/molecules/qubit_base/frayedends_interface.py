@@ -183,6 +183,7 @@ class FrayedEndsMixin:
                 kwargs["one_body_integrals"] = h_ao
                 kwargs["orbital_coefficients"] = mf.mo_coeff
                 kwargs["orbital_type"] = "hf"
+                kwargs.setdefault("cartesian", True)  # madness projects cartesian AOs
                 # TODO: label the projected AOs with kwargs.setdefault("basis_convention", "frayedends");
                 #  the PNOs below have no AOs (None)
 
@@ -515,6 +516,7 @@ class FrayedEndsMixin:
             two_body_integrals=self.integral_manager.two_body_integrals,
             overlap_integrals=S,
             orbital_coefficients=C @ U,
+            cartesian=self.integral_manager._cartesian,
             nuclear_repulsion=self.integral_manager.constant_term,
             active_orbitals=active_orbitals,
             reference_orbitals=reference_orbitals,
@@ -1085,7 +1087,7 @@ class FrayedEndsMixin:
             from sunrise.molecules import MoleculeToPyscf
 
             if (
-                MoleculeToPyscf(self).nao
+                MoleculeToPyscf(self, cart=False).nao
                 != self.integral_manager.overlap_integrals.shape[0]
             ):
                 # shortcut: cartesian d shells of madness give more AOs than the gaussian basis the base methods work on,
@@ -1877,8 +1879,10 @@ def mo_coeff_from_pyscf_base(mol: QuantumChemistryBase):
     )  # circular on module level, sunrise.molecules imports this file
 
     ##Pyscf uses spherical coordinates meanwhile madness does on cartesians, important for d shells and further
-    mol_sph = MoleculeToPyscf(mol, cart=False)
-    c2s = mol_sph.cart2sph_coeff(normalized="sp")
+    if mol.integral_manager._cartesian:
+        c2s = numpy.eye(mol.integral_manager.orbital_coefficients.shape[0])
+    else:
+        c2s = MoleculeToPyscf(mol, cart=False).cart2sph_coeff(normalized="sp")
     mo_coeff_cart_pyscf_order = numpy.dot(
         c2s, mol.integral_manager.orbital_coefficients
     )
@@ -1908,8 +1912,13 @@ def mo_coeff_from_psi4_base(mol: QuantumChemistryBase):
             # e.g. a psi4 molecule loaded with the base backend: only the AO basis is needed, no HF
             # built from the geometry with the default puream of the basis set (as the psi4 backend, unless set by hand)
             psi4_mol = psi4.geometry(mol.parameters.get_geometry_string(ghost="psi4"))
+            cartesian = mol.integral_manager._cartesian
             bs = psi4.core.BasisSet.build(
-                psi4_mol, "ORBITAL", mol.parameters.basis_set, quiet=True
+                psi4_mol,
+                "ORBITAL",
+                mol.parameters.basis_set,
+                puream=-1 if cartesian is None else int(not cartesian),
+                quiet=True,
             )
             if bs.nbf() != mol.integral_manager.orbital_coefficients.shape[0]:
                 raise SunriseFrayedEndsException(
