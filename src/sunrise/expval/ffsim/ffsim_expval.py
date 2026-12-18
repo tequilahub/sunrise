@@ -381,11 +381,11 @@ class FFS_EXPVAL:
 
     def __civect_to_qwvf(self, civect: ndarray) -> FermionicWaveFunction:
         # ffsim's CI vector has the layout of FermionicWaveFunction
-        return FermionicWaveFunction(self.molecule.norb, self.molecule.nelec, civect)
+        return FermionicWaveFunction(civect, self.molecule.norb, self.molecule.nelec)
 
     def __qwvf_to_civect(self, wvf: QubitWaveFunction) -> ndarray:
         return FermionicWaveFunction(
-            self.molecule.norb, self.molecule.nelec, wvf
+            wvf, self.molecule.norb, self.molecule.nelec
         )._state
 
     def build_operator(
@@ -640,7 +640,7 @@ def ffsim_circuit_simulator(
     else:
         key = next(iter(_qwvf_to_civect(initial_state, n_qubits)))
         nelec = ((key & ((1 << n_orb) - 1)).bit_count(), (key >> n_orb).bit_count())
-    state = FermionicWaveFunction(n_orb, nelec, initial_state)._state
+    state = FermionicWaveFunction(initial_state, n_orb, nelec)._state
 
     U = U.to_upthendown(n_orb)
 
@@ -662,4 +662,4 @@ def ffsim_circuit_simulator(
             bitstring_type=ffsim.BitstringType.INT,
         )
         return _civect_to_qwvf(dict(zip(*unique(shots, return_counts=True))), n_qubits)
-    return FermionicWaveFunction(n_orb, nelec, state)
+    return FermionicWaveFunction(state, n_orb, nelec)

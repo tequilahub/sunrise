@@ -32,15 +32,17 @@ U += gates.PairFSwap(0, 3)  # swap orbitals 0 and 3, both spins
 
 **Fermionic wavefunctions**
 
-`FermionicWaveFunction(n_orb, (n_alpha, n_beta), state)` is a `QubitWaveFunction` that keeps only the amplitudes of one particle-number and spin sector, as a CI vector in the layout of PySCF and ffsim (alpha-string address times the number of beta strings plus beta-string address, strings in increasing order).
-`ffsim`, `fqe` and `tcc` return their final state as one, and it can be given as an initial state like any `QubitWaveFunction`; the CI vector is read without going through the $2^N$ qubit states.
-Setting an amplitude outside the sector raises, `to_qubit_wavefunction()` converts it to a plain sparse `QubitWaveFunction`.
+`FermionicWaveFunction` is a `QubitWaveFunction` that keeps only the amplitudes of one particle-number and spin sector, as a CI vector in the layout of PySCF and ffsim. Write it as a sum of determinants (spin orbitals up then down, qubit 0 first); the number of orbitals and electrons follow from it.
 
 ```python
-wfn = sun.simulate(U, variables, backend="ffsim")  # FermionicWaveFunction
-wfn.nelec  # (2, 2)
-U2 = sun.FCircuit(initial_state=wfn) + gates.UC(0, 2, "x")
+wfn = sun.FermionicWaveFunction.from_string("0.6|11001100> - 0.8|10101010>")
+wfn.n_orb, wfn.nelec  # (4, (2, 2))
+U = sun.FCircuit(initial_state=wfn) + gates.UC(0, 2, "x")
 ```
+
+It can also be built from a `QubitWaveFunction`, `FermionicWaveFunction(q)`, or from a CI vector, `FermionicWaveFunction(civec, n_orb=2, nelec=(1, 1))` (alpha-string address times the number of beta strings plus beta-string address, strings in increasing order).
+`ffsim`, `fqe` and `tcc` return their final state as one, and `compute_fci(get_wfn=True)` does too for up-then-down molecules; the CI vector is read without going through the $2^N$ qubit states.
+Setting an amplitude outside the sector raises, `to_qubit_wavefunction()` converts it to a plain sparse `QubitWaveFunction`.
 
 **Custom generators**
 

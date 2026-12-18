@@ -68,7 +68,9 @@ def fqe_circuit_simulatorU(
     state = EV.ket_time_evolved
 
     # the FQE wavefunction has the single sector (n_electrons, S_z = 0)
-    res = FermionicWaveFunction(n_orb, (U.n_electrons // 2, U.n_electrons // 2))
+    res = FermionicWaveFunction(
+        n_orb=n_orb, nelec=(U.n_electrons // 2, U.n_electrons // 2)
+    )
     config_in_order = sort_configuration_keys(state.sectors())
     for key in config_in_order:
         self = state._civec[key]

@@ -76,7 +76,8 @@ def simulate_fcircuit(
     Returns
     -------
     QubitWaveFunction
-        Final state.
+        Final state. With ``"ffsim"``, ``"fqe"`` and ``"tcc"`` it is a ``FermionicWaveFunction``
+        (a QubitWaveFunction holding only the CI vector of one sector).
 
     Raises
     ------

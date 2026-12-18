@@ -64,9 +64,9 @@ def tcc_circuit_simulator(
     # tcc's addresses are i_beta * n_strings + i_alpha: its alpha are the high (here beta) bits
     n_strings = int(np.sqrt(len(civector)))
     return FermionicWaveFunction(
+        civector.reshape(n_strings, n_strings).T,
         n_orb,
         (U.n_electrons // 2, U.n_electrons // 2),
-        civector.reshape(n_strings, n_strings).T,
     )
 
 

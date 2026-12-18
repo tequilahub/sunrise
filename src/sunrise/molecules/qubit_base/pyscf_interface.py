@@ -239,6 +239,10 @@ class PySCFMixin:
             the tuple ``(energy, wavefunction)``. If ``nroots > 1``, energies and
             wavefunctions are lists.
 
+        See Also
+        --------
+        sunrise.FermionicWaveFunction : The wavefunction returned for up-then-down orderings.
+
         Examples
         --------
         >>> energy, wfn = mol.compute_fci(get_wfn=True)
@@ -292,7 +296,7 @@ class PySCFMixin:
                     from sunrise.fermionic_operations import FermionicWaveFunction
 
                     # the CI vector of pyscf has the layout of FermionicWaveFunction
-                    wfn = FermionicWaveFunction(norb, (nelec // 2, nelec // 2), fcivec)
+                    wfn = FermionicWaveFunction(fcivec, norb, (nelec // 2, nelec // 2))
                 else:
                     wfn = QubitWaveFunction(2 * norb, numbering=BitNumbering.LSB)
                     for i, alpha_str in enumerate(alpha_strs):

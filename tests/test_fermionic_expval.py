@@ -631,7 +631,9 @@ def test_backends_match(backend, phases):
 def test_fermionic_wavefunction(backend):
     # the CI vector stands for the same state as the up-then-down QubitWaveFunction
     qwfn = tq.QubitWaveFunction.from_string("0.6|11001100> - 0.8|10101010>")
-    fwfn = sun.FermionicWaveFunction(4, (2, 2), qwfn)
+    fwfn = sun.FermionicWaveFunction(qwfn)  # n_orb and nelec are inferred
+    assert (fwfn.n_orb, fwfn.nelec) == (4, (2, 2))
+    assert sun.FermionicWaveFunction.from_string(str(qwfn)).isclose(qwfn)
     assert fwfn.isclose(qwfn) and qwfn.isclose(fwfn)
     assert fwfn.to_qubit_wavefunction().isclose(qwfn)
     assert isclose(fwfn.inner(2.0 * fwfn), 2.0)
