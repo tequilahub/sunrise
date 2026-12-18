@@ -6,7 +6,7 @@ $$E = \langle\psi|H|\psi\rangle + \sum_k \beta_k |\langle\psi_k|\psi\rangle|^2 .
 
 The weights $\beta_k$ must be larger than the energy gap to the state you look for, otherwise the minimum is the lower state plus the penalty.
 
-- `vqd_projection_method(H, U, circuit_list, constant_list)` – the VQD objective for the circuit `U`, with the circuits of the previous states and their weights. Qubit circuits only.
+- `vqd_projection_method(H, U, circuit_list, constant_list, mol=None)` – the VQD objective for the circuit `U`, with the circuits of the previous states and their weights, built with `sun.ExpectationValue` and `sun.Fidelity`. Works with tequila qubit circuits and with sunrise `FCircuit`s (pass `H="H"` and `mol`, optimize with `sun.minimize`).
 
 ```python
 import tequila as tq
@@ -25,4 +25,13 @@ E1 = sun.excited_states.vqd_projection_method(
 )
 E1 = tq.minimize(E1, silent=True, initial_values=1.0)
 print(E0.energy, E1.energy)  # -1.137, 0.460 (doubly excited singlet)
+
+# the same with fermionic circuits
+fmol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", nature="f")
+F0 = fmol.make_ansatz("UpCCD", label=0).map_variables(E0.variables)
+F1 = fmol.make_ansatz("UpCCD", label=1)
+E1 = sun.excited_states.vqd_projection_method(
+    "H", F1, circuit_list=[F0], constant_list=[5.0], mol=fmol
+)
+print(sun.minimize(E1, initial_values=1.0).energy)  # 0.460
 ```
