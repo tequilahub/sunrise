@@ -30,6 +30,18 @@ U += gates.FermionicExcitation(
 U += gates.PairFSwap(0, 3)  # swap orbitals 0 and 3, both spins
 ```
 
+**Fermionic wavefunctions**
+
+`FermionicWaveFunction(n_orb, (n_alpha, n_beta), state)` is a `QubitWaveFunction` that keeps only the amplitudes of one particle-number and spin sector, as a CI vector in the layout of PySCF and ffsim (alpha-string address times the number of beta strings plus beta-string address, strings in increasing order).
+`ffsim`, `fqe` and `tcc` return their final state as one, and it can be given as an initial state like any `QubitWaveFunction`; the CI vector is read without going through the $2^N$ qubit states.
+Setting an amplitude outside the sector raises, `to_qubit_wavefunction()` converts it to a plain sparse `QubitWaveFunction`.
+
+```python
+wfn = sun.simulate(U, variables, backend="ffsim")  # FermionicWaveFunction
+wfn.nelec  # (2, 2)
+U2 = sun.FCircuit(initial_state=wfn) + gates.UC(0, 2, "x")
+```
+
 **Custom generators**
 
 `GenericFermionicOperation(G, theta)` takes an openfermion `FermionOperator` $G$ on interleaved spin orbitals (even up, odd down).

@@ -15,7 +15,7 @@ from tequila import (
 )
 from tequila.objective.objective import Variables
 
-from sunrise.fermionic_operations import FCircuit
+from sunrise.fermionic_operations import FCircuit, FermionicWaveFunction
 from sunrise.molecules.qubit_base import Molecule
 
 
@@ -39,8 +39,8 @@ def tcc_circuit_simulator(
 
     Returns
     -------
-    QubitWaveFunction
-        Final state (sparse, amplitudes below 1e-6 dropped).
+    FermionicWaveFunction or QubitWaveFunction
+        Final state as a FermionicWaveFunction, an empty QubitWaveFunction without initial state.
     """
     from sunrise.expval.minimize import compile
 
@@ -48,10 +48,9 @@ def tcc_circuit_simulator(
 
     if n_orb is None:
         n_orb = int(np.ceil((U.max_qubit() + 1) / 2))
-    res = QubitWaveFunction(n_qubits=2 * n_orb, numbering=BitNumbering.LSB, dense=False)
     if U.n_electrons is None:
         warn("FCircuit with no initial_state provided.", TequilaWarning)
-        return res
+        return QubitWaveFunction(n_qubits=2 * n_orb, numbering=BitNumbering.LSB)
     U = U.to_upthendown(norb=n_orb)
     BK = Braket(
         ket=U,
@@ -61,11 +60,14 @@ def tcc_circuit_simulator(
     )
     tccBK = compile(BK, backend="tcc").args[0]
     variables = [map_variables(x, variables) for x in tccBK.BK.total_variables]
-    state = tccBK.BK.statevector(angles=[-0.5 * i for i in variables])
-    non_zero = np.argwhere(np.abs(state) > 1e-6)
-    for i in non_zero:
-        res._state[i[0]] = state[i[0]]
-    return res
+    civector = np.asarray(tccBK.BK.civector([-0.5 * i for i in variables]))
+    # tcc's addresses are i_beta * n_strings + i_alpha: its alpha are the high (here beta) bits
+    n_strings = int(np.sqrt(len(civector)))
+    return FermionicWaveFunction(
+        n_orb,
+        (U.n_electrons // 2, U.n_electrons // 2),
+        civector.reshape(n_strings, n_strings).T,
+    )
 
 
 def __generate_dummy_mol(n_orb: int, n_elec: int):

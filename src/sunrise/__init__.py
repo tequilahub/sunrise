@@ -40,6 +40,7 @@ from sunrise.expval import (
 )
 from sunrise.fermionic_operations import gates, load_circuit
 from sunrise.fermionic_operations.circuit import FCircuit
+from sunrise.fermionic_operations.wavefunction import FermionicWaveFunction
 from sunrise.expval.minimize import grad, minimize, simulate
 from tequila.objective.objective import Variables
 from sunrise.expval.orbital_optimizer import optimize_orbitals
@@ -77,6 +78,7 @@ __all__ = [
     "Braket",
     "ExpectationValue",
     "FCircuit",
+    "FermionicWaveFunction",
     "Fidelity",
     "ImagBraKet",
     "Molecule",

@@ -27,7 +27,7 @@ from numbers import Number
 
 import ffsim
 from ffsim import FermionOperator
-from numpy import ceil, complex128, cos, exp, ndarray, real, sin, unique, vdot, zeros
+from numpy import ceil, complex128, cos, exp, ndarray, real, sin, unique, vdot
 from openfermion import FermionOperator as OFFermionOperator
 from pyscf.gto import Mole
 from pyscf.scf import RHF
@@ -47,6 +47,7 @@ from sunrise.molecules.qubit_base import qc_base
 from sunrise.utils.fermionic_utils import make_excitation_generator_op
 
 from ...fermionic_operations.circuit import FCircuit
+from ...fermionic_operations.wavefunction import FermionicWaveFunction
 from ..fermionic_braket import FermBraketImpl
 from ..spex.spex_expval import _civect_to_qwvf, _qwvf_to_civect
 
@@ -307,19 +308,19 @@ class FFS_EXPVAL:
         return self.variables_bra + self.variables_ket
 
     @property
-    def init_state_bra(self) -> QubitWaveFunction:
-        """QubitWaveFunction : initial state of the bra before the excitations, usually Hartree-Fock."""
+    def init_state_bra(self) -> FermionicWaveFunction:
+        """FermionicWaveFunction : initial state of the bra before the excitations, usually Hartree-Fock."""
         return self.__civect_to_qwvf(self._init_state_bra)
 
     @property
-    def init_state_ket(self) -> QubitWaveFunction:
-        """QubitWaveFunction : initial state of the ket before the excitations, usually Hartree-Fock."""
+    def init_state_ket(self) -> FermionicWaveFunction:
+        """FermionicWaveFunction : initial state of the ket before the excitations, usually Hartree-Fock."""
 
         return self.__civect_to_qwvf(self._init_state_ket)
 
     @property
-    def init_state(self) -> tuple[QubitWaveFunction, QubitWaveFunction]:
-        """tuple of QubitWaveFunction : initial states of bra and ket. Setting it sets both."""
+    def init_state(self) -> tuple[FermionicWaveFunction, FermionicWaveFunction]:
+        """tuple of FermionicWaveFunction : initial states of bra and ket. Setting it sets both."""
         return self.init_state_bra, self.init_state_ket
 
     @init_state_bra.setter
@@ -378,14 +379,14 @@ class FFS_EXPVAL:
         else:
             return len(self._cistrings)
 
-    def __civect_to_qwvf(self, civect: ndarray) -> QubitWaveFunction:
-        # ffsim's strings are the LSB integers of the up-then-down qubit wavefunction
-        return _civect_to_qwvf(
-            dict(zip(self._cistrings, civect)), 2 * self.molecule.norb
-        )
+    def __civect_to_qwvf(self, civect: ndarray) -> FermionicWaveFunction:
+        # ffsim's CI vector has the layout of FermionicWaveFunction
+        return FermionicWaveFunction(self.molecule.norb, self.molecule.nelec, civect)
 
     def __qwvf_to_civect(self, wvf: QubitWaveFunction) -> ndarray:
-        return _qwvf_to_ffsim(wvf, self.molecule.norb, self.molecule.nelec)
+        return FermionicWaveFunction(
+            self.molecule.norb, self.molecule.nelec, wvf
+        )._state
 
     def build_operator(
         self, operator: str | FermionOperator | QubitHamiltonian = None
@@ -488,27 +489,6 @@ def map_variables(x: list[Variable, Objective], dvariables: dict):
     elif isinstance(x, Objective):
         x = simulate(x, dvariables)
     return x
-
-
-def _qwvf_to_ffsim(wvf: QubitWaveFunction, norb: int, nelec: tuple) -> ndarray:
-    # spin orbital p of the up-then-down ordering is orbital p % norb, beta if p >= norb:
-    # the bit order of ffsim's strings, so the LSB integer keys are ffsim strings
-    """Convert an up-then-down QubitWaveFunction to a dense ffsim CI vector of the sector ``nelec``.
-
-    Raises a TequilaException if the state has components outside the sector.
-    """
-    state = _qwvf_to_civect(wvf, 2 * norb)
-    for k in state:
-        if ((k & ((1 << norb) - 1)).bit_count(), (k >> norb).bit_count()) != nelec:
-            raise TequilaException(
-                f"FFSim BraKet: state outside the (n_alpha, n_beta) = {nelec} sector"
-            )
-    vec = zeros(ffsim.dim(norb, nelec), dtype=complex128)
-    if state:
-        vec[ffsim.strings_to_addresses(list(state.keys()), norb, nelec)] = list(
-            state.values()
-        )
-    return vec
 
 
 def _linear_operator(op: FermionOperator, norb: int, nelec: tuple) -> LinearOperator:
@@ -638,8 +618,8 @@ def ffsim_circuit_simulator(
 
     Returns
     -------
-    QubitWaveFunction
-        Final state, or the measured counts with ``samples``.
+    FermionicWaveFunction or QubitWaveFunction
+        Final state as a FermionicWaveFunction, or the measured counts with ``samples``.
 
     Raises
     ------
@@ -655,9 +635,12 @@ def ffsim_circuit_simulator(
     if initial_state is None:
         return QubitWaveFunction(n_qubits=n_qubits)
     # the CI sector (n_alpha, n_beta) is read off the initial state
-    key = next(iter(_qwvf_to_civect(initial_state, n_qubits)))
-    nelec = ((key & ((1 << n_orb) - 1)).bit_count(), (key >> n_orb).bit_count())
-    state = _qwvf_to_ffsim(initial_state, n_orb, nelec)
+    if isinstance(initial_state, FermionicWaveFunction):
+        nelec = initial_state.nelec
+    else:
+        key = next(iter(_qwvf_to_civect(initial_state, n_qubits)))
+        nelec = ((key & ((1 << n_orb) - 1)).bit_count(), (key >> n_orb).bit_count())
+    state = FermionicWaveFunction(n_orb, nelec, initial_state)._state
 
     U = U.to_upthendown(n_orb)
 
@@ -679,7 +662,4 @@ def ffsim_circuit_simulator(
             bitstring_type=ffsim.BitstringType.INT,
         )
         return _civect_to_qwvf(dict(zip(*unique(shots, return_counts=True))), n_qubits)
-    strings = ffsim.addresses_to_strings(
-        range(len(state)), n_orb, nelec, bitstring_type=ffsim.BitstringType.INT
-    )
-    return _civect_to_qwvf(dict(zip(strings, state)), n_qubits)
+    return FermionicWaveFunction(n_orb, nelec, state)

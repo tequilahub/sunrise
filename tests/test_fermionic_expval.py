@@ -627,6 +627,36 @@ def test_backends_match(backend, phases):
     assert isclose(expected.inner(wfn), 1)
 
 
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_fermionic_wavefunction(backend):
+    # the CI vector stands for the same state as the up-then-down QubitWaveFunction
+    qwfn = tq.QubitWaveFunction.from_string("0.6|11001100> - 0.8|10101010>")
+    fwfn = sun.FermionicWaveFunction(4, (2, 2), qwfn)
+    assert fwfn.isclose(qwfn) and qwfn.isclose(fwfn)
+    assert fwfn.to_qubit_wavefunction().isclose(qwfn)
+    assert isclose(fwfn.inner(2.0 * fwfn), 2.0)
+    with pytest.raises(tq.TequilaException):
+        fwfn[0b1] = 1.0  # one electron, outside the (2, 2) sector
+
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7",
+        basis_set="sto-3g",
+        nature="f",
+    )
+    U = mol.make_ansatz("UpCCGSD")
+    variables = {v: 0.1 * i for i, v in enumerate(U.extract_variables())}
+    for initial_state in [qwfn, fwfn]:
+        U.initial_state = initial_state
+        wfn = sun.simulate(U, variables, backend=backend, n_orb=4)
+        E = sun.simulate(
+            Braket(ket=U, operator="H", mol=mol), variables, backend=backend
+        )
+        if initial_state is qwfn:
+            expected_wfn, expected_E = wfn, E
+    assert isclose(expected_wfn.inner(wfn), 1)
+    assert isclose(np.real(E), np.real(expected_E))
+
+
 @pytest.mark.parametrize("angle", [-0.5, 7.0])
 @pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_fixed_angle_equals_variable(backend, angle):
