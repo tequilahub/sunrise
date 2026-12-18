@@ -14,6 +14,14 @@ Entry point of sunrise. `sun.Molecule(...)` returns a molecule holding the integ
 
 Integrals come from [PySCF](https://pyscf.org/), [Psi4](https://psicode.org/), [NWChem](https://nwchemgit.github.io/) or [MADNESS](https://github.com/m-a-d-n-e-s-s/madness) (PNO-based basis-set-free orbitals, [Kottmann et al., JPCL 2021](https://doi.org/10.1021/acs.jpclett.0c03410)).
 
+The geometry is given in xyz format (`"O 0 0 0\nH 0 0 0.96\n..."`, or an `.xyz` file) or as a Z-matrix: each row is an element followed by pairs of (earlier atom, value), counted from 1, giving the bond length, then the angle, then the dihedral (lengths in `units`, angles in degrees):
+
+```python
+geometry = "O\nO 1 1.45\nH 1 0.97 2 100.0\nH 2 0.97 1 100.0 3 120.0"  # H2O2
+```
+
+A file ending in `.zmat` holding only these rows works as well. `mol.get_zmatrix()` returns the geometry as a Z-matrix, `mol.get_xyz()` in Cartesian coordinates.
+
 Above 2 GB of two-body integrals, PySCF and Psi4 store Cholesky vectors instead (tolerance 1e-8); `cholesky_tolerance=False` keeps the exact ones.
 
 Any fermionic Hamiltonian can be given by its integrals instead, e.g. a Hubbard chain or a nuclear pairing model.

@@ -2,6 +2,7 @@ import glob
 import itertools
 import os
 import sys
+import warnings
 
 import numpy
 import openfermion
@@ -1021,6 +1022,50 @@ def test_hybrid_backends(backend, basis_set, tmp_path, monkeypatch):
     assert numpy.isclose(result.energy, qmol.compute_energy("fci"), atol=1.0e-5)
 
 
+@pytest.mark.parametrize("backend, basis_set", BACKENDS_AND_BASIS_SETS)
+def test_zmatrix_geometry(backend, basis_set, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    # the same H4 twisted by a 90 degree dihedral, as Z-matrix and as xyz
+    zmatrix = "H\nH 1 0.75\nH 2 1.5 1 90\nH 3 0.75 2 90 1 90"
+    xyz = "H 0 0 0\nH 0 0 0.75\nH 1.5 0 0.75\nH 1.5 0.75 0.75"
+    zmol, mol = (
+        sun.Molecule(
+            geometry=geometry, basis_set=basis_set, units="angstrom", backend=backend
+        )
+        for geometry in (zmatrix, xyz)
+    )
+    coordinates = [
+        numpy.array([c for _, c in m.parameters.get_geometry()]) for m in (zmol, mol)
+    ]
+    distances = [
+        numpy.linalg.norm(c[:, None] - c[None, :], axis=-1) for c in coordinates
+    ]
+    assert numpy.allclose(*distances)
+    assert zmol.parameters.get_atoms() == mol.parameters.get_atoms()
+    assert numpy.isclose(zmol.compute_energy("fci"), mol.compute_energy("fci"))
+
+    # back to a Z-matrix and again to coordinates: the same molecule, not its mirror image
+    back = numpy.array(
+        [
+            c
+            for _, c in sun.Molecule(
+                geometry=mol.get_zmatrix(),
+                basis_set=basis_set,
+                units="angstrom",
+                backend=backend,
+            ).parameters.get_geometry()
+        ]
+    )
+    original = coordinates[1]
+    assert numpy.allclose(
+        numpy.linalg.norm(back[:, None] - back[None, :], axis=-1), distances[1]
+    )
+    assert numpy.isclose(
+        numpy.linalg.det(back[1:] - back[0]),
+        numpy.linalg.det(original[1:] - original[0]),
+    )
+
+
 def _ground_state_energy(mol):
     # lowest eigenvalue of the hamiltonian, whatever the nature returns
     H = mol.make_hamiltonian()
@@ -1282,7 +1327,8 @@ def test_fci_without_8fold_symmetry():
     # Orbital energies are 0..7 and every pair of orbitals exchanges an electron pair with
     # the same strength -0.5. Only (pq|pq) is non-zero, so (pq|qp) != (pq|pq) and the
     # integrals have no 8-fold symmetry, unlike those of any real molecule. PySCF's
-    # fci.direct_spin1 gave 0.889170 instead of 8.889170 here (it needs at least 7 levels).
+    # fci.direct_spin1 gave 0.889170 instead of 8.889170 here (it is only wrong when the CI
+    # space has more than its pspace_size of 400 determinants, i.e. from 7 levels on).
     n = 8
     g = numpy.zeros((n,) * 4)
     for p in range(n):
@@ -1304,9 +1350,52 @@ def test_fci_without_8fold_symmetry():
         mol.make_hamiltonian().to_openfermion(), 2 * n
     ).tocsr()
     idx = numpy.flatnonzero([i.bit_count() == n for i in range(2 ** (2 * n))])
-    exact = scipy.sparse.linalg.eigsh(H[idx][:, idx], k=1, which="SA")[0][0]
+    values, vectors = scipy.sparse.linalg.eigsh(H[idx][:, idx], k=2, which="SA")
+    exact = values.min()
     assert numpy.isclose(exact, 8.889170, atol=1.0e-6)
     assert numpy.isclose(mol.compute_energy("fci"), exact)
+
+    # wavefunction (the CI vectors of direct_nosym are flat) and excited states
+    energy, wfn = mol.compute_energy("fci", get_wfn=True)
+    assert numpy.isclose(energy, exact)
+    ground_state = numpy.zeros(2 ** (2 * n), dtype=complex)
+    ground_state[idx] = vectors[:, values.argmin()]
+    ground_state = tq.QubitWaveFunction.from_array(
+        ground_state, numbering=tq.BitNumbering.MSB
+    )
+    assert numpy.isclose(abs(wfn.inner(ground_state)) ** 2, 1.0)
+    energies = mol.compute_energy("fci", nroots=2)
+    assert numpy.allclose(sorted(energies), sorted(values))
+
+
+def test_hf_without_8fold_symmetry_warns():
+    # integrals of a pairing model: only (pq|pq) is non-zero, no 8-fold symmetry
+    n = 4
+    g = numpy.zeros((n,) * 4)
+    for p in range(n):
+        for q in range(n):
+            g[p, q, p, q] = -0.5
+    mol = sun.Molecule(
+        backend="base",
+        geometry="He 0.0 0.0 0.0",
+        basis_set="dummy",
+        nuclear_repulsion=0.0,
+        one_body_integrals=numpy.diag(numpy.arange(n, dtype=float)),
+        two_body_integrals=g,
+        ordering="chem",
+        n_orbitals=n,
+        n_electrons=n,
+    )
+    with pytest.warns(tq.TequilaWarning, match="8-fold symmetry"):
+        mol.compute_energy("hf")
+    # FCI supports them, and molecules (8-fold symmetric) do not warn
+    mol.compute_energy("fci")
+    h2 = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.75", basis_set="sto-3g", backend="pyscf"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", tq.TequilaWarning)
+        h2.compute_energy("hf")
 
 
 @pytest.mark.parametrize("nature", ["fermionic", "hybrid"])
@@ -2118,7 +2207,7 @@ def test_ghost_atom_far(chemistry_backend):
     assert numpy.isclose(fci0, fci1, atol=1.0e-4)
 
 
-def test_ghost_atom(chemistry_backend):
+def test_ghost_atom(chemistry_backend, tmp_path):
     mol = sun.Molecule(
         backend=chemistry_backend,
         geometry="H 0.0 0.0 0.0\nLi 0.0 0.0 1.",
@@ -2135,6 +2224,17 @@ def test_ghost_atom(chemistry_backend):
     fci1 = mol.compute_energy("fci")
     mol.make_molecule().get_molecular_hamiltonian()  # ensure that openfermion doesn't break with the ghost atom
     assert fci0 > fci1
+
+    # the written geometries are read back with the ghost atom
+    (tmp_path / "lih.xyz").write_text(mol.get_xyz())
+    for geometry in (str(tmp_path / "lih.xyz"), mol.get_zmatrix()):
+        parameters = sunrise.molecules.qubit_base.chemistry_tools.ParametersQC(
+            geometry=geometry, units="angstrom", basis_set="6-31G"
+        )
+        assert parameters.get_atoms(ghost="pyscf") == mol.parameters.get_atoms(
+            ghost="pyscf"
+        )
+        assert parameters.total_n_electrons == mol.parameters.total_n_electrons
 
 
 def test_ghost_atom_formats(chemistry_backend):
@@ -2537,14 +2637,30 @@ def test_save_load_function_transformation(chemistry_backend, tmp_path, monkeypa
     assert loaded.make_hamiltonian() == mol.make_hamiltonian()
 
 
-def test_save_load_xyz_geometry(chemistry_backend, tmp_path, monkeypatch):
-    # the coordinates are stored, not the name of the xyz file
+@pytest.mark.parametrize(
+    "filename, content",
+    [
+        (
+            "h4.xyz",
+            "4\nhydrogen chain\nH 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5\n",
+        ),
+        ("h4.zmat", "H\nH 1 1.5\nH 2 1.5 1 180\nH 3 1.5 2 180 1 0\n"),
+    ],
+)
+def test_save_load_geometry_file(
+    chemistry_backend, filename, content, tmp_path, monkeypatch
+):
+    # the coordinates are stored, not the name of the file
     monkeypatch.chdir(tmp_path)
-    with open("h4.xyz", "w") as f:
-        f.write(
-            "4\nhydrogen chain\nH 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5\n"
-        )
-    mol = sun.Molecule(geometry="h4.xyz", basis_set="sto-3g", backend=chemistry_backend)
+    with open(filename, "w") as f:
+        f.write(content)
+    # description=None used to crash with a geometry file
+    mol = sun.Molecule(
+        geometry=filename,
+        basis_set="sto-3g",
+        backend=chemistry_backend,
+        description=None,
+    )
     H = mol.make_hamiltonian()
     loaded = save_and_load(mol, tmp_path, monkeypatch)
 

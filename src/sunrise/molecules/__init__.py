@@ -62,7 +62,8 @@ def Molecule(
     Parameters
     ----------
     geometry : str, optional
-        Molecular geometry as string, or filename of an xyz file (ending ``.xyz``).
+        Molecular geometry as string (xyz lines or a Z-matrix), or file name of an ``.xyz`` file
+        or of a ``.zmat`` file holding only the Z-matrix rows.
         Not needed if the integrals are given, e.g. for lattice or nuclear models.
     basis_set : str, optional
         Basis set name as understood by Psi4 and PySCF, e.g. ``"sto-3g"`` (minimal), ``"6-31g"``,
