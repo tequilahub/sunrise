@@ -79,7 +79,7 @@ def plot_MO(
 
     if filename is None:
         filename = (
-            molecule.parameters.name
+            str(molecule.parameters.name)
             + "-"
             + molecule.integral_manager._basis_name
             + "-"

@@ -68,7 +68,7 @@ class HybridBase(qc_base):
         ``condense`` (bool, default True) drops the unused beta qubit of bosonic orbitals,
         ``two_qubit`` (bool, default False) uses two qubits for bosonic orbitals (implies
         ``condense=False``), ``integral_tresh`` (float, default 1e-6) is the threshold for
-        simplifying the Hamiltonian, ``n_electrons`` overrides the number of electrons,
+        simplifying the Hamiltonian, ``n_electrons`` overrides the number of electrons (required without geometry),
         ``transformation__<option>`` is passed to the encoding. The rest (e.g.
         ``one_body_integrals``, ``two_body_integrals``, ``nuclear_repulsion``) is passed to
         the integral manager.
@@ -125,9 +125,16 @@ class HybridBase(qc_base):
         else:
             self.integral_tresh = 1.0e-6
         self.parameters = parameters
-        n_electrons = parameters.total_n_electrons
         if "n_electrons" in kwargs:
             n_electrons = kwargs["n_electrons"]
+        elif parameters.geometry is not None:
+            n_electrons = parameters.total_n_electrons
+        elif "integral_manager" in kwargs:
+            n_electrons = 2 * len(kwargs["integral_manager"].reference_orbitals)
+        else:
+            raise TequilaException(
+                "n_electrons is required for a molecule without geometry, e.g. sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4)"
+            )
 
         if reference_orbitals is None:
             reference_orbitals = [i for i in range(n_electrons // 2)]
@@ -142,7 +149,9 @@ class HybridBase(qc_base):
         # determine frozen core automatically if set
         # only if molecule is computed from scratch and not passed down from above
         overriding_freeze_instruction = (
-            overriding_freeze_instruction or n_electrons != parameters.total_n_electrons
+            overriding_freeze_instruction
+            or parameters.geometry is None
+            or n_electrons != parameters.total_n_electrons
         )
         overriding_freeze_instruction = (
             overriding_freeze_instruction or frozen_orbitals is not None

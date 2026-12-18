@@ -86,7 +86,7 @@ class FermionicBase(QuantumChemistryBase):
         Passed to the integral manager, e.g. ``one_body_integrals``, ``two_body_integrals``,
         ``nuclear_repulsion``, ``overlap_integrals``, ``orbital_coefficients``, ``point_group``.
         Also ``fermionic_backend`` (default fermionic backend of the molecule, used e.g. by
-        ``compute_energy``), ``n_electrons`` (overrides the number from ``parameters``) and
+        ``compute_energy``), ``n_electrons`` (overrides the number from ``parameters``, required without geometry) and
         ``integral_manager`` (an existing integral manager to reuse).
 
     Examples
@@ -114,9 +114,16 @@ class FermionicBase(QuantumChemistryBase):
             self.fermionic_backend = kwargs["fermionic_backend"]
             kwargs.pop("fermionic_backend")
         self.parameters = parameters
-        n_electrons = parameters.total_n_electrons
         if "n_electrons" in kwargs:
             n_electrons = kwargs["n_electrons"]
+        elif parameters.geometry is not None:
+            n_electrons = parameters.total_n_electrons
+        elif "integral_manager" in kwargs:
+            n_electrons = 2 * len(kwargs["integral_manager"].reference_orbitals)
+        else:
+            raise TequilaException(
+                "n_electrons is required for a molecule without geometry, e.g. sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4)"
+            )
 
         if reference_orbitals is None:
             reference_orbitals = [i for i in range(n_electrons // 2)]
@@ -132,7 +139,9 @@ class FermionicBase(QuantumChemistryBase):
         # determine frozen core automatically if set
         # only if molecule is computed from scratch and not passed down from above
         overriding_freeze_instruction = (
-            overriding_freeze_instruction or n_electrons != parameters.total_n_electrons
+            overriding_freeze_instruction
+            or parameters.geometry is None
+            or n_electrons != parameters.total_n_electrons
         )
         overriding_freeze_instruction = (
             overriding_freeze_instruction or frozen_orbitals is not None
@@ -202,6 +211,11 @@ class FermionicBase(QuantumChemistryBase):
             active_orbitals = kwargs["active_orbitals"]
             kwargs.pop("active_orbitals")
         parameters = molecule.parameters
+        if parameters.geometry is None:
+            # without atoms the electron count comes from the reference orbitals
+            kwargs.setdefault(
+                "n_electrons", 2 * len(molecule.integral_manager.reference_orbitals)
+            )
         return cls(
             *args,
             nuclear_repulsion=c,
