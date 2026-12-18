@@ -239,6 +239,96 @@ def test_default_backend_nwchem(nature, monkeypatch):
     assert isinstance(mol, backends["nwchem"])
 
 
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_molecule_without_geometry(nature):
+    # 4-site open Hubbard chain at half filling, given only by its integrals
+    t, U, L = 1.0, 4.0, 4
+    h = numpy.diag(numpy.full(L - 1, -t), 1) + numpy.diag(numpy.full(L - 1, -t), -1)
+    g = numpy.zeros((L,) * 4)
+    for i in range(L):
+        g[i, i, i, i] = U
+    kwargs = {
+        "one_body_integrals": h,
+        "two_body_integrals": g,
+        "nuclear_repulsion": 0.0,
+        "n_electrons": 4,
+        "ordering": "chem",
+        "nature": nature,
+    }
+    mol = sun.Molecule(**kwargs)
+    dummy = sun.Molecule(geometry="He 0 0 0", **kwargs)
+    hubbard = openfermion.fermi_hubbard(1, L, t, U, periodic=False)
+    exact = openfermion.jw_get_ground_state_at_particle_number(
+        openfermion.get_sparse_operator(hubbard), 4
+    )[0]
+    assert mol.n_electrons == 4
+    assert numpy.isclose(mol.compute_energy("fci"), exact)
+    assert numpy.isclose(dummy.compute_energy("fci"), exact)
+    if nature == "qubit":
+        H = openfermion.get_sparse_operator(mol.make_hamiltonian().to_openfermion())
+        assert numpy.isclose(
+            openfermion.jw_get_ground_state_at_particle_number(H, 4)[0], exact
+        )
+    if nature == "fermionic":
+        # the fermionic circuit energy equals the one of the qubit circuit at the same angles
+        braket = sun.Braket(molecule=mol, ket=mol.make_ansatz("UpCCGSD"))
+        variables = {k: 0.1 * (i + 1) for i, k in enumerate(braket.extract_variables())}
+        qmol = sun.Molecule(
+            **{**kwargs, "nature": "qubit"}, transformation="reordered-jordan-wigner"
+        )
+        qubit_energy = tq.ExpectationValue(
+            H=qmol.make_hamiltonian(), U=qmol.make_ansatz("UpCCGSD")
+        )
+        assert numpy.isclose(
+            sun.simulate(braket, variables=variables),
+            tq.simulate(qubit_energy, variables=variables),
+        )
+    with pytest.raises(tq.TequilaException, match="no geometry"):
+        sun.MoleculeToPyscf(mol)
+    del kwargs["n_electrons"]
+    with pytest.raises(tq.TequilaException, match="n_electrons is required"):
+        sun.Molecule(**kwargs)
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_molecule_geometry_and_integrals(nature):
+    geometry = "Li 0 0 0\nH 0 0 1.6"
+    ref = sun.Molecule(geometry=geometry, basis_set="sto-3g", frozen_core=False)
+    c, h, g = ref.get_integrals()
+    # the atoms do not freeze a core in given integrals
+    mol = sun.Molecule(
+        geometry=geometry,
+        basis_set="sto-3g",
+        one_body_integrals=h,
+        two_body_integrals=g,
+        nuclear_repulsion=c,
+        nature=nature,
+    )
+    assert mol.n_electrons == 4
+    assert mol.n_orbitals == 6
+    assert numpy.isclose(mol.compute_energy("fci"), ref.compute_energy("fci"))
+    # more orbitals than the basis of the geometry
+    with pytest.raises(tq.TequilaException, match="do not match"):
+        sun.Molecule(
+            geometry="H 0 0 0\nH 0 0 0.7",
+            basis_set="sto-3g",
+            one_body_integrals=h,
+            two_body_integrals=g,
+            nature=nature,
+        )
+    # more electrons from the atoms than fit into the orbitals
+    with pytest.raises(tq.TequilaException, match="do not fit"):
+        sun.Molecule(
+            geometry="Ne 0 0 0",
+            one_body_integrals=h[:2, :2],
+            two_body_integrals=g.elems[:2, :2, :2, :2],
+            ordering=g.ordering,
+            nature=nature,
+        )
+
+
 def test_interface(chemistry_backend):
     sun.Molecule(
         backend=chemistry_backend,
@@ -2037,7 +2127,13 @@ def test_hao_molecule_edges(chemistry_backend):
     c, c_ref = (m.integral_manager.orbital_coefficients for m in (hao, ref))
     # (psi4 molecules get another AO order than mol)
     overlap = abs(c.T @ hao.integral_manager.overlap_integrals @ c_ref)
-    assert numpy.allclose(overlap.max(axis=1), 1.0, atol=1.0e-4)
+    # the two equivalent hybrids can also come out rotated into each other: orbitals that match
+    # no single orbital of the other set must span the same space as the unmatched ones there
+    mixed, mixed_ref = (overlap.max(axis=a) < 1.0 - 1.0e-4 for a in (1, 0))
+    assert mixed.sum() == mixed_ref.sum() <= 2
+    assert numpy.allclose(
+        (overlap[numpy.ix_(mixed, mixed_ref)] ** 2).sum(axis=1), 1.0, atol=1.0e-4
+    )
     _, edges = mol.use_HAO_orbitals_and_edges()
     assert edges == [(0, 2), (1, 3)]
 

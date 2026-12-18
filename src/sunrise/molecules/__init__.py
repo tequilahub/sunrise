@@ -57,6 +57,7 @@ def Molecule(
     ----------
     geometry : str, optional
         Molecular geometry as string, or filename of an xyz file (ending ``.xyz``).
+        Not needed if the integrals are given, e.g. for lattice or nuclear models.
     basis_set : str, optional
         Basis set name as understood by Psi4 and PySCF, e.g. ``"sto-3g"`` (minimal), ``"6-31g"``,
         ``"6-31g*"``, ``"cc-pvdz"``, ``"cc-pvtz"``, ``"aug-cc-pvdz"`` or ``"def2-svp"``. Without a
@@ -75,7 +76,9 @@ def Molecule(
         Name of the molecule. Default is deduced from the geometry (and vice versa the geometry is read from ``name.xyz``).
     *args, **kwargs
         Passed to the molecule class, e.g. ``charge``, ``frozen_core``, ``active_orbitals``, ``transformation``,
-        ``n_pno``, or the integrals for the base backend. ``units`` defaults to ``"angstrom"``.
+        ``n_pno``, or the integrals for the base backend: ``one_body_integrals``, ``two_body_integrals``
+        (with ``ordering``, e.g. ``"chem"``), ``nuclear_repulsion`` (constant term) and ``n_electrons``,
+        which is required without geometry. ``units`` defaults to ``"angstrom"``.
         For ``nature="hybrid"`` ``select`` sets the encoding of the orbitals.
         ``cholesky_tolerance`` (float) stores Cholesky vectors of the two-body integrals up to this
         tolerance instead of the N**4 tensor; ``False`` keeps the exact integrals. By default PySCF
@@ -90,7 +93,16 @@ def Molecule(
     Raises
     ------
     TequilaException
-        If the nature is unknown.
+        If the nature is unknown, ``n_electrons`` is missing for a molecule without geometry, the
+        electrons do not fit into the orbitals of the integrals, or the integrals have more orbitals
+        than the geometry has basis functions in ``basis_set``.
+
+    Notes
+    -----
+    A molecule without geometry has no atoms: ``plot_MO``, ``MoleculeToPyscf`` and other
+    features that need them raise a ``TequilaException``. Given integrals keep all their orbitals,
+    ``frozen_core`` defaults to False for them. With a geometry as well, the atoms give the number
+    of electrons unless ``n_electrons`` is given.
 
     See Also
     --------
@@ -104,9 +116,46 @@ def Molecule(
     >>> import sunrise as sun
     >>> mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", backend="pyscf")
     >>> fmol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", nature="fermionic")
+    >>> hubbard = sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4, ordering="chem")
     """
     if "units" not in kwargs:
         kwargs["units"] = "angstrom"
+    if "one_body_integrals" in kwargs:
+        # the atoms must not decide the active space of the given integrals
+        kwargs.setdefault("frozen_core", False)
+        n_orbitals = len(kwargs["one_body_integrals"])
+        n_electrons = kwargs.get("n_electrons")
+        if geometry is not None:
+            parameters = ParametersQC(
+                geometry=geometry, units=kwargs["units"], charge=kwargs.get("charge", 0)
+            )
+            if n_electrons is None:
+                n_electrons = parameters.total_n_electrons
+            if basis_set is not None:
+                try:
+                    n_basis = pyscf.gto.M(
+                        atom=parameters.get_geometry(ghost="pyscf"),
+                        basis=basis_set,
+                        charge=parameters.charge,
+                        spin=parameters.total_n_electrons % 2,
+                        verbose=0,
+                    ).nao
+                except Exception:  # noqa: BLE001
+                    n_basis = n_orbitals  # basis unknown to PySCF, nothing to compare
+                if n_orbitals > n_basis:
+                    raise TequilaException(
+                        f"the integrals have {n_orbitals} orbitals, but the geometry has only {n_basis} "
+                        f"basis functions in {basis_set}: integrals and geometry do not match"
+                    )
+        if n_electrons is not None and n_electrons > 2 * n_orbitals:
+            raise TequilaException(
+                f"{n_electrons} electrons do not fit into the {n_orbitals} orbitals of the integrals"
+                + (
+                    ", the geometry does not match the integrals"
+                    if "n_electrons" not in kwargs
+                    else ""
+                )
+            )
     if nature.lower() in ("qubit", "q", "tequila", "t"):
         return QubitMolecule(
             *args,
@@ -308,6 +357,7 @@ def load_molecule(
         active_orbitals=data["active_orbitals"],
         reference_orbitals=data["reference_orbitals"],
         frozen_orbitals=[],  # the active space is given, no core is frozen on top of it
+        n_electrons=2 * len(data["reference_orbitals"]),  # needed without geometry
         point_group=data["point_group"],
         **kwargs,
     )
