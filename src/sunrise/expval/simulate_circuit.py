@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from numpy import ceil, zeros
+from numpy import array, ceil, zeros
 from numpy.random import multinomial
 from tequila import SUPPORTED_BACKENDS, QCircuit, QubitWaveFunction, TequilaException
 from tequila import simulate as tq_simulate
@@ -12,7 +12,7 @@ from tequila.objective import format_variable_dictionary
 from tequila.objective.objective import Variables
 
 from sunrise.expval import pick_backend
-from sunrise.fermionic_operations import FCircuit
+from sunrise.fermionic_operations import FCircuit, FermionicWaveFunction
 from sunrise.molecules.qubit_base import Molecule
 
 SUPPORTED_FERMIONIC_CIRCUIT_SIMULATOR = ["fqe", "tcc", "spex", "ffsim"]
@@ -50,7 +50,7 @@ def simulate_fcircuit(
     variables: Variables | dict | None,
     backend: str | None = None,
     **kwargs,
-) -> QubitWaveFunction:
+) -> FermionicWaveFunction | QubitWaveFunction:
     """Simulate an FCircuit and return the final wavefunction.
 
     Parameters
@@ -75,8 +75,11 @@ def simulate_fcircuit(
 
     Returns
     -------
-    QubitWaveFunction
-        Final state.
+    FermionicWaveFunction or QubitWaveFunction
+        Final state. The fermionic backends return a ``FermionicWaveFunction``: sparse with
+        ``"spex"``, the CI vector of one sector with ``"ffsim"``, ``"fqe"`` and ``"tcc"``. A
+        tequila backend returns a ``QubitWaveFunction``. With ``samples`` the counts of the
+        determinants are returned in the same type.
 
     Raises
     ------
@@ -128,10 +131,13 @@ def simulate_fcircuit(
             wfn = simulator(U=U, variables=variables, **kwargs)
             if samples is None:
                 return wfn
-            # measured counts in the computational basis, as tequila returns them
-            probabilities = abs(wfn.to_array()) ** 2
+            # measured counts of the determinants, only over those with an amplitude
+            keys, amplitudes = zip(*wfn.raw_items())
+            probabilities = abs(array(amplitudes)) ** 2
             counts = multinomial(samples, probabilities / probabilities.sum())
-            return QubitWaveFunction.from_array(counts)
+            return FermionicWaveFunction(
+                {k: c for k, c in zip(keys, counts) if c}, wfn.n_orb, wfn.nelec
+            )
         else:
             raise TequilaException(f"Backend {backend} not installed.")
     elif (
