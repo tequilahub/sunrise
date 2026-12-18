@@ -285,6 +285,9 @@ class QuantumChemistryBase:
             )
             if not parameters["description"]:
                 parameters["description"] = comment
+        elif (parameters["geometry"] or "").split(".")[-1] == "zmat":
+            with open(parameters["geometry"], "r") as file:
+                parameters["geometry"] = file.read()
 
         transformation = None
         if isinstance(self.transformation, EncodingBase):
@@ -1176,14 +1179,23 @@ class QuantumChemistryBase:
         return generate_loewdin_molecule(self, inplace=inplace, core=core, **kwargs)
 
     def get_xyz(self) -> str:
-        """Return the geometry as a string in xyz format."""
-        geom = self.parameters.get_geometry()
-        f = ""
-        f += f"{len(geom)}\n"
-        f += f"{self.parameters.name}\n"
-        for at in geom:
-            f += f"{at[0]} {at[1][0]} {at[1][1]} {at[1][2]}\n"
-        return f
+        """Return the geometry in xyz format, in angstrom, ghost atoms as ``ghost:H``.
+
+        See Also
+        --------
+        ParametersQC.get_xyz : Other units and ghost atom formats.
+        """
+        return self.parameters.get_xyz()
+
+    def get_zmatrix(self) -> str:
+        """Return the geometry as a Z-matrix, in angstrom and degrees, ghost atoms as ``ghost:H``.
+
+        See Also
+        --------
+        get_xyz : The geometry in Cartesian coordinates, also of a molecule given as Z-matrix.
+        ParametersQC.get_zmatrix : How the reference atoms are chosen.
+        """
+        return self.parameters.get_zmatrix()
 
     def get_spa_edges(self, use_active: bool = True, **kwargs):
         """Return the SPA edges determined by the pure Python JANPA CLPO algorithm.

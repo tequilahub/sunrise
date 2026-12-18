@@ -980,6 +980,50 @@ def test_hybrid_backends(backend, basis_set, tmp_path, monkeypatch):
     assert numpy.isclose(result.energy, qmol.compute_energy("fci"), atol=1.0e-5)
 
 
+@pytest.mark.parametrize("backend, basis_set", BACKENDS_AND_BASIS_SETS)
+def test_zmatrix_geometry(backend, basis_set, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    # the same H4 twisted by a 90 degree dihedral, as Z-matrix and as xyz
+    zmatrix = "H\nH 1 0.75\nH 2 1.5 1 90\nH 3 0.75 2 90 1 90"
+    xyz = "H 0 0 0\nH 0 0 0.75\nH 1.5 0 0.75\nH 1.5 0.75 0.75"
+    zmol, mol = (
+        sun.Molecule(
+            geometry=geometry, basis_set=basis_set, units="angstrom", backend=backend
+        )
+        for geometry in (zmatrix, xyz)
+    )
+    coordinates = [
+        numpy.array([c for _, c in m.parameters.get_geometry()]) for m in (zmol, mol)
+    ]
+    distances = [
+        numpy.linalg.norm(c[:, None] - c[None, :], axis=-1) for c in coordinates
+    ]
+    assert numpy.allclose(*distances)
+    assert zmol.parameters.get_atoms() == mol.parameters.get_atoms()
+    assert numpy.isclose(zmol.compute_energy("fci"), mol.compute_energy("fci"))
+
+    # back to a Z-matrix and again to coordinates: the same molecule, not its mirror image
+    back = numpy.array(
+        [
+            c
+            for _, c in sun.Molecule(
+                geometry=mol.get_zmatrix(),
+                basis_set=basis_set,
+                units="angstrom",
+                backend=backend,
+            ).parameters.get_geometry()
+        ]
+    )
+    original = coordinates[1]
+    assert numpy.allclose(
+        numpy.linalg.norm(back[:, None] - back[None, :], axis=-1), distances[1]
+    )
+    assert numpy.isclose(
+        numpy.linalg.det(back[1:] - back[0]),
+        numpy.linalg.det(original[1:] - original[0]),
+    )
+
+
 def _ground_state_energy(mol):
     # lowest eigenvalue of the hamiltonian, whatever the nature returns
     H = mol.make_hamiltonian()
@@ -2121,7 +2165,7 @@ def test_ghost_atom_far(chemistry_backend):
     assert numpy.isclose(fci0, fci1, atol=1.0e-4)
 
 
-def test_ghost_atom(chemistry_backend):
+def test_ghost_atom(chemistry_backend, tmp_path):
     mol = sun.Molecule(
         backend=chemistry_backend,
         geometry="H 0.0 0.0 0.0\nLi 0.0 0.0 1.",
@@ -2138,6 +2182,17 @@ def test_ghost_atom(chemistry_backend):
     fci1 = mol.compute_energy("fci")
     mol.make_molecule().get_molecular_hamiltonian()  # ensure that openfermion doesn't break with the ghost atom
     assert fci0 > fci1
+
+    # the written geometries are read back with the ghost atom
+    (tmp_path / "lih.xyz").write_text(mol.get_xyz())
+    for geometry in (str(tmp_path / "lih.xyz"), mol.get_zmatrix()):
+        parameters = sunrise.molecules.qubit_base.chemistry_tools.ParametersQC(
+            geometry=geometry, units="angstrom", basis_set="6-31G"
+        )
+        assert parameters.get_atoms(ghost="pyscf") == mol.parameters.get_atoms(
+            ghost="pyscf"
+        )
+        assert parameters.total_n_electrons == mol.parameters.total_n_electrons
 
 
 def test_ghost_atom_formats(chemistry_backend):
@@ -2540,14 +2595,30 @@ def test_save_load_function_transformation(chemistry_backend, tmp_path, monkeypa
     assert loaded.make_hamiltonian() == mol.make_hamiltonian()
 
 
-def test_save_load_xyz_geometry(chemistry_backend, tmp_path, monkeypatch):
-    # the coordinates are stored, not the name of the xyz file
+@pytest.mark.parametrize(
+    "filename, content",
+    [
+        (
+            "h4.xyz",
+            "4\nhydrogen chain\nH 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5\n",
+        ),
+        ("h4.zmat", "H\nH 1 1.5\nH 2 1.5 1 180\nH 3 1.5 2 180 1 0\n"),
+    ],
+)
+def test_save_load_geometry_file(
+    chemistry_backend, filename, content, tmp_path, monkeypatch
+):
+    # the coordinates are stored, not the name of the file
     monkeypatch.chdir(tmp_path)
-    with open("h4.xyz", "w") as f:
-        f.write(
-            "4\nhydrogen chain\nH 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5\n"
-        )
-    mol = sun.Molecule(geometry="h4.xyz", basis_set="sto-3g", backend=chemistry_backend)
+    with open(filename, "w") as f:
+        f.write(content)
+    # description=None used to crash with a geometry file
+    mol = sun.Molecule(
+        geometry=filename,
+        basis_set="sto-3g",
+        backend=chemistry_backend,
+        description=None,
+    )
     H = mol.make_hamiltonian()
     loaded = save_and_load(mol, tmp_path, monkeypatch)
 
