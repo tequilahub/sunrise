@@ -22,7 +22,7 @@ double_occupancy = sum(n(2 * i) * n(2 * i + 1) for i in range(L)) * (1 / L)
 
 # start: electron pairs on the first three sites (initial states list spin up first, then spin down)
 circuit = sun.FCircuit(initial_state="1*|111000111000>")
-for layer in range(3):  # move electrons (UR) and pairs (UC) between neighbouring sites
+for layer in range(3):  # pair hopping (UC) and hopping (UR) between neighbouring sites
     for i in range(L - 1):
         circuit += UC(i, i + 1, ("c", layer, i)) + UR(i, i + 1, ("r", layer, i))
 

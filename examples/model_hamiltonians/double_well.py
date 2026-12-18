@@ -13,7 +13,7 @@ H = sum(
     for s in (0, 1)
 )
 
-# the electron starts on site 0 and tunnels to site 1
+# the electron starts on site 0; the hopping gate UR moves it to site 1
 U = sun.FCircuit(initial_state="1*|1000>") + UR(0, 1, "a")
 result = sun.minimize(sun.ExpectationValue(U=U, H=H))
 

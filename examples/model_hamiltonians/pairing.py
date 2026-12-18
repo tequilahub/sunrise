@@ -19,7 +19,7 @@ H += sum(
     for q in range(M)
 )
 
-# start: pairs in the four lowest levels, then move pairs between all levels (UpCCGD)
+# start: pairs in the four lowest levels, then pair hopping (UC) between all levels
 circuit = sun.FCircuit(initial_state="1*|1111000011110000>")
 for p in range(M):
     for q in range(p + 1, M):
