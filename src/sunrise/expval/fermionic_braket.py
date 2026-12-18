@@ -283,6 +283,17 @@ def _grad_FermBraket(objective: FermBraketImpl, variable: Variable = None) -> Ob
     if variable not in objective.extract_variables():
         return 0.0
 
+    if any(
+        gate.indices is None and not gate.commuting
+        for U in (objective.bra, objective.ket)
+        for gate in U.gates
+        if variable in gate.extract_variables()
+    ):
+        # no shift rule at the fermionic level: differentiate the qubit circuit (a Trotter product) with tequila
+        from .tequila_expval import TequilaBraket
+
+        return tqgrad(TequilaBraket(objective), variable)
+
     dO = Objective()
     for is_bra, U in [(True, objective.bra), (False, objective.ket)]:
         for i, gate in enumerate(U.gates):
@@ -336,10 +347,6 @@ def _shifted_gates(gate: FGateImpl) -> list[tuple[Callable, float]]:
             return [g]
 
         return [(shift_excitation, 1.0)]
-    if not gate.commuting:
-        raise TequilaException(
-            "Gradients through a GenericFermionicOperation with non-commuting terms are not supported"
-        )
     G = gate.generators[0]
     parts = []
     terms = dict(G.terms)

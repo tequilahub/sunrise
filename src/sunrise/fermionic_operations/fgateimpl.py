@@ -691,10 +691,10 @@ class GenericFermionicOperationImpl(FGateImpl):
 
     Otherwise (for example a full Hamiltonian) the gate is :math:`e^{-i \frac{\theta}{2} G}` exactly
     on the fermionic simulators: ffsim exponentiates :math:`G`, spex exponentiates it on the
-    determinants it connects to the state, FQE in the fixed :math:`N, S_z` sector. Gradients
-    through such a gate raise a ``TequilaException``. ``FCircuit.to_qcircuit`` compiles it to a
-    Trotter product with ``trotter_steps`` steps, which is only approximate. tcc does not run
-    the gate.
+    determinants it connects to the state, FQE in the fixed :math:`N, S_z` sector. There is no
+    shift rule for such a gate: ``sun.grad`` differentiates the qubit circuit with tequila
+    instead, and ``FCircuit.to_qcircuit`` compiles it to a Trotter product with
+    ``trotter_steps`` steps, which is only approximate. tcc does not run the gate.
     """
 
     def __init__(

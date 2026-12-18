@@ -1421,8 +1421,10 @@ def test_generic_fermionic_operation_noncommuting_qubits_and_grad():
         E = Braket(ket=U, mol=mol, operator=O)
         errors.append(abs(sun.simulate(E, {"g": 0.6}, backend="tequila") - ref))
     assert errors[1] < 1e-2 * errors[0] and errors[1] < 1e-3
-    with pytest.raises(tq.TequilaException):  # gradient
-        sun.grad(E, "g")
+    # the gradient is the one of the Trotter circuit, taken by tequila
+    dE = sun.simulate(sun.grad(E, "g"), {"g": 0.6}, backend="tequila")
+    f = lambda x: sun.simulate(E, {"g": x}, backend="tequila")
+    assert isclose(dE, (f(0.6 + 1e-4) - f(0.6 - 1e-4)) / 2e-4, atol=1e-6)
 
 
 def test_generic_fermionic_operation_list():

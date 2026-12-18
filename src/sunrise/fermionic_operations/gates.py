@@ -373,7 +373,7 @@ def GenericFermionicOperation(
     -----
     The tcc backend does not run this gate. If the terms commute, gradients take the shift rule of
     the excitations for each term with its conjugate, so they cost four evaluations per pair of
-    terms. If they do not, gradients raise a ``TequilaException``, and compiling to qubits
+    terms. If they do not, ``sun.grad`` differentiates the qubit circuit with tequila, and compiling to qubits
     (``FCircuit.to_qcircuit``, the ``tequila`` backend) gives a Trotter product with
     ``trotter_steps`` steps instead of the exact gate, which the fermionic simulators apply.
 
