@@ -14,7 +14,7 @@ Entry point of sunrise. `sun.Molecule(...)` returns a molecule holding the integ
 
 Integrals come from [PySCF](https://pyscf.org/), [Psi4](https://psicode.org/), [NWChem](https://nwchemgit.github.io/) or [MADNESS](https://github.com/m-a-d-n-e-s-s/madness) (PNO-based basis-set-free orbitals, [Kottmann et al., JPCL 2021](https://doi.org/10.1021/acs.jpclett.0c03410)).
 
-Above 2 GB of two-body integrals, PySCF and Psi4 store Cholesky vectors instead (tolerance 1e-8); `cholesky_tolerance=False` keeps the exact ones.
+Above 2 GB of two-body integrals, PySCF and Psi4 store Cholesky vectors instead (tolerance 1e-8); `cholesky_tolerance=False` keeps the exact ones. `mol.get_stored_integrals()` returns the integrals in whichever form is stored, and the integral functions of `mol.integral_manager` (`transform_two_body_integrals`, `pair_integrals`, `coulomb`, `exchange`, …) take either, so code reading them never needs to know which.
 
 Any fermionic Hamiltonian can be given by its integrals instead, e.g. a Hubbard chain or a nuclear pairing model.
 No geometry is needed then, but `n_electrons` is; features that need atoms (`plot_MO`, `MoleculeToPyscf`, core orbitals, Psi4 and PySCF methods other than FCI) raise an error.

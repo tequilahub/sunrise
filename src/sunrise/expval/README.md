@@ -21,6 +21,9 @@ Everything needed to evaluate $\langle\psi|H|\psi\rangle$ (and overlaps $\langle
 
 - `minimize` – optimize the circuit parameters; `save_to="run"` writes the history and the final variables (load them back with `sun.Variables.load("run_variables.json")`, needs tequilahub/tequila#482).
 - `optimize_orbitals` – orbital optimization around a fixed circuit, a cheap way to boost compact ansätze such as SPA ([Mizukami et al., PRR 2020](https://doi.org/10.1103/PhysRevResearch.2.033421)).
+- `spa_breathing_orbitals` – SPA energy of one structure (e.g. CLPO edges) with read-out angles and optimized ("breathing") orbitals.
+  No circuit is simulated: angles and orbital rotations follow from the integrals, so molecules with hundreds of orbitals
+  are feasible ([example](../../../examples/spa_breathing_orbitals/cyclohexane.py), cyclohexane in cc-pVTZ). `res.molecule` and `res.variables` give the SPA circuit of the result.
 - noise and devices (optional) – `noise` and `device` (with `samples`) run on a tequila
   qubit simulator. Install `pip install qiskit-aer` (recommended, picked first); `cirq` (`cirq-core cirq-google`),
   `pyquil` (with Rigetti's qvm and quilc) or `qibo` also work, picked in this order or chosen with `backend=`.
@@ -54,8 +57,12 @@ print(sun.simulate(S, variables=result.variables))  # 0.978
 opt = sun.optimize_orbitals(molecule=mol, circuit=U, silent=True)
 print(result.energy, opt.energy)  # -1.8637 -1.8659 (Hartree)
 
+# the same SPA with optimized orbitals, without simulating a circuit
+res = sun.spa_breathing_orbitals(mol, edges=[(0, 2), (1, 3)])
+print(res.energy_start, res.energy)  # -1.8637 -1.8659
+
 # noisy energy, needs pip install qiskit-aer
 noisy = sun.simulate(E, result.variables, samples=1000, noise=BitFlip(0.01, 1))
 ```
 
-**See also:** [tests](../../../tests/test_fermionic_expval.py) · [mixed qubit/fermionic tests](../../../tests/test_mixed_expval.py)
+**See also:** [tests](../../../tests/test_fermionic_expval.py) · [mixed qubit/fermionic tests](../../../tests/test_mixed_expval.py) · [breathing orbitals tests](../../../tests/test_spa_breathing_orbitals.py) and [example](../../../examples/spa_breathing_orbitals/cyclohexane.py)

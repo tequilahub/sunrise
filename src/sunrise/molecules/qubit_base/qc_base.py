@@ -2149,6 +2149,33 @@ class QuantumChemistryBase:
         """
         return self.integral_manager.get_cholesky_integrals(*args, **kwargs)
 
+    def get_stored_integrals(self, *args, **kwargs):
+        """Return the constant part, the one-body integrals and the two-body integrals in the stored form.
+
+        The two-body integrals are Cholesky vectors for large molecules (chosen automatically
+        when the molecule is created) and the exact tensor otherwise; the integral functions of
+        ``IntegralManager`` take either, so the caller does not need to know which.
+
+        Parameters
+        ----------
+        orbital_coefficients : numpy.ndarray, optional
+            Coefficients C[basis function, orbital] over the full basis. Default are the stored ones.
+        ordering : str, optional
+            Ordering of exact two-body integrals; Cholesky vectors are always in chem ordering.
+            Default is "chem".
+
+        Returns
+        -------
+        tuple
+            ``(c, h, g)``, see ``IntegralManager.get_stored_integrals``.
+
+        Examples
+        --------
+        >>> c, h, g = mol.get_stored_integrals()
+        >>> J, K = mol.integral_manager.pair_integrals(g)
+        """
+        return self.integral_manager.get_stored_integrals(*args, **kwargs)
+
     def compute_one_body_integrals(self):
         """Return the one-body integrals."""
         _c, h1, _h2 = self.get_integrals()
