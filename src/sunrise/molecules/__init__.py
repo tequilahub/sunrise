@@ -8,6 +8,7 @@ import warnings
 from collections.abc import Callable
 
 import h5py
+import numpy
 import pyscf
 from numpy import ndarray
 from pyscf.gto import Mole
@@ -76,11 +77,18 @@ def Molecule(
     name : str, optional
         Name of the molecule. Default is deduced from the geometry (and vice versa the geometry is read from ``name.xyz``).
     *args, **kwargs
-        Passed to the molecule class, e.g. ``charge``, ``frozen_core``, ``active_orbitals``, ``transformation``,
+        Passed to the molecule class, e.g. ``charge``, ``multiplicity``, ``frozen_core``, ``active_orbitals``,
+        ``transformation``,
         ``n_pno``, or the integrals for the base backend: ``one_body_integrals``, ``two_body_integrals``
         (with ``ordering``, e.g. ``"chem"``), ``nuclear_repulsion`` (constant term) and ``n_electrons``,
         which is required without geometry. ``units`` defaults to ``"angstrom"``.
         For ``nature="hybrid"`` ``select`` sets the encoding of the orbitals.
+        An odd number of electrons gives a doublet unless ``multiplicity`` is given. Open shells are
+        high spin (restricted open-shell Hartree-Fock): ``multiplicity - 1`` singly occupied orbitals,
+        all spin up, see ``n_alpha`` and ``n_beta``. ``singly_occupied_orbitals`` (with
+        ``reference_orbitals``) chooses them, by default the lowest ones after the doubly occupied.
+        Methods built on electron pairs (SPA, UpCCGSD, hard-core bosons, closed-shell UCCSD) raise
+        for open shells. MADNESS supports closed shells only.
         ``cholesky_tolerance`` (float) stores Cholesky vectors of the two-body integrals up to this
         tolerance instead of the N**4 tensor; ``False`` keeps the exact integrals. By default PySCF
         and Psi4 switch to tolerance 1e-8 (with a warning) when the exact integrals would take more
@@ -264,7 +272,12 @@ def MoleculeFromSunrise(
         one_body_integrals=h,
         two_body_integrals=g,
         nuclear_repulsion=c,
-        **kwargs,
+        **{
+            # the integrals are in the active space, so are the indices
+            "reference_orbitals": [o.idx for o in mol.reference_orbitals],
+            "singly_occupied_orbitals": [o.idx for o in mol.singly_occupied_orbitals],
+            **kwargs,
+        },
     )
 
 
@@ -352,13 +365,17 @@ def load_molecule(
                 for k, v in data["transformation"]["arguments"].items()
             }
         )
+    # files saved before open-shell support have no singly occupied orbitals
+    singly_occupied = list(data.get("singly_occupied_orbitals", []))
     mol = backends[backend](
         parameters=ParametersQC(**data["parameters"]),
         nuclear_repulsion=data["constant_term"],
         active_orbitals=data["active_orbitals"],
         reference_orbitals=data["reference_orbitals"],
+        singly_occupied_orbitals=singly_occupied,
         frozen_orbitals=[],  # the active space is given, no core is frozen on top of it
-        n_electrons=2 * len(data["reference_orbitals"]),  # needed without geometry
+        n_electrons=2 * len(data["reference_orbitals"])
+        + len(singly_occupied),  # needed without geometry
         point_group=data["point_group"],
         **kwargs,
     )
@@ -538,6 +555,14 @@ def MoleculeFromPyscf(
         orbital_energies = (
             mf.mo_energy
         )  # would be weird to provide orbital energies but not mo_coeff
+        if molecule.spin:
+            # ROHF orbitals with two and one (spin-up) electrons
+            kwargs.setdefault(
+                "reference_orbitals", numpy.flatnonzero(mf.mo_occ == 2).tolist()
+            )
+            kwargs.setdefault(
+                "singly_occupied_orbitals", numpy.flatnonzero(mf.mo_occ == 1).tolist()
+            )
     irreps = ["a1" for _ in range(len(mo_coeff))]
     if molecule.irrep_name is not None:
         try:

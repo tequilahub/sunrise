@@ -2747,3 +2747,64 @@ def test_cholesky_automatic(chemistry_backend, monkeypatch):
     assert isinstance(mol.integral_manager.two_body_integrals, CholeskyTensor)
     exact = sun.Molecule(**kwargs, cholesky_tolerance=False)
     assert not isinstance(exact.integral_manager.two_body_integrals, CholeskyTensor)
+
+
+OPEN_SHELL = [
+    ("O 0 0 0\nH 0 0 0.97", {}, (4, 3)),  # OH doublet, frozen core
+    ("O 0 0 0\nO 0 0 1.21", {"multiplicity": 3}, (7, 5)),  # O2 triplet
+    ("H 0 0 0\nH 0 0 0.74", {"charge": 1}, (1, 0)),  # H2+
+]
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize(
+    "backend",
+    [b for b, has in [("pyscf", HAS_PYSCF)] if has],
+)
+@pytest.mark.parametrize("geometry, kwargs, electrons", OPEN_SHELL)
+def test_open_shell_molecule(backend, geometry, kwargs, electrons):
+    """ROHF high-spin molecules: electrons per spin, HF and FCI as in PySCF, reference state energy."""
+    from pyscf import gto, mcscf, scf
+
+    mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend=backend, **kwargs)
+    assert (mol.n_alpha, mol.n_beta) == electrons
+    assert mol.parameters.multiplicity == electrons[0] - electrons[1] + 1
+    assert not mol.is_closed_shell()
+
+    pyscf_mol = gto.M(
+        atom=geometry.replace("\n", ";"),
+        basis="sto-3g",
+        charge=kwargs.get("charge", 0),
+        spin=mol.parameters.multiplicity - 1,
+        verbose=0,
+    )
+    rohf = scf.RHF(pyscf_mol).run(conv_tol=1e-10)
+    U = mol.prepare_reference()
+    reference = simulate(ExpectationValue(H=mol.make_hamiltonian(), U=U))
+    assert reference == pytest.approx(rohf.e_tot, abs=1e-6)
+    if backend != "psi4":
+        # psi4 runs density-fitted HF by default
+        assert mol.compute_energy("hf") == pytest.approx(rohf.e_tot, abs=1e-6)
+    # FCI in the active space: frozen core as in the molecule
+    exact = mcscf.CASCI(rohf, mol.n_orbitals, (mol.n_alpha, mol.n_beta)).kernel()[0]
+    if mol.n_alpha + mol.n_beta > 1:  # psi4's detci needs two determinants
+        assert mol.compute_energy("fci") == pytest.approx(exact, abs=1e-6)
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize(
+    "backend",
+    [b for b, has in [("pyscf", HAS_PYSCF)] if has],
+)
+def test_open_shell_ccsd(backend):
+    """ROHF-based CCSD of OH as in PySCF (psi4 is left out: its density-fitted HF shifts it)."""
+    from pyscf import cc, gto, scf
+
+    mol = sun.Molecule(
+        geometry="O 0 0 0\nH 0 0 0.97", basis_set="sto-3g", backend=backend
+    )
+    rohf = scf.RHF(
+        gto.M(atom="O 0 0 0;H 0 0 0.97", basis="sto-3g", spin=1, verbose=0)
+    ).run(conv_tol=1e-10)
+    exact = cc.CCSD(rohf, frozen=1).run().e_tot
+    assert mol.compute_energy("ccsd") == pytest.approx(exact, abs=1e-6)

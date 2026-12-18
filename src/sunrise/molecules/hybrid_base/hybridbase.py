@@ -25,6 +25,7 @@ from sunrise.molecules.qubit_base.chemistry_tools import (
 )
 from sunrise.molecules.qubit_base.encodings import EncodingBase
 from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase as qc_base
+from sunrise.molecules.qubit_base.qc_base import reference_occupations
 
 
 class HybridBase(qc_base):
@@ -125,19 +126,9 @@ class HybridBase(qc_base):
         else:
             self.integral_tresh = 1.0e-6
         self.parameters = parameters
-        if "n_electrons" in kwargs:
-            n_electrons = kwargs["n_electrons"]
-        elif parameters.geometry is not None:
-            n_electrons = parameters.total_n_electrons
-        elif "integral_manager" in kwargs:
-            n_electrons = 2 * len(kwargs["integral_manager"].reference_orbitals)
-        else:
-            raise TequilaException(
-                "n_electrons is required for a molecule without geometry, e.g. sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4)"
-            )
-
-        if reference_orbitals is None:
-            reference_orbitals = [i for i in range(n_electrons // 2)]
+        n_electrons, reference_orbitals, singly_occupied_orbitals = (
+            reference_occupations(parameters, reference_orbitals, kwargs)
+        )
         self._reference_orbitals = reference_orbitals
 
         if orbital_type is None:
@@ -169,6 +160,7 @@ class HybridBase(qc_base):
                 *args,
                 active_orbitals=active_orbitals,
                 reference_orbitals=reference_orbitals,
+                singly_occupied_orbitals=singly_occupied_orbitals,
                 orbitals=orbitals,
                 frozen_orbitals=frozen_orbitals,
                 orbital_type=orbital_type,
@@ -362,6 +354,15 @@ class HybridBase(qc_base):
                 n_orbitals=molecule.n_orbitals,
             )
         parameters = molecule.parameters
+        active_space = molecule.integral_manager.active_space
+        # tequila molecules are closed shell, they have no singly occupied orbitals
+        singly_occupied = getattr(active_space, "singly_occupied_orbitals", [])
+        if parameters.geometry is None:
+            # without atoms the electron count comes from the reference orbitals
+            kwargs.setdefault(
+                "n_electrons",
+                2 * len(active_space.reference_orbitals) + len(singly_occupied),
+            )
 
         return cls(
             *args,
@@ -374,7 +375,8 @@ class HybridBase(qc_base):
             transformation=transformation,
             orbital_type=molecule.integral_manager._orbital_type,
             parameters=parameters,
-            reference_orbitals=molecule.integral_manager.active_space.reference_orbitals,
+            reference_orbitals=active_space.reference_orbitals,
+            singly_occupied_orbitals=singly_occupied,
             **kwargs,
         )
 

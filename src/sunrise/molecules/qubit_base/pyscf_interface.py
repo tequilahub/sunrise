@@ -101,6 +101,7 @@ class PySCFMixin:
             mol.atom = pyscf_geomstring
             mol.basis = parameters.basis_set
             mol.charge = parameters.charge
+            mol.spin = parameters.multiplicity - 1
 
             if point_group is not None:
                 if point_group.lower() != "c1":
@@ -118,7 +119,7 @@ class PySCFMixin:
 
             mol.build(parse_arg=False)
 
-            # solve restricted HF
+            # solve restricted HF (restricted open-shell if mol.spin > 0)
             mf = pyscf.scf.RHF(mol)
             cholesky_tolerance = kwargs.pop("cholesky_tolerance", None)
             exact_bytes = mol.nao_nr() ** 4 * 8
@@ -160,6 +161,15 @@ class PySCFMixin:
                 mf.verbose = kwargs["verbose"]
 
             mf.kernel()
+            if mol.spin:
+                # ROHF orbitals with two and one (spin-up) electrons, not always the lowest ones
+                kwargs.setdefault(
+                    "reference_orbitals", numpy.flatnonzero(mf.mo_occ == 2).tolist()
+                )
+                kwargs.setdefault(
+                    "singly_occupied_orbitals",
+                    numpy.flatnonzero(mf.mo_occ == 1).tolist(),
+                )
 
             if mol.symmetry:
                 self.irreps = pyscf.symm.label_orb_symm(
@@ -245,7 +255,9 @@ class PySCFMixin:
         """
         c, h1, h2 = self.get_integrals(ordering="chem")
         norb = self.n_orbitals
-        nelec = self.n_electrons
+        nelec = (self.n_alpha, self.n_beta)
+        if use_hcb:
+            self.is_closed_shell(verify=True)
 
         if ci0 is not None:
             ci0 = self.create_ci_vector(ci0, use_hcb=use_hcb)
@@ -275,10 +287,11 @@ class PySCFMixin:
                 e = [e]
             wfns = []
             energies = [x + c for x in e]
-            alpha_strs = fci.cistring.make_strings(range(norb), nelec // 2)
+            alpha_strs = fci.cistring.make_strings(range(norb), self.n_alpha)
+            beta_strs = fci.cistring.make_strings(range(norb), self.n_beta)
             for fcivec in fcivecs:
                 # direct_nosym returns flat CI vectors
-                fcivec = fcivec.reshape(len(alpha_strs), len(alpha_strs))
+                fcivec = fcivec.reshape(len(alpha_strs), len(beta_strs))
                 if use_hcb:
                     # sparse: a dense 2**n array runs out of memory for larger active spaces
                     wfn = QubitWaveFunction(norb, numbering=BitNumbering.LSB)
@@ -287,7 +300,6 @@ class PySCFMixin:
                         merged_str = int(alpha_str_b, 2)
                         wfn[merged_str] = fcivec[i, i]
                 else:
-                    beta_strs = alpha_strs.copy()
                     wfn = QubitWaveFunction(2 * norb, numbering=BitNumbering.LSB)
                     for i, alpha_str in enumerate(alpha_strs):
                         for j, beta_str in enumerate(beta_strs):
@@ -356,9 +368,10 @@ class PySCFMixin:
             )
 
         norb = self.n_orbitals
-        nelec = self.n_electrons
-        neleca = (nelec + 1) // 2
-        nelecb = nelec // 2
+        neleca = self.n_alpha
+        nelecb = self.n_beta
+        if use_hcb:
+            self.is_closed_shell(verify=True)
 
         expected_len = 2 ** (2 * norb) if not use_hcb else 2**norb
         if wfn.size != expected_len:
@@ -461,14 +474,15 @@ class PySCFMixin:
         else:
             c, h1, h2 = self.get_integrals(ordering="mulliken")
         norb = self.n_orbitals
-        nelec = self.n_electrons
 
         mo_coeff = numpy.eye(norb)
         mo_occ = numpy.zeros(norb)
-        mo_occ[: nelec // 2] = 2
+        mo_occ[[o.idx for o in self.reference_orbitals]] = 2
+        mo_occ[[o.idx for o in self.singly_occupied_orbitals]] = 1
 
         pyscf_mol = pyscf.gto.M(verbose=0, parse_arg=False)
-        pyscf_mol.nelectron = nelec
+        pyscf_mol.nelectron = self.n_electrons
+        pyscf_mol.spin = self.n_alpha - self.n_beta
         pyscf_mol.incore_anyway = True  # ensure that custom integrals are used
         pyscf_mol.energy_nuc = lambda *args: c
 
@@ -495,18 +509,28 @@ class PySCFMixin:
         if do_not_solve:
             hf.mo_coeff = mo_coeff
             hf.mo_occ = mo_occ
+            if self.n_alpha != self.n_beta:
+                # UCCSD and UCISD convert ROHF to UHF, which needs the orbital energies
+                hf.mo_energy = numpy.diag(hf.get_fock(dm=hf.make_rdm1()))
+                hf.e_tot = hf.energy_tot()
         else:
-            hf.kernel(numpy.diag(mo_occ))
+            dm0 = numpy.diag(mo_occ)
+            if self.n_alpha != self.n_beta:
+                # ROHF takes the spin-up and spin-down densities
+                dm0 = (
+                    numpy.array([numpy.diag(mo_occ > 0), numpy.diag(mo_occ == 2)]) * 1.0
+                )
+            hf.kernel(dm0)
 
         return hf
 
     def _run_ccsd(self, hf=None, **kwargs):
-        """Run and return a PySCF RCCSD calculation."""
+        """Run and return a PySCF CCSD calculation (RCCSD, or UCCSD for open shells)."""
         from pyscf import cc
 
         if hf is None:
             hf = self._get_hf()
-        ccsd = cc.RCCSD(hf)
+        ccsd = cc.CCSD(hf)
         ccsd.kernel()
         return ccsd
 
@@ -518,7 +542,7 @@ class PySCFMixin:
         return ecorr
 
     def _run_cisd(self, hf=None, **kwargs):
-        """Run and return a PySCF RCISD calculation."""
+        """Run and return a PySCF CISD calculation (RCISD, or UCISD for open shells)."""
         from pyscf import ci
 
         if hf is None:
@@ -526,7 +550,7 @@ class PySCFMixin:
         if getattr(hf, "with_df", None) is not None:
             # no density-fitted CISD in PySCF, it needs the integrals (n**4 / 4)
             hf._eri = hf.with_df._cderi.T @ hf.with_df._cderi
-        cisd = ci.RCISD(hf)
+        cisd = ci.CISD(hf)
         cisd.kernel()
         return cisd
 

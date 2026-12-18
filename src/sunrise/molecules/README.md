@@ -61,6 +61,17 @@ Its circuits can be built gate by gate with `mol.UR`, `mol.UC` and `mol.make_exc
 
 Converters: `MoleculeFromPyscf`, `MoleculeToPyscf`, `MoleculeFromOpenFermion`, `MoleculeFromSunrise`.
 
+## Open shells
+
+An odd number of electrons gives a doublet; `multiplicity=` sets a higher spin. The reference is high spin, as restricted open-shell Hartree-Fock (ROHF): `multiplicity - 1` singly occupied orbitals, all spin up (`mol.n_alpha`, `mol.n_beta`, `mol.singly_occupied_orbitals`).
+PySCF, Psi4 and NWChem compute ROHF orbitals; MADNESS supports closed shells only. Methods built on electron pairs (SPA, UpCCGSD, hard-core bosons, closed-shell UCCSD) raise an error for open shells. In hybrid molecules the singly occupied orbitals are always fermionic.
+
+```python
+oh = sun.Molecule(geometry="O 0 0 0\nH 0 0 0.97", basis_set="sto-3g")  # doublet
+o2 = sun.Molecule(geometry="O 0 0 0\nO 0 0 1.21", basis_set="sto-3g", multiplicity=3)
+print(o2.n_alpha, o2.n_beta, o2.compute_energy("ccsd"))
+```
+
 ## NWChem
 
 [NWChem](https://nwchemgit.github.io/) is a program, not a Python package, and is not installed with sunrise. Install it from conda-forge into the environment of sunrise and it is found automatically (the `mpi_ts` builds run without `mpirun`); any other installation is found if `nwchem` is in the `PATH`:

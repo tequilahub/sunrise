@@ -133,7 +133,7 @@ def HyMolecule(
         kwargs.pop("parameters")
     else:
         parameters = ParametersQC(
-            name=name, geometry=geometry, basis_set=basis_set, multiplicity=1, **keyvals
+            name=name, geometry=geometry, basis_set=basis_set, **keyvals
         )
 
     integrals_provided = all(

@@ -33,7 +33,10 @@ from sunrise.molecules.qubit_base.chemistry_tools import (
     NBodyTensor,
     ParametersQC,
 )
-from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
+from sunrise.molecules.qubit_base.qc_base import (
+    QuantumChemistryBase,
+    reference_occupations,
+)
 
 from ...expval import Braket
 
@@ -114,19 +117,9 @@ class FermionicBase(QuantumChemistryBase):
             self.fermionic_backend = kwargs["fermionic_backend"]
             kwargs.pop("fermionic_backend")
         self.parameters = parameters
-        if "n_electrons" in kwargs:
-            n_electrons = kwargs["n_electrons"]
-        elif parameters.geometry is not None:
-            n_electrons = parameters.total_n_electrons
-        elif "integral_manager" in kwargs:
-            n_electrons = 2 * len(kwargs["integral_manager"].reference_orbitals)
-        else:
-            raise TequilaException(
-                "n_electrons is required for a molecule without geometry, e.g. sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4)"
-            )
-
-        if reference_orbitals is None:
-            reference_orbitals = [i for i in range(n_electrons // 2)]
+        n_electrons, reference_orbitals, singly_occupied_orbitals = (
+            reference_occupations(parameters, reference_orbitals, kwargs)
+        )
         self._reference_orbitals = reference_orbitals
 
         if orbital_type is None:
@@ -159,6 +152,7 @@ class FermionicBase(QuantumChemistryBase):
                 *args,
                 active_orbitals=active_orbitals,
                 reference_orbitals=reference_orbitals,
+                singly_occupied_orbitals=singly_occupied_orbitals,
                 orbitals=orbitals,
                 frozen_orbitals=frozen_orbitals,
                 orbital_type=orbital_type,
@@ -205,10 +199,14 @@ class FermionicBase(QuantumChemistryBase):
             active_orbitals = kwargs["active_orbitals"]
             kwargs.pop("active_orbitals")
         parameters = molecule.parameters
+        active_space = molecule.integral_manager.active_space
+        # tequila molecules are closed shell, they have no singly occupied orbitals
+        singly_occupied = getattr(active_space, "singly_occupied_orbitals", [])
         if parameters.geometry is None:
             # without atoms the electron count comes from the reference orbitals
             kwargs.setdefault(
-                "n_electrons", 2 * len(molecule.integral_manager.reference_orbitals)
+                "n_electrons",
+                2 * len(active_space.reference_orbitals) + len(singly_occupied),
             )
         return cls(
             *args,
@@ -220,7 +218,8 @@ class FermionicBase(QuantumChemistryBase):
             active_orbitals=active_orbitals,
             orbital_type=molecule.integral_manager._orbital_type,
             parameters=parameters,
-            reference_orbitals=molecule.integral_manager.active_space.reference_orbitals,
+            reference_orbitals=active_space.reference_orbitals,
+            singly_occupied_orbitals=singly_occupied,
             **kwargs,
         )
 

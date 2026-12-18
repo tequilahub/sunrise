@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import copy
 import inspect
+import itertools
 import json
 import numbers
 import typing
@@ -39,6 +40,7 @@ from .chemistry_tools import (
     IntegralManager,
     NBodyTensor,
     ParametersQC,
+    check_multiplicity,
     to_json_data,
 )
 from .encodings import EncodingBase, known_encodings
@@ -60,6 +62,67 @@ except Exception:  # noqa: BLE001
 import warnings
 
 OPTIMIZED_ORDERING = "Optimized"
+
+
+def reference_occupations(
+    parameters: ParametersQC, reference_orbitals: list | None, kwargs: dict
+) -> tuple[int, list, list]:
+    """Return the number of electrons and the doubly and singly occupied reference orbitals of a new molecule.
+
+    The reference is high-spin: ``multiplicity - 1`` singly occupied orbitals, all spin up. The
+    multiplicity comes from ``parameters`` (the lowest one for an odd count) and is stored there.
+
+    Parameters
+    ----------
+    parameters : ParametersQC
+        Parameters of the molecule; its multiplicity is updated.
+    reference_orbitals : list of int or None
+        Doubly occupied orbitals (total indices). Default is the lowest ones.
+    kwargs : dict
+        Keyword arguments of the molecule: ``n_electrons`` and ``singly_occupied_orbitals``
+        (popped, default the lowest orbitals that are not doubly occupied) are read,
+        ``integral_manager`` gives the electrons if neither the geometry nor ``n_electrons`` does.
+
+    Returns
+    -------
+    tuple of (int, list of int, list of int)
+
+    Raises
+    ------
+    TequilaException
+        If the number of electrons is unknown, or the multiplicity does not fit it.
+    """
+    singly_occupied_orbitals = kwargs.pop("singly_occupied_orbitals", None)
+    if "n_electrons" in kwargs:
+        n_electrons = kwargs["n_electrons"]
+    elif parameters.geometry is not None:
+        n_electrons = parameters.total_n_electrons
+    elif "integral_manager" in kwargs:
+        manager = kwargs["integral_manager"]
+        n_electrons = 2 * len(manager.reference_orbitals) + len(
+            manager.singly_occupied_orbitals
+        )
+        singly_occupied_orbitals = [
+            o.idx_total for o in manager.singly_occupied_orbitals
+        ]
+    else:
+        raise TequilaException(
+            "n_electrons is required for a molecule without geometry, e.g. sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4)"
+        )
+    if singly_occupied_orbitals is not None and parameters.multiplicity == 1:
+        parameters.multiplicity = len(singly_occupied_orbitals) + 1
+    parameters.multiplicity = check_multiplicity(n_electrons, parameters.multiplicity)
+    n_unpaired = parameters.multiplicity - 1
+    if reference_orbitals is None:
+        reference_orbitals = list(range((n_electrons - n_unpaired) // 2))
+    if singly_occupied_orbitals is None:
+        free = (i for i in itertools.count() if i not in reference_orbitals)
+        singly_occupied_orbitals = [next(free) for _ in range(n_unpaired)]
+    if len(singly_occupied_orbitals) != n_unpaired:
+        raise TequilaException(
+            f"{len(singly_occupied_orbitals)} singly occupied orbitals do not fit multiplicity {parameters.multiplicity}"
+        )
+    return n_electrons, reference_orbitals, singly_occupied_orbitals
 
 
 class QuantumChemistryBase:
@@ -113,19 +176,9 @@ class QuantumChemistryBase:
         """See the class docstring."""
 
         self.parameters = parameters
-        if "n_electrons" in kwargs:
-            n_electrons = kwargs["n_electrons"]
-        elif parameters.geometry is not None:
-            n_electrons = parameters.total_n_electrons
-        elif "integral_manager" in kwargs:
-            n_electrons = 2 * len(kwargs["integral_manager"].reference_orbitals)
-        else:
-            raise TequilaException(
-                "n_electrons is required for a molecule without geometry, e.g. sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4)"
-            )
-
-        if reference_orbitals is None:
-            reference_orbitals = [i for i in range(n_electrons // 2)]
+        n_electrons, reference_orbitals, singly_occupied_orbitals = (
+            reference_occupations(parameters, reference_orbitals, kwargs)
+        )
         self._reference_orbitals = reference_orbitals
 
         if orbital_type is None:
@@ -158,6 +211,7 @@ class QuantumChemistryBase:
                 *args,
                 active_orbitals=active_orbitals,
                 reference_orbitals=reference_orbitals,
+                singly_occupied_orbitals=singly_occupied_orbitals,
                 orbitals=orbitals,
                 frozen_orbitals=frozen_orbitals,
                 orbital_type=orbital_type,
@@ -215,10 +269,14 @@ class QuantumChemistryBase:
             transformation = molecule.transformation
         parameters = molecule.parameters
         parameters.frozen_core = False
+        active_space = molecule.integral_manager.active_space
+        # tequila molecules are closed shell, they have no singly occupied orbitals
+        singly_occupied = getattr(active_space, "singly_occupied_orbitals", [])
         if parameters.geometry is None:
             # without atoms the electron count comes from the reference orbitals
             kwargs.setdefault(
-                "n_electrons", 2 * len(molecule.integral_manager.reference_orbitals)
+                "n_electrons",
+                2 * len(active_space.reference_orbitals) + len(singly_occupied),
             )
         return cls(
             *args,
@@ -235,7 +293,8 @@ class QuantumChemistryBase:
                 molecule.integral_manager, "_basis_convention", None
             ),
             parameters=parameters,
-            reference_orbitals=molecule.integral_manager.active_space.reference_orbitals,
+            reference_orbitals=active_space.reference_orbitals,
+            singly_occupied_orbitals=singly_occupied,
             **kwargs,
         )
 
@@ -343,6 +402,7 @@ class QuantumChemistryBase:
             "basis_convention": manager._basis_convention,
             "active_orbitals": manager.active_space.active_orbitals,
             "reference_orbitals": manager.active_space.reference_orbitals,
+            "singly_occupied_orbitals": manager.active_space.singly_occupied_orbitals,
             "orbitals": [asdict(o) for o in manager.orbitals],
             "point_group": None
             if self._point_group is None
@@ -995,6 +1055,9 @@ class QuantumChemistryBase:
             active_space = ActiveSpaceData(
                 active_orbitals=sorted(active_orbitals),
                 reference_orbitals=sorted(reference_orbitals),
+                singly_occupied_orbitals=sorted(
+                    kwargs.get("singly_occupied_orbitals") or []
+                ),
             )
             kwargs["active_space"] = active_space
 
@@ -1879,9 +1942,24 @@ class QuantumChemistryBase:
         return self.integral_manager.active_space
 
     @property
+    def singly_occupied_orbitals(self):
+        """list of OrbitalData : active orbitals occupied by one spin-up electron in the reference state."""
+        return self.integral_manager.singly_occupied_orbitals
+
+    @property
+    def n_beta(self) -> int:
+        """int : number of active spin-down electrons in the reference state."""
+        return len(self.integral_manager.active_reference_orbitals)
+
+    @property
+    def n_alpha(self) -> int:
+        """int : number of active spin-up electrons in the reference state."""
+        return self.n_beta + len(self.singly_occupied_orbitals)
+
+    @property
     def n_electrons(self) -> int:
         """int : number of active electrons."""
-        return 2 * len(self.integral_manager.active_reference_orbitals)
+        return self.n_alpha + self.n_beta
 
     @property
     def up_then_down(self) -> bool:
@@ -2188,11 +2266,12 @@ class QuantumChemistryBase:
 
     def _reference_state(self):
         """Return the reference occupation vector in Jordan-Wigner notation (up, down, up, down, ...)."""
-        assert self.n_electrons % 2 == 0
         state = [0] * (self.n_orbitals * 2)
         for i in self.reference_orbitals:
             state[2 * i.idx] = 1
             state[2 * i.idx + 1] = 1
+        for i in self.singly_occupied_orbitals:
+            state[2 * i.idx] = 1
         return state
 
     def prepare_reference(self, state=None, *args, **kwargs):
@@ -3517,10 +3596,10 @@ class QuantumChemistryBase:
 
     def is_closed_shell(self, verify=False):
         """Return True if the molecule is closed shell (raise TequilaException if ``verify`` and it is not)."""
-        cs = self.n_electrons % 2 == 0
+        cs = self.n_alpha == self.n_beta
         if verify and not cs:
             raise TequilaException(
-                f"not a closed shell molecule: having {self.n_electrons} electrons"
+                f"this method needs a closed shell molecule, this one has {self.n_alpha} spin-up and {self.n_beta} spin-down electrons"
             )
         return cs
 

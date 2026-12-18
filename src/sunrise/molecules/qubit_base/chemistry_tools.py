@@ -6,7 +6,7 @@ import os
 import typing
 import warnings
 from copy import deepcopy
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from numbers import Real
 
 import numpy
@@ -29,6 +29,35 @@ except ImportError as E:
     raise TequilaException(f"{E!s}\nplease update openfermion to version 1.3 or higher")
 
 
+def check_multiplicity(n_electrons: int, multiplicity: int = 1) -> int:
+    """Return the spin multiplicity of ``n_electrons`` electrons, the lowest one for an odd count if 1 is given.
+
+    Parameters
+    ----------
+    n_electrons : int
+        Number of electrons.
+    multiplicity : int, optional
+        Requested multiplicity :math:`2S+1`. Default is 1, which becomes 2 for an odd count.
+
+    Returns
+    -------
+    int
+
+    Raises
+    ------
+    TequilaException
+        If the multiplicity does not fit the number of electrons.
+    """
+    if n_electrons % 2 and multiplicity == 1:
+        multiplicity = 2
+    n_unpaired = multiplicity - 1
+    if n_unpaired < 0 or n_unpaired > n_electrons or (n_electrons - n_unpaired) % 2:
+        raise TequilaException(
+            f"multiplicity {multiplicity} does not fit {n_electrons} electrons"
+        )
+    return multiplicity
+
+
 @dataclass
 class ActiveSpaceData:
     """Orbital indices defining an active space (used internally).
@@ -38,11 +67,29 @@ class ActiveSpaceData:
     active_orbitals : list of int
         Active spatial orbitals (indices in C1 ordering).
     reference_orbitals : list of int
-        Spatial orbitals occupied in the reference determinant.
+        Spatial orbitals doubly occupied in the reference determinant.
+    singly_occupied_orbitals : list of int, optional
+        Spatial orbitals occupied by one spin-up electron in the (high-spin) reference
+        determinant. They must be active and not in ``reference_orbitals``. Default is none.
     """
 
     active_orbitals: list = None  # active orbitals (spatial, c1)
-    reference_orbitals: list = None  # reference orbitals (spatial, c1)
+    reference_orbitals: list = None  # doubly occupied reference orbitals (spatial, c1)
+    singly_occupied_orbitals: list = field(
+        default_factory=list
+    )  # spin up only (spatial, c1)
+
+    def __post_init__(self):
+        """Check that the singly occupied orbitals are active and not doubly occupied."""
+        socc = set(self.singly_occupied_orbitals)
+        if socc & set(self.reference_orbitals or []):
+            raise TequilaException(
+                f"orbitals {sorted(socc & set(self.reference_orbitals))} are both singly and doubly occupied"
+            )
+        if self.active_orbitals is not None and not socc <= set(self.active_orbitals):
+            raise TequilaException(
+                f"singly occupied orbitals {sorted(socc - set(self.active_orbitals))} must be active, they can not be frozen"
+            )
 
     def __str__(self):
         result = "Active Space Data:\n"
@@ -66,6 +113,13 @@ class ActiveSpaceData:
     def active_reference_orbitals(self):
         """list of int : reference orbitals inside the active space."""
         return [i for i in self.reference_orbitals if i in self.active_orbitals]
+
+    @property
+    def n_electrons(self) -> int:
+        """int : number of active electrons of the reference determinant."""
+        return 2 * len(self.active_reference_orbitals) + len(
+            self.singly_occupied_orbitals
+        )
 
 
 class FermionicGateImpl(gates.QubitExcitationImpl):
@@ -629,6 +683,9 @@ class ParametersQC:
             raise TequilaException(
                 f"could not find file for molecular coordinates {self.geometry}"
             )
+        self.multiplicity = check_multiplicity(
+            self.total_n_electrons, self.multiplicity
+        )
 
     @property
     def filename(self):
@@ -1963,6 +2020,15 @@ class IntegralManager:
             self._orbitals[i]
             for i in self.active_space.active_orbitals
             if i in self.active_space.reference_orbitals
+        ]
+
+    @property
+    def singly_occupied_orbitals(self):
+        """list of OrbitalData : orbitals occupied by one spin-up electron in the reference (always active)."""
+        return [
+            self._orbitals[i]
+            for i in self.active_space.active_orbitals
+            if i in self.active_space.singly_occupied_orbitals
         ]
 
     @property
