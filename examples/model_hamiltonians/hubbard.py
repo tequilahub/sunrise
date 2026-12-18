@@ -4,9 +4,12 @@ H = -t sum_<ij>,s (a+_is a_js + h.c.) + U sum_i n_i,up n_i,down
 on an open chain of L sites at half filling, as a fermionic sunrise molecule.
 SPA with orbital optimization pairs neighbouring sites; the script prints the energy and the
 double occupancy per site, which the repulsion U lowers from 1/4 (uncorrelated) towards 0.
+The same Hamiltonian and the double occupancy are also written with creation and annihilation
+operators (OpenFermion) and evaluated on the optimized circuit.
 """
 
 import numpy as np
+import openfermion as of
 
 import sunrise as sun
 
@@ -35,12 +38,25 @@ circuit = mol.make_ansatz("SPA", edges=[(0, 1), (2, 3), (4, 5)])
 result = sun.optimize_orbitals(molecule=mol, circuit=circuit, silent=True)
 
 e_hf, e_exact = mol.compute_energy("hf"), mol.compute_energy("fci")
-# double occupancy from the 1-RDM in site orbitals: E = E_kin + U * sum_i <n_i,up n_i,down>
-opt = result.molecule
-opt.compute_rdms(U=result.U, variables=result.variables)
-rdm1 = result.mo_coeff @ opt.rdm1 @ result.mo_coeff.T
-e_kin = np.sum(mol.integral_manager.one_body_integrals * rdm1)
-docc = (result.energy - e_kin) / U / L
+
+
+def expectation(op):
+    """<op> in the optimized state, for an operator on site spin orbitals (0up, 0down, 1up, ...)."""
+    rotated = of.get_interaction_operator(op, n_qubits=2 * L)
+    # sites -> optimized orbitals, each spin rotated alike
+    C = np.kron(result.mo_coeff, np.eye(2))
+    rotated.rotate_basis(C, transpose=True)
+    E = sun.ExpectationValue(
+        U=result.U, H=of.get_fermion_operator(rotated), mol=result.molecule
+    )
+    return sun.simulate(E, variables=result.variables)
+
+
+H_op = of.fermi_hubbard(1, L, t, U, periodic=False)
+docc_op = sum(
+    of.FermionOperator(f"{2 * i}^ {2 * i} {2 * i + 1}^ {2 * i + 1}") for i in range(L)
+)
+e_op, docc = expectation(H_op), expectation(docc_op) / L
 # exact double occupancy dE/dU (Hellmann-Feynman), by finite differences of FCI
 docc_exact = (
     (
@@ -58,6 +74,7 @@ print(
 print(
     f"correlation energy recovered by SPA: {(result.energy - e_hf) / (e_exact - e_hf):.0%}"
 )
+print(f"energy from the operator Hamiltonian {e_op:.5f}")
 print(
     f"double occupancy per site   SPA {docc:.3f}   exact {docc_exact:.3f}   uncorrelated 0.250"
 )
