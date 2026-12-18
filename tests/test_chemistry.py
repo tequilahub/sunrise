@@ -1241,7 +1241,8 @@ def test_fci_without_8fold_symmetry():
     # Orbital energies are 0..7 and every pair of orbitals exchanges an electron pair with
     # the same strength -0.5. Only (pq|pq) is non-zero, so (pq|qp) != (pq|pq) and the
     # integrals have no 8-fold symmetry, unlike those of any real molecule. PySCF's
-    # fci.direct_spin1 gave 0.889170 instead of 8.889170 here (it needs at least 7 levels).
+    # fci.direct_spin1 gave 0.889170 instead of 8.889170 here (it is only wrong when the CI
+    # space has more than its pspace_size of 400 determinants, i.e. from 7 levels on).
     n = 8
     g = numpy.zeros((n,) * 4)
     for p in range(n):
@@ -1263,9 +1264,22 @@ def test_fci_without_8fold_symmetry():
         mol.make_hamiltonian().to_openfermion(), 2 * n
     ).tocsr()
     idx = numpy.flatnonzero([i.bit_count() == n for i in range(2 ** (2 * n))])
-    exact = scipy.sparse.linalg.eigsh(H[idx][:, idx], k=1, which="SA")[0][0]
+    values, vectors = scipy.sparse.linalg.eigsh(H[idx][:, idx], k=2, which="SA")
+    exact = values.min()
     assert numpy.isclose(exact, 8.889170, atol=1.0e-6)
     assert numpy.isclose(mol.compute_energy("fci"), exact)
+
+    # wavefunction (the CI vectors of direct_nosym are flat) and excited states
+    energy, wfn = mol.compute_energy("fci", get_wfn=True)
+    assert numpy.isclose(energy, exact)
+    ground_state = numpy.zeros(2 ** (2 * n), dtype=complex)
+    ground_state[idx] = vectors[:, values.argmin()]
+    ground_state = tq.QubitWaveFunction.from_array(
+        ground_state, numbering=tq.BitNumbering.MSB
+    )
+    assert numpy.isclose(abs(wfn.inner(ground_state)) ** 2, 1.0)
+    energies = mol.compute_energy("fci", nroots=2)
+    assert numpy.allclose(sorted(energies), sorted(values))
 
 
 def test_hf_without_8fold_symmetry_warns():
