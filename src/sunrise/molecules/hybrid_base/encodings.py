@@ -105,7 +105,9 @@ class JordanWigner(EB):
             self.two_qubit = False
         if self.two_qubit:
             self.condense = False
-        super().__init__(n_electrons, n_orbitals, up_then_down)
+        super().__init__(
+            n_electrons, n_orbitals, up_then_down, n_alpha=kwargs.get("n_alpha")
+        )
         self.update_select(select)
 
     def __call__(
@@ -789,8 +791,12 @@ class TaperedBinary(TaperedLinearEncoding):
             for i in range(self.n_orbitals)
         ]
         qa, qb = self.FER_SO[-2], self.FER_SO[-1]
-        parity = (self.n_electrons // 2) % 2
-        return {qa: alpha, qb: beta}, {qa: parity, qb: parity}, [qa, qb]
+        n_beta = self.n_electrons - self.n_alpha
+        return (
+            {qa: alpha, qb: beta},
+            {qa: self.n_alpha % 2, qb: n_beta % 2},
+            [qa, qb],
+        )
 
 
 class TaperedBravyiKitaev(TaperedLinearEncoding):
@@ -830,7 +836,7 @@ class TaperedBravyiKitaev(TaperedLinearEncoding):
         rows[alpha[-1]] = rows[alpha[-1]] + bos
         rows[beta[-1]] = rows[beta[-1]] + alpha
         shift = {
-            alpha[-1]: (self.n_electrons // 2) % 2,
+            alpha[-1]: self.n_alpha % 2,
             beta[-1]: self.n_electrons % 2,
         }
         return rows, shift, [alpha[-1], beta[-1]]

@@ -197,7 +197,7 @@ class HybridBase(qc_base):
             Encoding of each spatial orbital, "F" (fermionic, two qubits) or "B" (hard-core boson,
             one qubit for a spin-paired electron pair). As str or list e.g. ``"FBB"``, as dict
             ``{0: "F", 1: "B"}``. A list of int is read as the indices of the "F" orbitals.
-            Missing orbitals are set to "B".
+            Missing orbitals are set to "B". Singly occupied orbitals are always "F".
         n_orb : int, optional
             Number of orbitals. Default is ``self.n_orbitals``.
 
@@ -311,6 +311,10 @@ class HybridBase(qc_base):
                 raise TequilaException(
                     f"Warning, encoding format not recognised: {type(select)}.\n Please choose either a Str, Dict, List or Tuple."
                 )
+        if hasattr(self, "integral_manager"):
+            # one electron can not be a hard-core boson (an electron pair)
+            for o in self.singly_occupied_orbitals:
+                select[o.idx] = "F"
         self.BOS_MO, self.FER_MO, self.FER_SO = select_to_list(select)
         self._select = select
         self.transformation.update_select(select)
@@ -351,6 +355,7 @@ class HybridBase(qc_base):
                 self=cls,
                 transformation=type(transformation).__name__,
                 n_electrons=molecule.n_electrons,
+                n_alpha=molecule.n_alpha,
                 n_orbitals=molecule.n_orbitals,
             )
         parameters = molecule.parameters
@@ -495,6 +500,7 @@ class HybridBase(qc_base):
         }
 
         trafo_args["n_electrons"] = self.n_electrons
+        trafo_args["n_alpha"] = self.n_alpha
         trafo_args["n_orbitals"] = self.n_orbitals
         trafo_args["select"] = self.select
         trafo_args["condense"] = self.condense
@@ -536,6 +542,7 @@ class HybridBase(qc_base):
         }
 
         trafo_args["n_electrons"] = n_electrons
+        trafo_args["n_alpha"] = kwargs.get("n_alpha")
         trafo_args["n_orbitals"] = n_orbitals
         trafo_args["select"] = select
         trafo_args["condense"] = condense

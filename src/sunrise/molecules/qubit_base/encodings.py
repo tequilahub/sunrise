@@ -75,6 +75,8 @@ class EncodingBase(metaclass=abc.ABCMeta):
         Number of (active) spatial orbitals.
     up_then_down : bool, optional
         Order the qubits as all up then all down spin orbitals. Default is False.
+    n_alpha : int, optional
+        Number of spin-up electrons, for the tapered encodings. Default is ``(n_electrons + 1) // 2``.
     """
 
     _ucc_support = False
@@ -97,6 +99,7 @@ class EncodingBase(metaclass=abc.ABCMeta):
 
     def __init__(self, n_electrons, n_orbitals, up_then_down=False, *args, **kwargs):
         """See the class docstring."""
+        self.n_alpha = kwargs.get("n_alpha") or (n_electrons + 1) // 2
         self.n_electrons = n_electrons
         self.n_orbitals = n_orbitals
         self.up_then_down = up_then_down
@@ -580,6 +583,11 @@ class TaperedBravyiKitaev(EncodingBase):
             raise NotImplementedError(
                 "TaperedBravyiKitaev not ready for UCC generators yet"
             )
+        if self.n_alpha % 2 != (self.active_fermions + 1) // 2 % 2:
+            # openfermion fixes the spin-up parity to that of ceil(active_fermions / 2)
+            raise TequilaException(
+                f"TaperedBravyiKitaev needs (n_electrons + 1) // 2 spin-up electrons up to parity, not {self.n_alpha}"
+            )
         return openfermion.symmetry_conserving_bravyi_kitaev(
             fermion_operator,
             active_orbitals=self.active_orbitals,
@@ -680,9 +688,13 @@ class TaperedBinary(EncodingBase):
             up_then_down=up_then_down,
             **kwargs,
         )
-        self.spin_parity = bool(
-            (self.n_electrons / 2) % 2
-        )  # total parity of all \sigma\in\{\alpha\beta\} SOs
+        n_beta = self.n_electrons - self.n_alpha
+        if self.n_alpha % 2 != n_beta % 2:
+            # the checksum code fixes the same parity for spin up and spin down
+            raise TequilaException(
+                f"TaperedBinary needs spin-up and spin-down electron numbers of the same parity, not {self.n_alpha} and {n_beta}"
+            )
+        self.spin_parity = bool(self.n_alpha % 2)  # parity of each spin
 
         self.modes = self.active_orbitals  # asumed n alpha = n beta
 

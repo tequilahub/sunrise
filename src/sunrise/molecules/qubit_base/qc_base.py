@@ -354,6 +354,7 @@ class QuantumChemistryBase:
             given = (
                 "self",
                 "n_electrons",
+                "n_alpha",
                 "n_orbitals",
                 "up_then_down",
                 "select",
@@ -466,6 +467,7 @@ class QuantumChemistryBase:
         }
 
         trafo_args["n_electrons"] = self.n_electrons
+        trafo_args["n_alpha"] = self.n_alpha
         trafo_args["n_orbitals"] = self.n_orbitals
 
         if hasattr(transformation, "upper"):

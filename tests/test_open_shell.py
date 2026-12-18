@@ -8,6 +8,7 @@ from pyscf import fci
 
 import sunrise as sun
 from sunrise import gates
+from sunrise.molecules.qubit_base.encodings import known_encodings
 
 H4 = "H 0 0 0\nH 0 0 1.5\nH 0 0 3.0\nH 0 0 4.5"
 OH = "O 0 0 0\nH 0 0 0.97"
@@ -58,6 +59,37 @@ def test_rebuild_keeps_singly_occupied(nature, tmp_path):
         assert other.compute_energy("hf") == pytest.approx(energy, abs=1e-8)
 
 
+@pytest.mark.parametrize("nature", ["qubit", "hybrid"])
+@pytest.mark.parametrize("multiplicity", [None, 4])
+def test_encodings(h3_integrals, nature, multiplicity):
+    """Every encoding prepares the same reference energy, or raises if it can not hold the spin state."""
+    kwargs = {} if multiplicity is None else {"multiplicity": multiplicity}
+    energies = {}
+    encodings = (
+        known_encodings()
+        if nature == "qubit"
+        else sun.molecules.hybrid_base.encodings.known_encodings()
+    )
+    for name in encodings:
+        try:
+            mol = sun.Molecule(
+                **h3_integrals,
+                n_electrons=3,
+                transformation=name,
+                nature=nature,
+                **kwargs,
+            )
+            U = mol.prepare_reference()
+            energies[name] = tq.simulate(
+                tq.ExpectationValue(H=mol.make_hamiltonian(), U=U)
+            )
+        except tq.TequilaException as e:
+            assert "Kitaev" in str(e) or "Binary" in str(e)
+    assert "JORDANWIGNER" in energies
+    for energy in energies.values():
+        assert energy == pytest.approx(energies["JORDANWIGNER"], abs=1e-10)
+
+
 @pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
 def test_pair_methods_raise(nature):
     mol = sun.Molecule(geometry=OH, basis_set="sto-3g", nature=nature)
@@ -68,6 +100,11 @@ def test_pair_methods_raise(nature):
             )
     with pytest.raises(tq.TequilaException, match="closed shell"):
         mol.make_hardcore_boson_hamiltonian()
+
+
+def test_hybrid_singly_occupied_is_fermionic():
+    mol = sun.Molecule(geometry=OH, basis_set="sto-3g", nature="hybrid", select="BBBBB")
+    assert mol.select[mol.singly_occupied_orbitals[0].idx] == "F"
 
 
 @pytest.mark.parametrize("backend", sorted(sun.expval.INSTALLED_FERMIONIC_BACKENDS))
