@@ -71,11 +71,11 @@ print(U)
 
 **Operators**
 
-`operators.py` builds fermionic operators (OpenFermion `FermionOperator`) without a molecule, on interleaved spin orbitals (`2*i` up, `2*i+1` down):
-`sun.creation_op(p)`, `sun.annihilation_op(p)`, `sun.number_op(p)` and the spin operators `sun.operators.sz_op(n)`, `sp_op`, `sm_op`, `s2_op` for `n` spatial orbitals.
-`operator_from_integrals(c, h, g)` and `integrals_from_operator(H)` convert between a Hamiltonian and its spatial integrals (OpenFermion ordering); the latter raises if the operator is not spin-adapted, not hermitian, complex or beyond two-body.
-`fci_energy(H, n_electrons)` gives the exact ground-state energy (PySCF FCI, or sparse diagonalization if `H` has no spatial-integral form).
-A Hamiltonian written this way needs no molecule: `sun.ExpectationValue(U=U, H=H)` takes the orbitals from `H` and the electrons from `U.initial_state`, and `sun.Molecule(hamiltonian=H, n_electrons=N)` gives the full molecule toolbox.
+`operators.py` builds fermionic operators (OpenFermion `FermionOperator`) on interleaved spin orbitals (`2*i` up, `2*i+1` down):
+`sun.creation_op(p)`, `sun.annihilation_op(p)`, `sun.number_op(p)` and the spin operators `sun.operators.sz_op(n)`, `sp_op`, `sm_op`, `s2_op` for `n` orbitals.
+`operator_from_integrals(c, h, g)` and `integrals_from_operator(H)` convert between a Hamiltonian and its spin-independent one- and two-body coefficients (OpenFermion ordering); the latter raises if the operator is not spin-adapted, not hermitian, complex or beyond two-body.
+`exact_energy(H, n_particles)` gives the exact ground-state energy with `n_particles` particles (PySCF's Davidson solver, or sparse diagonalization if the coefficients of `H` depend on the spin).
+A Hamiltonian written this way needs no molecule: `sun.ExpectationValue(U=U, H=H)` takes the orbitals from `H` and the particles from `U.initial_state`, and `sun.Molecule(hamiltonian=H, n_electrons=N)` gives the full molecule toolbox.
 
 ```python
 mol = sun.Molecule(
@@ -85,7 +85,7 @@ c, h, g = mol.get_integrals(ordering="openfermion")
 H = sun.operators.operator_from_integrals(
     c, h, g.elems
 )  # or term by term with sun.creation_op
-print(sun.operators.fci_energy(H, n_electrons=2))
+print(sun.operators.exact_energy(H, n_particles=2))
 U = mol.make_ansatz("UpCCGSD")
 E = sun.ExpectationValue(U=U, H=H)  # no mol
 ```

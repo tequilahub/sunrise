@@ -6,7 +6,7 @@ The pairing interaction spreads the pairs over the levels around the Fermi level
 
 import sunrise as sun
 from sunrise.fermionic_operations.gates import UC
-from sunrise.fermionic_operations.operators import fci_energy
+from sunrise.fermionic_operations.operators import exact_energy
 
 M, d, g = 8, 1.0, 0.5
 # spin orbital 2p: level p up, 2p+1: down
@@ -31,5 +31,7 @@ pairs = [
     for p in range(M)
 ]
 
-print(f"energy  circuit {result.energy:.6f}   exact {fci_energy(H, n_electrons=M):.6f}")
+print(
+    f"energy  circuit {result.energy:.6f}   exact {exact_energy(H, n_particles=M):.6f}"
+)
 print("pairs per level  " + " ".join(f"{x:.3f}" for x in pairs))

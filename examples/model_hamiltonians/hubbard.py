@@ -6,7 +6,7 @@ The repulsion U lowers the double occupancy of the sites from 1/4 (uncorrelated)
 
 import sunrise as sun
 from sunrise.fermionic_operations.gates import UC, UR
-from sunrise.fermionic_operations.operators import fci_energy
+from sunrise.fermionic_operations.operators import exact_energy
 
 L, t, U = 6, 1.0, 4.0
 # spin orbital 2i: site i up, 2i+1: down
@@ -31,7 +31,7 @@ docc = sun.simulate(
     sun.ExpectationValue(U=circuit, H=double_occupancy), result.variables
 )
 
-exact = fci_energy(H, n_electrons=L)
+exact = exact_energy(H, n_particles=L)
 
 print(f"energy            circuit {result.energy:.5f}   exact {exact:.5f}")
 print(f"double occupancy  circuit {docc:.3f}   uncorrelated 0.250")

@@ -2,7 +2,7 @@
 
 import sunrise as sun
 from sunrise.fermionic_operations.gates import UR
-from sunrise.fermionic_operations.operators import fci_energy
+from sunrise.fermionic_operations.operators import exact_energy
 
 t, e0, e1 = 1.0, 0.0, 0.5  # hopping and the energies of the two sites
 # spin orbital 2i: site i up, 2i+1: down
@@ -17,4 +17,6 @@ H = sum(
 U = sun.FCircuit(initial_state="1*|1000>") + UR(0, 1, "a")
 result = sun.minimize(sun.ExpectationValue(U=U, H=H))
 
-print(f"energy  circuit {result.energy:.6f}   exact {fci_energy(H, n_electrons=1):.6f}")
+print(
+    f"energy  circuit {result.energy:.6f}   exact {exact_energy(H, n_particles=1):.6f}"
+)

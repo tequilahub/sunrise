@@ -6,7 +6,7 @@ operators runs in circuits and expectation values directly, without a `Molecule`
 ```python
 import sunrise as sun
 from sunrise.fermionic_operations.gates import UC, UR
-from sunrise.fermionic_operations.operators import fci_energy
+from sunrise.fermionic_operations.operators import exact_energy
 
 a, c, n = sun.annihilation_op, sun.creation_op, sun.number_op
 
@@ -21,7 +21,7 @@ circuit += UC(0, 1, "y") + UR(0, 1, "x")  # move the pair, move one electron
 # 3. expectation value, minimized over the gate angles, and the exact answer
 E = sun.ExpectationValue(U=circuit, H=H)
 result = sun.minimize(E)
-print(result.energy, fci_energy(H, n_electrons=2))
+print(result.energy, exact_energy(H, n_particles=2))
 ```
 
 Spin orbital `2i` is orbital `i` with spin up, `2i+1` with spin down. Initial states of circuits

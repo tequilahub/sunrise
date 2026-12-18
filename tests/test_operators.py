@@ -95,24 +95,24 @@ def test_expectation_value_without_molecule(backend):
 
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-def test_fci_energy():
+def test_exact_energy():
     mol = sun.Molecule(geometry=GEOMETRY, basis_set="sto-3g")
     c, h, g = mol.get_integrals(ordering="openfermion")
     H = operators.operator_from_integrals(c, h, g.elems)
-    assert numpy.isclose(operators.fci_energy(H, 4), mol.compute_energy("fci"))
+    assert numpy.isclose(operators.exact_energy(H, 4), mol.compute_energy("fci"))
     # odd number of electrons, which a sunrise molecule can not hold
     exact = openfermion.jw_get_ground_state_at_particle_number(
         openfermion.get_sparse_operator(H), 3
     )[0]
-    assert numpy.isclose(operators.fci_energy(H, 3), exact)
+    assert numpy.isclose(operators.exact_energy(H, 3), exact)
     # a spin field is not spin-adapted: exact diagonalization of the sparse matrix instead
     H_field = H + 0.3 * operators.sz_op(mol.n_orbitals)
     exact = openfermion.jw_get_ground_state_at_particle_number(
         openfermion.get_sparse_operator(H_field), 4
     )[0]
-    assert numpy.isclose(operators.fci_energy(H_field, 4), exact)
+    assert numpy.isclose(operators.exact_energy(H_field, 4), exact)
     with pytest.raises(tq.TequilaException, match="conserve"):
-        operators.fci_energy(H + sun.creation_op(0) + sun.annihilation_op(0), 4)
+        operators.exact_energy(H + sun.creation_op(0) + sun.annihilation_op(0), 4)
 
 
 @pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
@@ -130,4 +130,4 @@ def test_molecule_odd_electrons(nature):
     mol = sun.Molecule(geometry=GEOMETRY, basis_set="sto-3g")
     c, h, g = mol.get_integrals(ordering="openfermion")
     H = operators.operator_from_integrals(c, h, g.elems)
-    assert numpy.isfinite(operators.fci_energy(H, n_electrons=3))
+    assert numpy.isfinite(operators.exact_energy(H, n_particles=3))

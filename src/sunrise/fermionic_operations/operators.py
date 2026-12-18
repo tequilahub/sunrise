@@ -1,4 +1,4 @@
-"""Fermionic operators (OpenFermion ``FermionOperator``) built without a molecule, and their spatial integrals.
+"""Fermionic operators (OpenFermion ``FermionOperator``), their one- and two-body coefficients and exact energies.
 
 Spin orbitals are labeled interleaved: ``2 * i`` is spatial orbital ``i`` with spin up,
 ``2 * i + 1`` with spin down. An operator stores its terms in ``op.terms``, a dict from tuples of
@@ -26,7 +26,7 @@ __all__ = [
     "FermionOperator",
     "annihilation_op",
     "creation_op",
-    "fci_energy",
+    "exact_energy",
     "hermitian_conjugated",
     "integrals_from_operator",
     "is_hermitian",
@@ -163,7 +163,7 @@ def s2_op(n_orbitals: int) -> FermionOperator:
 def operator_from_integrals(
     constant: float, h: numpy.ndarray, g: numpy.ndarray
 ) -> FermionOperator:
-    r"""Return the fermionic Hamiltonian of spatial integrals.
+    r"""Return the fermionic Hamiltonian with spin-independent one- and two-body coefficients.
 
     :math:`H = c + \sum_{pq\sigma} h_{pq} a^\dagger_{p\sigma} a_{q\sigma}
     + \frac{1}{2} \sum_{pqrs\sigma\tau} g_{pqrs} a^\dagger_{p\sigma} a^\dagger_{q\tau} a_{r\tau} a_{s\sigma}`.
@@ -171,11 +171,11 @@ def operator_from_integrals(
     Parameters
     ----------
     constant : float
-        Constant term, e.g. the nuclear repulsion.
+        Constant term (energy offset).
     h : numpy.ndarray
-        One-body integrals ``h[p, q]``.
+        One-body coefficients ``h[p, q]``.
     g : numpy.ndarray
-        Two-body integrals ``g[p, q, r, s]`` in OpenFermion ordering.
+        Two-body coefficients ``g[p, q, r, s]`` in OpenFermion ordering.
 
     Returns
     -------
@@ -187,8 +187,9 @@ def operator_from_integrals(
 
     Examples
     --------
-    >>> c, h, g = mol.get_integrals(ordering="openfermion")
-    >>> H = sun.operators.operator_from_integrals(c, h, g.elems)
+    >>> h = numpy.array([[0.0, -1.0], [-1.0, 0.5]])  # two orbitals with hopping
+    >>> g = numpy.zeros((2, 2, 2, 2))
+    >>> H = sun.operators.operator_from_integrals(0.0, h, g)
     """
     H = FermionOperator((), constant)
     for (p, q), s in itertools.product(numpy.argwhere(h).tolist(), range(2)):
@@ -207,7 +208,7 @@ def operator_from_integrals(
 def integrals_from_operator(
     hamiltonian: FermionOperator,
 ) -> tuple[float, numpy.ndarray, numpy.ndarray]:
-    """Return the constant and the spatial one- and two-body integrals of a spin-adapted Hamiltonian.
+    """Return the constant and the one- and two-body coefficients of a spin-adapted Hamiltonian.
 
     Parameters
     ----------
@@ -217,7 +218,7 @@ def integrals_from_operator(
     Returns
     -------
     tuple of (float, numpy.ndarray, numpy.ndarray)
-        Constant, one-body integrals ``h[p, q]`` and two-body integrals ``g[p, q, r, s]`` in
+        Constant, one-body coefficients ``h[p, q]`` and two-body coefficients ``g[p, q, r, s]`` in
         OpenFermion ordering, as in ``operator_from_integrals``.
 
     Raises
@@ -225,7 +226,7 @@ def integrals_from_operator(
     TequilaException
         If the Hamiltonian is not hermitian, not real, has terms other than a constant,
         :math:`a^\\dagger_p a_q` and :math:`a^\\dagger_p a^\\dagger_q a_r a_s`, or is not spin-adapted,
-        i.e. has no form in spatial integrals.
+        i.e. its coefficients depend on the spin.
 
     See Also
     --------
@@ -271,16 +272,16 @@ def integrals_from_operator(
     )
     if any(abs(c) > 1e-8 for c in rest.terms.values()):
         raise TequilaException(
-            "the hamiltonian is not spin-adapted: it has no form in spatial integrals"
+            "the hamiltonian is not spin-adapted: its coefficients depend on the spin"
         )
     return float(constant.real), h, g
 
 
-def fci_energy(hamiltonian: FermionOperator, n_electrons: int) -> float:
-    """Return the exact ground-state energy of a fermionic Hamiltonian with ``n_electrons`` electrons.
+def exact_energy(hamiltonian: FermionOperator, n_particles: int) -> float:
+    """Return the exact ground-state energy of a fermionic Hamiltonian with ``n_particles`` particles.
 
-    Spin-adapted Hamiltonians go through the PySCF FCI solver on their spatial integrals, also with
-    an odd number of electrons (unlike ``Molecule``, which keeps closed shells). Others
+    Spin-adapted Hamiltonians are diagonalized in the particle-number sector with PySCF's
+    Davidson solver on their one- and two-body coefficients, for any number of particles. Others
     (e.g. spin-dependent fields, complex or higher-body terms) are diagonalized as sparse matrices in
     the full Fock space, which needs memory exponential in the number of spin orbitals.
 
@@ -288,9 +289,9 @@ def fci_energy(hamiltonian: FermionOperator, n_electrons: int) -> float:
     ----------
     hamiltonian : FermionOperator
         Hermitian, particle-conserving Hamiltonian in interleaved spin orbitals.
-    n_electrons : int
-        Number of electrons. A particle-conserving Hamiltonian has eigenstates for every number of
-        electrons, so it can not be read from the operator.
+    n_particles : int
+        Number of particles. A particle-conserving Hamiltonian has eigenstates for every number of
+        particles, so it can not be read from the operator.
 
     Returns
     -------
@@ -299,26 +300,27 @@ def fci_energy(hamiltonian: FermionOperator, n_electrons: int) -> float:
     Raises
     ------
     TequilaException
-        If the Hamiltonian is not hermitian or does not conserve the number of electrons.
+        If the Hamiltonian is not hermitian or does not conserve the number of particles.
 
     Examples
     --------
-    >>> H = sun.operators.operator_from_integrals(c, h, g)
-    >>> energy = sun.operators.fci_energy(H, n_electrons=4)
+    >>> H = sun.creation_op(0) * sun.annihilation_op(2) + sun.creation_op(2) * sun.annihilation_op(0)
+    >>> round(sun.operators.exact_energy(-H, n_particles=1), 6)
+    -1.0
     """
     if not is_hermitian(hamiltonian):
         raise TequilaException("the hamiltonian is not hermitian")
     if any(2 * sum(a for _, a in term) != len(term) for term in hamiltonian.terms):
         raise TequilaException(
-            "the hamiltonian does not conserve the number of electrons"
+            "the hamiltonian does not conserve the number of particles"
         )
     try:
         c, h, g = integrals_from_operator(hamiltonian)
     except TequilaException:
         # shortcut: dense in the particle-number sector, fine up to about 20 spin orbitals
         sparse = get_sparse_operator(hamiltonian)
-        return float(jw_get_ground_state_at_particle_number(sparse, n_electrons)[0])
-    # chemists' (ps|qr) ordering; direct_spin1 assumes (pq|rs) = (qp|rs), model Hamiltonians may break it
+        return float(jw_get_ground_state_at_particle_number(sparse, n_particles)[0])
+    # PySCF wants g[p, s, q, r]; direct_spin1 also assumes g[p, s, q, r] = g[s, p, q, r], which models may break
     g = g.transpose(0, 3, 1, 2)
     if numpy.allclose(g, g.transpose(1, 0, 2, 3)):
         solver = fci.direct_spin1.FCI()
@@ -327,6 +329,6 @@ def fci_energy(hamiltonian: FermionOperator, n_electrons: int) -> float:
     with warnings.catch_warnings():
         warnings.filterwarnings("ignore", message="direct_nosym.kernel")
         energy = solver.kernel(
-            h, g, len(h), n_electrons, max_cycle=2000, max_space=100
+            h, g, len(h), n_particles, max_cycle=2000, max_space=100
         )[0]
     return float(energy + c)
