@@ -1,0 +1,29 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 560 190" width="560" height="190" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#191919">
+<rect width="560" height="190" fill="#ffffff"/>
+<line x1="80" y1="95" x2="112" y2="95" stroke="#666666" stroke-width="2"/>
+<line x1="172" y1="95" x2="204" y2="95" stroke="#666666" stroke-width="2"/>
+<line x1="264" y1="95" x2="296" y2="95" stroke="#666666" stroke-width="2"/>
+<line x1="356" y1="95" x2="388" y2="95" stroke="#666666" stroke-width="2"/>
+<line x1="448" y1="95" x2="480" y2="95" stroke="#666666" stroke-width="2"/>
+<text x="96.0" y="83" text-anchor="middle" fill="#f47230">t</text>
+<circle cx="50" cy="95" r="30" fill="#f3f3f3" stroke="#666666" stroke-width="2"/>
+<line x1="50" y1="109" x2="50" y2="83" stroke="#257de0" stroke-width="3"/><path d="M 44 90 L 50 79 L 56 90 Z" fill="#257de0"/>
+<text x="50" y="147" text-anchor="middle" fill="#666666">0</text>
+<circle cx="142" cy="95" r="30" fill="#f3f3f3" stroke="#666666" stroke-width="2"/>
+<line x1="142" y1="81" x2="142" y2="107" stroke="#257de0" stroke-width="3"/><path d="M 136 100 L 142 111 L 148 100 Z" fill="#257de0"/>
+<text x="142" y="147" text-anchor="middle" fill="#666666">1</text>
+<circle cx="234" cy="95" r="30" fill="#fde3d6" stroke="#f47230" stroke-width="2"/>
+<line x1="226" y1="109" x2="226" y2="83" stroke="#257de0" stroke-width="3"/><path d="M 220 90 L 226 79 L 232 90 Z" fill="#257de0"/>
+<line x1="242" y1="81" x2="242" y2="107" stroke="#257de0" stroke-width="3"/><path d="M 236 100 L 242 111 L 248 100 Z" fill="#257de0"/>
+<text x="234" y="147" text-anchor="middle" fill="#666666">2</text>
+<circle cx="326" cy="95" r="30" fill="#f3f3f3" stroke="#666666" stroke-width="2"/>
+<text x="326" y="147" text-anchor="middle" fill="#666666">3</text>
+<circle cx="418" cy="95" r="30" fill="#f3f3f3" stroke="#666666" stroke-width="2"/>
+<line x1="418" y1="109" x2="418" y2="83" stroke="#257de0" stroke-width="3"/><path d="M 412 90 L 418 79 L 424 90 Z" fill="#257de0"/>
+<text x="418" y="147" text-anchor="middle" fill="#666666">4</text>
+<circle cx="510" cy="95" r="30" fill="#f3f3f3" stroke="#666666" stroke-width="2"/>
+<line x1="510" y1="81" x2="510" y2="107" stroke="#257de0" stroke-width="3"/><path d="M 504 100 L 510 111 L 516 100 Z" fill="#257de0"/>
+<text x="510" y="147" text-anchor="middle" fill="#666666">5</text>
+<text x="234" y="53" text-anchor="middle" fill="#f47230">repulsion U</text>
+<text x="280.0" y="178" text-anchor="middle">sites of the chain, one electron per site on average</text>
+</svg>
