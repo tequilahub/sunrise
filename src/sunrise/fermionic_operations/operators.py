@@ -12,8 +12,10 @@ import itertools
 import numpy
 from openfermion import (
     FermionOperator,
+    get_sparse_operator,
     hermitian_conjugated,
     is_hermitian,
+    jw_get_ground_state_at_particle_number,
     normal_ordered,
 )
 from tequila import TequilaException
@@ -22,6 +24,7 @@ __all__ = [
     "FermionOperator",
     "annihilation_op",
     "creation_op",
+    "fci_energy",
     "hermitian_conjugated",
     "integrals_from_operator",
     "is_hermitian",
@@ -269,3 +272,56 @@ def integrals_from_operator(
             "the hamiltonian is not spin-adapted: it has no form in spatial integrals"
         )
     return float(constant.real), h, g
+
+
+def fci_energy(hamiltonian: FermionOperator, n_electrons: int) -> float:
+    """Return the exact ground-state energy of a fermionic Hamiltonian with ``n_electrons`` electrons.
+
+    Spin-adapted Hamiltonians go through the PySCF FCI solver on their spatial integrals. Others
+    (e.g. spin-dependent fields, complex or higher-body terms) are diagonalized as sparse matrices in
+    the full Fock space, which needs memory exponential in the number of spin orbitals.
+
+    Parameters
+    ----------
+    hamiltonian : FermionOperator
+        Hermitian, particle-conserving Hamiltonian in interleaved spin orbitals.
+    n_electrons : int
+        Number of electrons. A particle-conserving Hamiltonian has eigenstates for every number of
+        electrons, so it can not be read from the operator.
+
+    Returns
+    -------
+    float
+
+    Raises
+    ------
+    TequilaException
+        If the Hamiltonian is not hermitian or does not conserve the number of electrons.
+
+    Examples
+    --------
+    >>> H = sun.operators.operator_from_integrals(c, h, g)
+    >>> energy = sun.operators.fci_energy(H, n_electrons=4)
+    """
+    from sunrise.molecules import Molecule  # sunrise.molecules imports this module
+
+    if not is_hermitian(hamiltonian):
+        raise TequilaException("the hamiltonian is not hermitian")
+    if any(2 * sum(a for _, a in term) != len(term) for term in hamiltonian.terms):
+        raise TequilaException(
+            "the hamiltonian does not conserve the number of electrons"
+        )
+    try:
+        c, h, g = integrals_from_operator(hamiltonian)
+    except TequilaException:
+        # shortcut: dense in the particle-number sector, fine up to about 20 spin orbitals
+        sparse = get_sparse_operator(hamiltonian)
+        return float(jw_get_ground_state_at_particle_number(sparse, n_electrons)[0])
+    mol = Molecule(
+        one_body_integrals=h,
+        two_body_integrals=g,
+        ordering="openfermion",
+        nuclear_repulsion=c,
+        n_electrons=n_electrons,
+    )
+    return float(mol.compute_energy("fci"))

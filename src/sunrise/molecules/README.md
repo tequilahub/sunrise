@@ -33,7 +33,7 @@ mol = sun.Molecule(
 )
 ```
 
-A Hamiltonian can also be given with creation and annihilation operators (`sun.creation_op`, `sun.annihilation_op`, see [operators](../operators.py)) in interleaved spin orbitals (`2*i` up, `2*i+1` down).
+A Hamiltonian can also be given with creation and annihilation operators (`sun.creation_op`, `sun.annihilation_op`, see [operators](../fermionic_operations)) in interleaved spin orbitals (`2*i` up, `2*i+1` down).
 It is converted to spatial integrals and a constant; an error is raised if it has no such form (not spin-adapted, not hermitian, complex, or beyond two-body particle-conserving terms).
 
 Here the H2 Hamiltonian is built term by term from its integrals (`sun.operators.operator_from_integrals` does the same):

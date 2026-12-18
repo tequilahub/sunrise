@@ -19,8 +19,7 @@ from tequila import (
 )
 from tequila.objective.objective import Objective, Variable, Variables
 
-from sunrise import operators
-from sunrise.fermionic_operations import FCircuit, gates
+from sunrise.fermionic_operations import FCircuit, gates, operators
 from sunrise.fermionic_operations.givens_rotations import (
     get_givens_circuit as _get_givens_circuit,
 )

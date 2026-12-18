@@ -10,8 +10,6 @@ References
 J. S. Kottmann et al., Quantum Sci. Technol. 6, 024009 (2021), arXiv:2011.03057.
 """
 
-from sunrise import operators
-from sunrise.operators import annihilation_op, creation_op, number_op
 from sunrise import molecules
 from sunrise.molecules import qubit_base
 from sunrise.molecules import qubit_base as chemistry  # shortcut
@@ -40,7 +38,12 @@ from sunrise.expval import (
     show_supported_modules,
     pick_backend,
 )
-from sunrise.fermionic_operations import gates, load_circuit
+from sunrise.fermionic_operations import gates, load_circuit, operators
+from sunrise.fermionic_operations.operators import (
+    annihilation_op,
+    creation_op,
+    number_op,
+)
 from sunrise.fermionic_operations.circuit import FCircuit
 from sunrise.expval.minimize import grad, minimize, simulate
 from tequila.objective.objective import Variables

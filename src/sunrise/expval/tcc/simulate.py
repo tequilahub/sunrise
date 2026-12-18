@@ -16,7 +16,6 @@ from tequila import (
 from tequila.objective.objective import Variables
 
 from sunrise.fermionic_operations import FCircuit
-from sunrise.molecules.qubit_base import Molecule
 
 
 def tcc_circuit_simulator(
@@ -43,6 +42,7 @@ def tcc_circuit_simulator(
         Final state (sparse, amplitudes below 1e-6 dropped).
     """
     from sunrise.expval.minimize import compile
+    from sunrise.molecules import placeholder_molecule
 
     from .. import Braket
 
@@ -55,7 +55,7 @@ def tcc_circuit_simulator(
     U = U.to_upthendown(norb=n_orb)
     BK = Braket(
         ket=U,
-        mol=__generate_dummy_mol(n_orb=n_orb, n_elec=U.n_electrons),
+        mol=placeholder_molecule(n_orb, U.n_electrons),
         backend_kwargs=backend_kwargs,
         operator="I",
     )
@@ -66,25 +66,6 @@ def tcc_circuit_simulator(
     for i in non_zero:
         res._state[i[0]] = state[i[0]]
     return res
-
-
-def __generate_dummy_mol(n_orb: int, n_elec: int):
-    """Return a molecule with zero integrals and ``n_elec`` electrons, only used to build the braket."""
-    h = np.zeros(shape=(n_orb, n_orb))
-    g = np.zeros(shape=(n_orb, n_orb, n_orb, n_orb))
-    geo = "".join([f"H 0. 0. {i}\n" for i in range(n_orb)])
-    charge = n_orb - n_elec
-    return Molecule(
-        transformation="reordered-jordan-wigner",
-        geometry=geo,
-        charge=charge,
-        basis_set="sto-3g",
-        n_electrons=n_elec,
-        nuclear_repulsion=0,
-        one_body_integrals=h,
-        two_body_integrals=g,
-        units="a",
-    )
 
 
 def map_variables(x: list[Variable, Objective], dvariables: dict):

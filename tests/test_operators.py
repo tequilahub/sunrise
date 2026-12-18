@@ -4,7 +4,7 @@ import pytest
 import tequila as tq
 
 import sunrise as sun
-from sunrise import operators
+from sunrise.fermionic_operations import operators
 
 HAS_PYSCF = "pyscf" in sun.qubit_base.INSTALLED_QCHEMISTRY_BACKENDS
 
@@ -71,3 +71,40 @@ def test_spin_operators():
 def test_integrals_from_operator_errors(hamiltonian, message):
     with pytest.raises(tq.TequilaException, match=message):
         operators.integrals_from_operator(hamiltonian)
+
+
+GEOMETRY = "H 0 0 0\nH 0 0 1.5\nH 0 0 3.0\nH 0 0 4.5"
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("backend", sorted(sun.expval.INSTALLED_FERMIONIC_BACKENDS))
+def test_expectation_value_without_molecule(backend):
+    mol = sun.Molecule(geometry=GEOMETRY, basis_set="sto-3g", nature="fermionic")
+    c, h, g = mol.get_integrals(ordering="openfermion")
+    H = operators.operator_from_integrals(c, h, g.elems)
+    U = mol.make_ansatz("UpCCGSD")
+    variables = {k: 0.1 * (i + 1) for i, k in enumerate(U.extract_variables())}
+    # orbitals from the operator, electrons from the initial state of U
+    without = sun.simulate(sun.ExpectationValue(U=U, H=H), variables, backend=backend)
+    with_mol = sun.simulate(
+        sun.ExpectationValue(U=U, mol=mol), variables, backend=backend
+    )
+    assert numpy.isclose(without, with_mol)
+    with pytest.raises(tq.TequilaException, match="initial_state"):
+        sun.ExpectationValue(U=sun.gates.UR(0, 1, "a"), H=H)
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+def test_fci_energy():
+    mol = sun.Molecule(geometry=GEOMETRY, basis_set="sto-3g")
+    c, h, g = mol.get_integrals(ordering="openfermion")
+    H = operators.operator_from_integrals(c, h, g.elems)
+    assert numpy.isclose(operators.fci_energy(H, 4), mol.compute_energy("fci"))
+    # a spin field is not spin-adapted: exact diagonalization of the sparse matrix instead
+    H_field = H + 0.3 * operators.sz_op(mol.n_orbitals)
+    exact = openfermion.jw_get_ground_state_at_particle_number(
+        openfermion.get_sparse_operator(H_field), 4
+    )[0]
+    assert numpy.isclose(operators.fci_energy(H_field, 4), exact)
+    with pytest.raises(tq.TequilaException, match="conserve"):
+        operators.fci_energy(H + sun.creation_op(0) + sun.annihilation_op(0), 4)

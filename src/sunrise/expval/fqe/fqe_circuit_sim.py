@@ -17,7 +17,6 @@ from tequila import (
 from tequila.objective.objective import Variables
 
 from sunrise.fermionic_operations import FCircuit
-from sunrise.molecules.qubit_base import Molecule
 
 try:
     from fqe.util import sort_configuration_keys
@@ -47,6 +46,8 @@ def fqe_circuit_simulatorU(
     QubitWaveFunction
         Final state.
     """
+    from sunrise.molecules import placeholder_molecule
+
     from .. import Braket
     from ..minimize import compile
 
@@ -62,7 +63,7 @@ def fqe_circuit_simulatorU(
 
     EV = Braket(
         ket=U,
-        mol=__generate_dummy_mol(n_orb=n_orb, n_elec=U.n_electrons),
+        mol=placeholder_molecule(n_orb, U.n_electrons),
         backend_kwargs=backend_kwargs,
         operator=None,
     )
@@ -86,23 +87,6 @@ def fqe_circuit_simulatorU(
                 res[wfn.to_integer(numbering=BitNumbering.LSB)] = self.coeff[inda, indb]
 
     return res
-
-
-def __generate_dummy_mol(n_orb: int, n_elec: int):
-    """Return a molecule with zero integrals and ``n_elec`` electrons, only used to build the braket."""
-    h = np.zeros(shape=(n_orb, n_orb))
-    g = np.zeros(shape=(n_orb, n_orb, n_orb, n_orb))
-    geo = "".join([f"H 0. 0. {i}\n" for i in range(n_orb)])
-    return Molecule(
-        transformation="reordered-jordan-wigner",
-        geometry=geo,
-        basis_set="custom",
-        n_electrons=n_elec,
-        nuclear_repulsion=0,
-        one_body_integrals=h,
-        two_body_integrals=g,
-        units="a",
-    )
 
 
 def map_variables(x: list[Variable, Objective], dvariables: dict):
