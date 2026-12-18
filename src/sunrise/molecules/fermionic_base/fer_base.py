@@ -126,6 +126,11 @@ class FermionicBase(QuantumChemistryBase):
             )
 
         if reference_orbitals is None:
+            if n_electrons % 2:
+                # shortcut: closed shell only, open-shell molecules are not supported yet
+                raise TequilaException(
+                    f"molecules need an even number of electrons, this one has {n_electrons}. Systems with an odd number of electrons can be solved without a molecule: fermionic_operations.operators.fci_energy and ExpectationValue without mol"
+                )
             reference_orbitals = [i for i in range(n_electrons // 2)]
         self._reference_orbitals = reference_orbitals
 

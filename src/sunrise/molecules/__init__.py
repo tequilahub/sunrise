@@ -249,6 +249,8 @@ def placeholder_molecule(n_orbitals: int, n_electrons: int) -> QuantumChemistryB
         two_body_integrals=numpy.zeros((n_orbitals,) * 4),
         nuclear_repulsion=0.0,
         n_electrons=n_electrons,
+        # the electrons of a ket can be odd: the backends take them from its initial state
+        reference_orbitals=list(range(n_electrons // 2)),
         transformation="reordered-jordan-wigner",
     )
 

@@ -113,3 +113,21 @@ def test_fci_energy():
     assert numpy.isclose(operators.fci_energy(H_field, 4), exact)
     with pytest.raises(tq.TequilaException, match="conserve"):
         operators.fci_energy(H + sun.creation_op(0) + sun.annihilation_op(0), 4)
+
+
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_molecule_odd_electrons(nature):
+    """Molecules are closed shell: an odd number of electrons raises instead of losing one."""
+    with pytest.raises(tq.TequilaException, match="even number of electrons"):
+        sun.Molecule(
+            one_body_integrals=numpy.zeros((4, 4)),
+            two_body_integrals=numpy.zeros((4, 4, 4, 4)),
+            nuclear_repulsion=0.0,
+            n_electrons=3,
+            nature=nature,
+        )
+    # the operator itself still has a ground state with 3 electrons
+    mol = sun.Molecule(geometry=GEOMETRY, basis_set="sto-3g")
+    c, h, g = mol.get_integrals(ordering="openfermion")
+    H = operators.operator_from_integrals(c, h, g.elems)
+    assert numpy.isfinite(operators.fci_energy(H, n_electrons=3))
