@@ -8,6 +8,7 @@ Spin orbitals are labeled interleaved: ``2 * i`` is spatial orbital ``i`` with s
 from __future__ import annotations
 
 import itertools
+import warnings
 
 import numpy
 from openfermion import (
@@ -18,6 +19,7 @@ from openfermion import (
     jw_get_ground_state_at_particle_number,
     normal_ordered,
 )
+from pyscf import fci
 from tequila import TequilaException
 
 __all__ = [
@@ -277,7 +279,8 @@ def integrals_from_operator(
 def fci_energy(hamiltonian: FermionOperator, n_electrons: int) -> float:
     """Return the exact ground-state energy of a fermionic Hamiltonian with ``n_electrons`` electrons.
 
-    Spin-adapted Hamiltonians go through the PySCF FCI solver on their spatial integrals. Others
+    Spin-adapted Hamiltonians go through the PySCF FCI solver on their spatial integrals, also with
+    an odd number of electrons (unlike ``Molecule``, which keeps closed shells). Others
     (e.g. spin-dependent fields, complex or higher-body terms) are diagonalized as sparse matrices in
     the full Fock space, which needs memory exponential in the number of spin orbitals.
 
@@ -303,8 +306,6 @@ def fci_energy(hamiltonian: FermionOperator, n_electrons: int) -> float:
     >>> H = sun.operators.operator_from_integrals(c, h, g)
     >>> energy = sun.operators.fci_energy(H, n_electrons=4)
     """
-    from sunrise.molecules import Molecule  # sunrise.molecules imports this module
-
     if not is_hermitian(hamiltonian):
         raise TequilaException("the hamiltonian is not hermitian")
     if any(2 * sum(a for _, a in term) != len(term) for term in hamiltonian.terms):
@@ -317,11 +318,15 @@ def fci_energy(hamiltonian: FermionOperator, n_electrons: int) -> float:
         # shortcut: dense in the particle-number sector, fine up to about 20 spin orbitals
         sparse = get_sparse_operator(hamiltonian)
         return float(jw_get_ground_state_at_particle_number(sparse, n_electrons)[0])
-    mol = Molecule(
-        one_body_integrals=h,
-        two_body_integrals=g,
-        ordering="openfermion",
-        nuclear_repulsion=c,
-        n_electrons=n_electrons,
-    )
-    return float(mol.compute_energy("fci"))
+    # chemists' (ps|qr) ordering; direct_spin1 assumes (pq|rs) = (qp|rs), model Hamiltonians may break it
+    g = g.transpose(0, 3, 1, 2)
+    if numpy.allclose(g, g.transpose(1, 0, 2, 3)):
+        solver = fci.direct_spin1.FCI()
+    else:
+        solver = fci.direct_nosym.FCI()
+    with warnings.catch_warnings():
+        warnings.filterwarnings("ignore", message="direct_nosym.kernel")
+        energy = solver.kernel(
+            h, g, len(h), n_electrons, max_cycle=2000, max_space=100
+        )[0]
+    return float(energy + c)

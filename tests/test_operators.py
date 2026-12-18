@@ -100,6 +100,11 @@ def test_fci_energy():
     c, h, g = mol.get_integrals(ordering="openfermion")
     H = operators.operator_from_integrals(c, h, g.elems)
     assert numpy.isclose(operators.fci_energy(H, 4), mol.compute_energy("fci"))
+    # odd number of electrons, which a sunrise molecule can not hold
+    exact = openfermion.jw_get_ground_state_at_particle_number(
+        openfermion.get_sparse_operator(H), 3
+    )[0]
+    assert numpy.isclose(operators.fci_energy(H, 3), exact)
     # a spin field is not spin-adapted: exact diagonalization of the sparse matrix instead
     H_field = H + 0.3 * operators.sz_op(mol.n_orbitals)
     exact = openfermion.jw_get_ground_state_at_particle_number(
