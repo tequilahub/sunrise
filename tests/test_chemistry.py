@@ -299,10 +299,9 @@ def test_molecule_from_fermion_operator(nature):
     # gives the same molecule as its geometry
     geometry = "H 0 0 0\nH 0 0 1.5\nH 0 0 3.0\nH 0 0 4.5"
     ref = sun.Molecule(geometry=geometry, basis_set="sto-3g", nature=nature)
-    fmol = sun.Molecule(geometry=geometry, basis_set="sto-3g", nature="fermionic")
-    c, h, g = fmol.get_integrals(ordering="openfermion")
-    a, ad = fmol.make_annihilation_op, fmol.make_creation_op
-    n = fmol.n_orbitals
+    c, h, g = ref.get_integrals(ordering="openfermion")
+    a, ad = sun.annihilation_op, sun.creation_op
+    n = ref.n_orbitals
     H = c
     for p, q, s in itertools.product(range(n), range(n), range(2)):
         H += ad(2 * p + s, h[p, q]) * a(2 * q + s)
@@ -328,8 +327,7 @@ def test_molecule_from_fermion_operator(nature):
     with pytest.raises(tq.TequilaException, match="not spin-adapted"):
         # one-body term of spin up only
         sun.Molecule(
-            hamiltonian=openfermion.FermionOperator("0^ 2", -1.0)
-            + openfermion.FermionOperator("2^ 0", -1.0),
+            hamiltonian=-(ad(0) * a(2) + ad(2) * a(0)),
             n_electrons=2,
             nature=nature,
         )

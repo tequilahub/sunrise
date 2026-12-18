@@ -19,6 +19,7 @@ from tequila import (
 )
 from tequila.objective.objective import Objective, Variable, Variables
 
+from sunrise import operators
 from sunrise.fermionic_operations import FCircuit, gates
 from sunrise.fermionic_operations.givens_rotations import (
     get_givens_circuit as _get_givens_circuit,
@@ -692,7 +693,7 @@ class FermionicBase(QuantumChemistryBase):
         openfermion.FermionOperator
         """
         assert orbital <= self.n_orbitals * 2
-        return OFFermionOperator(f"{orbital}", coefficient)
+        return operators.annihilation_op(orbital, coefficient)
 
     def make_creation_op(self, orbital, coefficient=1.0) -> OFFermionOperator:
         """Return the creation operator of a spin orbital as fermion operator.
@@ -712,7 +713,7 @@ class FermionicBase(QuantumChemistryBase):
         openfermion.FermionOperator
         """
         assert orbital <= self.n_orbitals * 2
-        return OFFermionOperator(f"{orbital}^", coefficient)
+        return operators.creation_op(orbital, coefficient)
 
     def make_number_op(self, orbital) -> OFFermionOperator:
         """Return the number operator of a spin orbital as fermion operator.
@@ -736,42 +737,28 @@ class FermionicBase(QuantumChemistryBase):
 
         Same as OpenFermion's ``sz_operator`` (interleaved spin orbitals), independent of any encoding.
         """
-        sz = OFFermionOperator()
-        for i in range(0, self.n_orbitals * 2, 2):
-            one = 0.5 * self.make_creation_op(i) * self.make_annihilation_op(i)
-            two = 0.5 * self.make_creation_op(i + 1) * self.make_annihilation_op(i + 1)
-            sz += one - two
-        return sz
+        return operators.sz_op(self.n_orbitals)
 
     def make_sp_op(self) -> OFFermionOperator:
         """Return the total :math:`S_+` operator of the molecule as fermion operator.
 
         Same as OpenFermion's ``s_plus_operator`` (interleaved spin orbitals), independent of any encoding.
         """
-        sp = OFFermionOperator()
-        for i in range(self.n_orbitals):
-            sp += self.make_creation_op(i * 2) * self.make_annihilation_op(i * 2 + 1)
-        return sp
+        return operators.sp_op(self.n_orbitals)
 
     def make_sm_op(self) -> OFFermionOperator:
         """Return the total :math:`S_-` operator of the molecule as fermion operator.
 
         Same as the conjugate of OpenFermion's ``s_plus_operator`` (interleaved spin orbitals), independent of any encoding.
         """
-        sm = OFFermionOperator()
-        for i in range(self.n_orbitals):
-            sm += self.make_creation_op(i * 2 + 1) * self.make_annihilation_op(i * 2)
-        return sm
+        return operators.sm_op(self.n_orbitals)
 
     def make_s2_op(self) -> OFFermionOperator:
         """Return the total :math:`S^2` operator of the molecule as fermion operator.
 
         Same as OpenFermion's ``s_squared_operator`` (interleaved spin orbitals), independent of any encoding.
         """
-        s2_op = self.make_sm_op() * self.make_sp_op() + self.make_sz_op() * (
-            self.make_sz_op() + 1
-        )
-        return s2_op
+        return operators.s2_op(self.n_orbitals)
 
     def make_hamiltonian(self, *args, **kwargs) -> OFFermionOperator:
         """Return the molecular Hamiltonian in the active space as fermion operator.
@@ -797,10 +784,8 @@ class FermionicBase(QuantumChemistryBase):
                 TequilaWarning,
             )
 
-        of_molecule = self.make_molecule()
-        fop = of_molecule.get_molecular_hamiltonian()
-        fop = openfermion.transforms.get_fermion_operator(fop)
-        return fop
+        c, h, g = self.get_integrals(ordering="openfermion")
+        return operators.operator_from_integrals(c, h, g.elems)
 
     def make_hardcore_boson_hamiltonian(self) -> OFFermionOperator | str:
         """Return the string ``"HCB"``; only a placeholder for the HCB optimization.

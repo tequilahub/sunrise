@@ -88,6 +88,7 @@ Each module in [`src/sunrise`](src/sunrise) has a short README with an introduct
 | Module | What it does |
 |---|---|
 | [molecules](src/sunrise/molecules) | `Molecule` object: qubit, fermionic and hybrid representations |
+| [operators](src/sunrise/operators.py) | fermionic operators (`sun.creation_op`, `sun.annihilation_op`, spin operators, operator and integrals conversion) |
 | [fermionic_operations](src/sunrise/fermionic_operations) | fermionic gates and circuits (`FCircuit`) |
 | [expval](src/sunrise/expval) | expectation values, fermionic backends, orbital optimization |
 | [ADAPT](src/sunrise/ADAPT) | adaptive circuit construction (ADAPT-VQE) |
