@@ -537,7 +537,7 @@ class ParametersQC:
             "mg": 12,
             "al": 13,
             "si": 14,
-            "ph": 15,
+            "p": 15,
             "s": 16,
             "cl": 17,
             "ar": 18,
@@ -1822,6 +1822,9 @@ class IntegralManager:
     basis_convention : str, optional
         AO ordering of the orbital coefficients: "pyscf", "psi4", "nwchem", "frayedends", "custom" or
         None (unknown).
+    cartesian : bool, optional
+        True if the AOs are cartesian (6 d functions), False if spherical (5 d functions), None if unknown or
+        without AOs.
 
     Raises
     ------
@@ -1839,6 +1842,7 @@ class IntegralManager:
     # the program whose AO ordering the rows of the orbital coefficients follow, set by the backend
     # ("pyscf", "psi4", "nwchem", "frayedends"), "custom" for an own AO basis, None if unknown or without AOs
     _basis_convention: str | None = None
+    _cartesian: bool | None = None
     _orbital_coefficients: numpy.ndarray | None = None
     _active_space: ActiveSpaceData | None = None
     _orbitals: list[OrbitalData] | None = None
@@ -1855,6 +1859,7 @@ class IntegralManager:
         overlap_integrals=None,
         orbitals=None,
         basis_convention=None,
+        cartesian=None,
         *args,
         **kwargs,
     ):
@@ -1875,6 +1880,7 @@ class IntegralManager:
                 f"unknown basis_convention {basis_convention}, use pyscf, psi4, nwchem, frayedends, custom or None"
             )
         self._basis_convention = basis_convention
+        self._cartesian = cartesian
 
         assert len(self._one_body_integrals.shape) == 2
         if isinstance(two_body_integrals, CholeskyTensor):
@@ -1912,7 +1918,7 @@ class IntegralManager:
         if orbitals is None:
             orbitals = [
                 OrbitalData(idx_total=i, idx=i)
-                for i in range(one_body_integrals.shape[0])
+                for i in range(self._orbital_coefficients.shape[1])
             ]
 
         self._orbitals = orbitals
@@ -2214,7 +2220,7 @@ class IntegralManager:
         S = self.overlap_integrals
         St = numpy.einsum("ix, xj -> ij", S, orbital_coefficients, optimize="greedy")
         St = numpy.einsum("xj, xi -> ij", St, orbital_coefficients, optimize="greedy")
-        return numpy.linalg.norm(St - numpy.eye(S.shape[0])) < tolerance
+        return numpy.linalg.norm(St - numpy.eye(St.shape[0])) < tolerance
 
     def basis_is_orthogonal(self, tolerance=1.0e-5):
         """Return whether the overlap matrix of the basis is the identity within ``tolerance``."""
@@ -2256,6 +2262,7 @@ class IntegralManager:
             *args,
             **kwargs,
         )
+        print("{:15} : {}".format("cartesian", self._cartesian), *args, **kwargs)
         print(
             "{:15} : {}".format("orthogonal basis", self.basis_is_orthogonal()),
             *args,

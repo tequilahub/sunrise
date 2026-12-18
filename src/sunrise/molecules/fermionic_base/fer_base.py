@@ -178,6 +178,12 @@ class FermionicBase(QuantumChemistryBase):
         # given with the point_group keyword, otherwise detected when it is first needed
         self.point_group = kwargs.get("point_group", None)
 
+    def _nature_settings(self) -> dict:
+        """See QuantumChemistryBase._nature_settings."""
+        if self.fermionic_backend is None:
+            return {}
+        return {"fermionic_backend": self.fermionic_backend}
+
     @classmethod
     def from_tequila(cls, molecule, *args, **kwargs):
         """Create a fermionic molecule from a qubit molecule, reusing its integrals and orbitals.
@@ -591,7 +597,7 @@ class FermionicBase(QuantumChemistryBase):
                     orbital_coefficients, self.n_orbitals, tol=1.0e-6
                 )
             ).T
-        U = numpy.eye(self.integral_manager.orbital_coefficients.shape[0])
+        U = numpy.eye(self.integral_manager.orbital_coefficients.shape[1])
         # mo_coeff by default only acts on the active space
         active_indices = [o.idx_total for o in self.integral_manager.active_orbitals]
 

@@ -49,6 +49,10 @@ def orbital_coefficients_for_pyscf(molecule, pyscf_mol) -> numpy.ndarray:
     return coefficients[numpy.argsort(order)]
 
 
+def _shell_size(l: int, cart: bool) -> int:
+    return (l + 1) * (l + 2) // 2 if cart else 2 * l + 1
+
+
 def _find_order(integrals, reference, pyscf_mol, convention) -> list[int] | None:
     """Return the PySCF AO of each AO, found shell by shell, or None."""
     if any(a.shape != b.shape for a, b in zip(integrals, reference)):
@@ -62,7 +66,7 @@ def _find_order(integrals, reference, pyscf_mol, convention) -> list[int] | None
             for start in range(
                 pyscf_mol.ao_loc[b],
                 pyscf_mol.ao_loc[b + 1],
-                2 * pyscf_mol.bas_angular(b) + 1,
+                _shell_size(pyscf_mol.bas_angular(b), pyscf_mol.cart),
             )
         ]
         while shells:
@@ -72,6 +76,9 @@ def _find_order(integrals, reference, pyscf_mol, convention) -> list[int] | None
                 # p: x, y, z or (psi4) z, x, y; others: -l, ..., l or (psi4, MOLDEN) 0, 1, -1, 2, -2, ...
                 m = [l] + [l + s * k for k in range(1, l + 1) for s in (1, -1)]
                 orders = [range(2 * l + 1), (2, 0, 1) if l == 1 else m]
+                if pyscf_mol.cart and l > 1:
+                    # cartesian: xx, xy, xz, yy, yz, zz, ... in all backends
+                    orders = [range(_shell_size(l, True))]
                 # the integrals of a single atom fit both, take the one of its backend
                 if convention == "psi4" or (convention == "nwchem" and l > 1):
                     orders.reverse()

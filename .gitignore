@@ -59,7 +59,7 @@ coverage.xml
 .hypothesis/
 .pytest_cache/
 cover/
-
+*.h5
 # Translations
 *.mo
 *.pot
@@ -245,6 +245,7 @@ timer.dat
 *tensor.bin
 *_pnoinfo.txt
 *.00000
+*.dill
 mad.*
 nemo_iterations
 *.cube

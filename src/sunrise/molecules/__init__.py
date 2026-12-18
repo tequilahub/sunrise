@@ -11,7 +11,7 @@ import h5py
 import pyscf
 from numpy import ndarray
 from pyscf.gto import Mole
-from tequila import TequilaException, TequilaWarning
+from tequila import TequilaException, TequilaWarning, Variable
 
 from sunrise.molecules import fermionic_base, hybrid_base, qubit_base
 from sunrise.molecules.qubit_base import Molecule as QubitMolecule
@@ -314,6 +314,12 @@ def load_molecule(
             if "backend_data" in f
             else None
         )
+        if "mra_orbitals" in f:
+            # frayedends MRA orbitals, raw bytes next to the json (see FrayedEndsMixin.save)
+            backend_data["mra_orbitals"] = [
+                f["mra_orbitals"][str(i)][()].tobytes()
+                for i in range(len(f["mra_orbitals"]))
+            ]
         tolerance = f["two_body_integrals"].attrs.get("cholesky_tolerance")
     if integrals["two_body_integrals"].ndim == 3:
         integrals["two_body_integrals"] = CholeskyTensor(
@@ -370,6 +376,9 @@ def load_molecule(
     mol.integral_manager._basis_convention = data.get(
         "basis_convention", mol.integral_manager._basis_convention
     )
+    mol.integral_manager._cartesian = data.get(
+        "cartesian", mol.integral_manager._cartesian
+    )
     for o, stored in zip(mol.integral_manager.orbitals, data["orbitals"]):
         # idx is the index in the active space, already set by it
         o.irrep, o.idx_irrep, o.idx_total, o.energy, o.occ = (
@@ -381,6 +390,20 @@ def load_molecule(
     if data["pyscf_molecule"] is not None:
         mol.pyscf_molecule = pyscf.gto.loads(data["pyscf_molecule"])
     return mol
+
+
+# TODO: use tequila.load_variables once merged, no duplicate in sunrise
+def load_variables(filename: str) -> dict:
+    """Load the circuit variables saved with ``mol.save(filename, variables=...)``.
+
+    Returns
+    -------
+    dict
+        ``{tq.Variable: value}``, e.g. as ``initial_values`` of ``tq.minimize``.
+    """
+    with h5py.File(filename, "r") as f:
+        pairs = from_json_data(json.loads(f["variables"][()]))
+    return {Variable(name): value for name, value in pairs}
 
 
 def MoleculeFromOpenFermion(
@@ -564,6 +587,7 @@ def MoleculeFromPyscf(
     kwargs["one_body_integrals"] = h_ao
     kwargs["orbital_coefficients"] = mo_coeff
     kwargs.setdefault("basis_convention", "pyscf")
+    kwargs.setdefault("cartesian", bool(molecule.cart))
 
     if "nuclear_repulsion" not in kwargs:
         kwargs["nuclear_repulsion"] = molecule.energy_nuc()
@@ -597,7 +621,8 @@ def MoleculeToPyscf(molecule: QuantumChemistryBase, **kwargs) -> pyscf.gto.Mole:
     molecule : QuantumChemistryBase
         The sunrise molecule.
     **kwargs
-        ``point_group`` activates symmetry in that group (default no symmetry), ``cart`` sets cartesian basis functions.
+        ``point_group`` activates symmetry in that group (default no symmetry), ``cart`` sets cartesian basis functions
+        (default: the ones of the molecule, ``integral_manager._cartesian``).
         ``verbose`` sets the verbosity of the PySCF mean-field object.
 
     Returns
@@ -626,8 +651,9 @@ def MoleculeToPyscf(molecule: QuantumChemistryBase, **kwargs) -> pyscf.gto.Mole:
     if point_group is not None and point_group.lower() != "c1":
         mol.symmetry = True
         mol.symmetry_subgroup = point_group
-    if "cart" in kwargs:
-        mol.cart = kwargs["cart"]
+    cart = kwargs.get("cart", getattr(molecule.integral_manager, "_cartesian", None))
+    if cart is not None:
+        mol.cart = cart
     mol.build(parse_arg=False)
     return mol
     # solve restricted HF

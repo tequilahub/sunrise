@@ -5,27 +5,23 @@ from __future__ import annotations
 import typing
 import warnings
 
-from tequila import ExpectationValue, QCircuit, TequilaException, TequilaWarning, gates
+from tequila import QCircuit, TequilaException, TequilaWarning, gates
 
 from sunrise.molecules.qubit_base import ParametersQC
-from sunrise.molecules.qubit_base.madness_interface import (
-    MadnessPNOMixin,
-    TequilaMadnessException,
+from sunrise.molecules.qubit_base.frayedends_interface import (
+    FrayedEndsMixin,
+    SunriseFrayedEndsException,
 )
 
 from .hybridbase import HybridBase
 
 
-class QuantumChemistryMadness(MadnessPNOMixin, HybridBase):
-    """Hybrid molecule with MRA-PNO orbitals and integrals from MADNESS.
-
-    The MADNESS calculation (or the read-in of ``name_htensor.npy``, ``name_gtensor.npy`` and
-    ``name_pnoinfo.txt`` with ``n_pno="read"``) is shared with the other natures, see the qubit
-    ``QuantumChemistryMadness`` for the backend options.
-
-    Examples
-    --------
-    >>> mol = sun.Molecule(geometry="...", n_pno=4, select="BFFB", nature="hybrid")
+class QuantumChemistryFrayed(FrayedEndsMixin, HybridBase):
+    """
+    Hybrid molecule with MRA-PNO orbitals computed by madness
+    The madness calculation (or the read-in of name_htensor.npy, name_gtensor.npy and name_pnoinfo.txt with n_pno="read")
+    is shared with the other natures, see sunrise.molecules.qubit_base.madness_interface for all options
+    e.g. sn.Molecule(geometry="...", n_pno=4, select="BFFB", nature="hybrid")
     """
 
     def __init__(
@@ -36,111 +32,13 @@ class QuantumChemistryMadness(MadnessPNOMixin, HybridBase):
         *args,
         **kwargs,
     ):
-        """See the class docstring."""
-        self._init_madness(
-            super().__init__,
+        super().__init__(
             parameters,
             *args,
             select=select,
             transformation=transformation,
             **kwargs,
         )
-
-    def get_spa_edges(self, *args, **kwargs):
-        """Return the SPA edges from the PNO structure: each occupied orbital together with its
-        PNOs, as list of tuples of orbital indices.
-        """
-        return [
-            tuple(
-                [i.idx] + [a.idx for a in self.get_pair_orbitals(i=i, j=i, exclude=i)]
-            )
-            for i in self.reference_orbitals
-        ]
-
-    def compute_energy(self, method, *args, **kwargs):
-        """Compute the energy of a classical or quantum method.
-
-        Classical methods run with PySCF, quantum methods build an ansatz and minimize the energy.
-
-        Parameters
-        ----------
-        method : str
-            Classical: "HF", "MP2", "CCSD", "CCSD(T)", "FCI". Quantum: "SPA-GASD", where "SPA" and
-            letters of "GASD" can be dropped, e.g. "GSD" is the same as UpCCGSD and "SPA" alone
-            is "SPA-D". See ``make_upccgsd_ansatz``.
-        **kwargs
-            For quantum methods, keyword arguments of the minimizer.
-
-        Returns
-        -------
-        float
-        """
-
-        if any(x in method.upper() for x in ["U", "SPA", "PNO", "HCB"]):
-            # simulate entirely in HCB representation if no singles are involved
-            if "S" not in method.upper().split("-")[-1] and "HCB" not in method.upper():
-                method = "HCB-" + method
-            U = self.make_upccgsd_ansatz(name=method)
-            if "hcb" in method.lower():
-                H = self.make_hardcore_boson_hamiltonian()
-            else:
-                H = self.make_hamiltonian()
-            E = ExpectationValue(H=H, U=U)
-            from tequila import minimize
-
-            return minimize(*args, objective=E, **kwargs).energy
-        else:
-            return super().compute_energy(*args, method=method, **kwargs)
-
-    def local_qubit_map(self, hcb=False, up_then_down=False):
-        """Return a qubit map that orders the orbitals pair by pair.
-
-        It does not make the circuit more local, but shows the locality better in pictures.
-        Apply it with ``H = H.map_qubits(qubit_map)`` and ``U = U.map_qubits(qubit_map)``.
-
-        Parameters
-        ----------
-        hcb : bool, optional
-            Map for the hard-core boson representation. Default is False.
-        up_then_down : bool, optional
-            Order the spin orbitals as all up then all down. Default is False.
-
-        Returns
-        -------
-        dict
-            Maps qubit indices to the new indices.
-
-        Examples
-        --------
-        >>> qubit_map = mol.local_qubit_map()
-        """
-        # re-arrange orbitals to result in more local circuits
-        # does not make the circuit more local, but rather will show locality better in pictures
-        # transform circuits and Hamiltonians with this map
-        # H = H.map_qubits(qubit_map), U = U.map_qubits(qubit_map)
-        # hcb: same for the harcore_boson representation
-        ordered_qubits = []
-        pairs = [i for i in range(self.n_electrons // 2)]
-        for i in pairs:
-            pnos = [i] + [a.idx for a in self.get_pair_orbitals(i=i, j=i, exclude=i)]
-            if hcb:
-                up = [i for i in pnos]
-                ordered_qubits += up
-            else:
-                if up_then_down:
-                    up = [self.transformation.up(i) for i in pnos]
-                    down = [self.transformation.down(i) for i in pnos]
-                    down = [i for i in down if i is not None]
-                    ordered_qubits += up + down
-                else:
-                    for i in pnos:
-                        ordered_qubits.append(self.transformation.up(i))
-                        dwn = self.transformation.down(i)
-                        if dwn is not None:
-                            ordered_qubits.append(dwn)
-
-        qubit_map = {x: i for i, x in enumerate(ordered_qubits)}
-        return qubit_map
 
     def make_upccgsd_ansatz(
         self,
@@ -188,7 +86,7 @@ class QuantumChemistryMadness(MadnessPNOMixin, HybridBase):
             ``[((0, 3),), ((1, 4),)]`` (see ``make_pno_upccgsd_ansatz``). They replace the indices
             given by the name in every layer.
         **kwargs
-            Passed to the base class, e.g. ``spin_adapt_singles`` (default False here).
+            Passed to the base class, e.g. ``spin_adapt_singles`` (default True here).
 
         Returns
         -------
@@ -198,6 +96,22 @@ class QuantumChemistryMadness(MadnessPNOMixin, HybridBase):
         --------
         >>> U = mol.make_upccgsd_ansatz(name="HCB-PNO-UpCCD")
         """
+        if (
+            not any(o.pair is not None for o in self.orbitals)
+            and "SPA" not in name.upper()
+            and "PNO" not in name.upper()
+        ):
+            # no PNO structure (e.g. projected, CLPO or refined orbitals): the excitations of the base class
+            return super().make_upccgsd_ansatz(
+                include_reference=include_reference,
+                name=name,
+                indices=indices,
+                label=label,
+                order=order,
+                hcb_optimization=hcb_optimization,
+                neglect_z=bool(neglect_z),
+                **kwargs,
+            )
         # check if the used qubit encoding has a hcb transformation
         try:
             have_hcb_trafo = self.transformation.hcb_to_me() is not None
@@ -212,7 +126,7 @@ class QuantumChemistryMadness(MadnessPNOMixin, HybridBase):
         excitations = name.split("-")[-1]
 
         if "HCB" in name and "S" in excitations:
-            raise TequilaMadnessException(
+            raise SunriseFrayedEndsException(
                 f"name={name}, HCB + Singles can't be realized"
             )
 
@@ -256,11 +170,10 @@ class QuantumChemistryMadness(MadnessPNOMixin, HybridBase):
                 kwargs["spin_adapt_singles"] = True
 
         if direct_compiling and not have_hcb_trafo and "HCB" not in name:
-            raise TequilaMadnessException(
+            raise SunriseFrayedEndsException(
                 f"direct_compiling={direct_compiling} demanded but no hcb_to_me in transformation={self.transformation}\ntry transformation='ReorderedJordanWigner' "
             )
 
-        name = name.upper()
         if order is None:
             try:
                 if "-" in name:
@@ -425,144 +338,3 @@ class QuantumChemistryMadness(MadnessPNOMixin, HybridBase):
         for p, q in idx:
             spin_orbitals += [(2 * p, 2 * q), (2 * p + 1, 2 * q + 1)]
         return self.verify_excitation(spin_orbitals, False)
-
-    def make_upccgsd_indices(
-        self, name="UpCCGD", exclude: list | None = None, *args, **kwargs
-    ):
-        """Return the excitation indices missing between PNO-UpCCD and UpCC(G)D.
-
-        Parameters
-        ----------
-        label : hashable, optional
-            Not used.
-        name : str, optional
-            Excitation type. "G" in the name also adds the generalized excitations (otherwise
-            UpCCD), "PNO" or "SPA" returns only the PNO-pair excitations. Default is "UpCCGD".
-        exclude : list, optional
-            Indices to leave out.
-
-        Returns
-        -------
-        list
-            Formatted excitation indices, see ``format_excitation_indices``.
-        """
-
-        if exclude is None:
-            exclude = []
-        name = name.upper()
-
-        indices = []
-
-        # HF-X -- PNO-XX indices
-        for i in self.reference_orbitals:
-            for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                idx = self.format_excitation_indices([(i.idx, a.idx)])
-                if (
-                    idx not in exclude
-                    and idx not in indices
-                    and self._verify_pair_excitation(idx)
-                ):
-                    indices.append(idx)
-
-        if "G" in name:
-            for i in self.reference_orbitals:
-                for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                    for b in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                        if a.idx <= b.idx:
-                            continue
-
-                        idx = self.format_excitation_indices([(a.idx, b.idx)])
-                        if (
-                            idx not in exclude
-                            and idx not in indices
-                            and self._verify_pair_excitation(idx)
-                        ):
-                            indices.append(idx)
-
-        if "PNO" in name or "SPA" in name:
-            return indices
-
-        virtuals = [i for i in self.orbitals if len(i.pair) == 2 and i.occ != 2.0]
-        virtuals += self.get_virtual_orbitals()  # this is usually empty
-        # HF-X -- PNO-XY/PNO-YY indices
-        for i in self.reference_orbitals:
-            for a in virtuals:
-                idx = self.format_excitation_indices([(i.idx, a.idx)])
-                if (
-                    idx not in exclude
-                    and idx not in indices
-                    and self._verify_pair_excitation(idx)
-                ):
-                    indices.append(idx)
-        # HF-HF and PNO-PNO indices
-        if "G" in name:
-            for i in self.reference_orbitals:
-                for j in self.reference_orbitals:
-                    if i.idx <= j.idx:
-                        continue
-                    idx = self.format_excitation_indices([(i.idx, j.idx)])
-                    if (
-                        idx not in exclude
-                        and idx not in indices
-                        and self._verify_pair_excitation(idx)
-                    ):
-                        indices.append(idx)
-            for a in virtuals:
-                for b in virtuals:
-                    if a.idx_total <= b.idx_total:
-                        continue
-                    idx = self.format_excitation_indices([(a.idx, b.idx)])
-                    if (
-                        idx not in exclude
-                        and idx not in indices
-                        and self._verify_pair_excitation(idx)
-                    ):
-                        indices.append(idx)
-        return indices
-
-    def make_pno_upccgsd_ansatz(
-        self, generalized=False, include_offdiagonals=False, **kwargs
-    ):
-        """Return a UpCCGSD-type ansatz restricted to the PNO excitations.
-
-        Parameters
-        ----------
-        generalized : bool, optional
-            Also add excitations between the PNOs of a pair. Default is False.
-        include_offdiagonals : bool, optional
-            Also add excitations of off-diagonal pairs. Default is False.
-        **kwargs
-            Passed on to ``make_upccgsd_ansatz``.
-
-        Examples
-        --------
-        >>> U = mol.make_pno_upccgsd_ansatz(name="UpCCD")
-        """
-        indices = []
-        for i in self.reference_orbitals:
-            for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                indices.append((i.idx, a.idx))
-            if generalized:
-                for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                    for b in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                        if b.idx_total <= a.idx_total:
-                            continue
-                        indices.append((a.idx, b.idx))
-
-        if include_offdiagonals:
-            for i in self.reference_orbitals:
-                for j in self.reference_orbitals:
-                    pairs_ij = self.get_pair_orbitals(i=i, j=j, exclude=[i, j])
-                    if i.idx <= j.idx:
-                        continue
-                    for a in pairs_ij:
-                        indices.append((j.idx, a.idx))
-
-                    if generalized:
-                        for a in pairs_ij:
-                            for b in pairs_ij:
-                                if a.idx <= b.idx:
-                                    continue
-                                indices.append((a.idx, b.idx))
-
-        return self.make_upccgsd_ansatz(indices=indices, **kwargs)

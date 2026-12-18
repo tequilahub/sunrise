@@ -21,11 +21,8 @@ from sunrise.molecules.qubit_base.chemistry_tools import CholeskyTensor
 
 HAS_PYSCF = "pyscf" in qc.INSTALLED_QCHEMISTRY_BACKENDS
 HAS_PSI4 = "psi4" in qc.INSTALLED_QCHEMISTRY_BACKENDS
+HAS_FRAYED = "frayedends" in qc.INSTALLED_QCHEMISTRY_BACKENDS
 HAS_NWCHEM = "nwchem" in qc.INSTALLED_QCHEMISTRY_BACKENDS
-HAS_MADNESS = (
-    "madness" in qc.INSTALLED_QCHEMISTRY_BACKENDS
-    and qc.QuantumChemistryMadness.find_executable() is not None
-)
 
 standard_trafos = ["JordanWigner", "ReorderedJordanWigner", "BravyiKitaev"]
 trafos = standard_trafos + ["BravyiKitaevFast"]
@@ -890,7 +887,6 @@ def test_crosscheck_methods(chemistry_backend, method, geometry, basis_set):
     assert numpy.isclose(e1, e3, atol=1.0e-4)
 
 
-# madness does not use a basis set
 BACKENDS_AND_BASIS_SETS = [
     pytest.param(
         "pyscf",
@@ -908,9 +904,11 @@ BACKENDS_AND_BASIS_SETS = [
         marks=pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found"),
     ),
     pytest.param(
-        "madness",
-        None,
-        marks=pytest.mark.skipif(condition=not HAS_MADNESS, reason="madness not found"),
+        "frayedends",
+        "sto-3g",
+        marks=pytest.mark.skipif(
+            condition=not HAS_FRAYED, reason="frayedends not found"
+        ),
     ),
 ]
 
@@ -1192,9 +1190,9 @@ def test_nwchem_errors():
         )
 
 
-@pytest.mark.skipif(condition=not HAS_MADNESS, reason="madness not found")
-def test_madness_pno(tmp_path, monkeypatch):
-    # madness writes its files into the working directory
+@pytest.mark.skipif(condition=not HAS_FRAYED, reason="frayedends not found")
+def test_frayedends_pno(tmp_path, monkeypatch):
+    # the PNO molecule is saved as {name}_pno.h5 in the working directory, the other natures read it (n_pno="read")
     monkeypatch.chdir(tmp_path)
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.75"
     qmol = sun.Molecule(
@@ -1214,6 +1212,10 @@ def test_madness_pno(tmp_path, monkeypatch):
     # one occupied orbital with its two PNOs
     assert fmol.n_orbitals == hmol.n_orbitals == qmol.n_orbitals == 3
     assert fmol.get_spa_edges() == hmol.get_spa_edges() == [(0, 1, 2)]
+    # the MRA orbitals are read with the molecule, the natures share them
+    assert len(qmol.mra_orbitals) == 3
+    assert fmol.mra_orbitals == hmol.mra_orbitals == qmol.mra_orbitals
+    assert fmol.mra_parameters == hmol.mra_parameters == qmol.mra_parameters
 
     U = fmol.make_spa_ansatz(edges=fmol.get_spa_edges())
     result = sun.minimize(sun.Braket(molecule=qmol, ket=U), silent=True)
@@ -2747,3 +2749,39 @@ def test_cholesky_automatic(chemistry_backend, monkeypatch):
     assert isinstance(mol.integral_manager.two_body_integrals, CholeskyTensor)
     exact = sun.Molecule(**kwargs, cholesky_tolerance=False)
     assert not isinstance(exact.integral_manager.two_body_integrals, CholeskyTensor)
+
+
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_non_square_orbital_coefficients(nature):
+    # fewer orbitals than basis functions (e.g. spherical orbitals on cartesian functions): LiH with 5 of its 6 HF orbitals
+    geo = "Li 0 0 0\nH 0 0 1.6"
+    ref = sun.Molecule(geometry=geo, basis_set="sto-3g", backend="pyscf", nature=nature)
+    small = sun.Molecule(
+        geometry=geo,
+        basis_set="sto-3g",
+        backend="pyscf",
+        nature=nature,
+        active_orbitals=[1, 2, 3, 4],
+    )
+    im = ref.integral_manager
+    C = im.orbital_coefficients[:, :5]
+    mol = type(ref)(
+        parameters=ref.parameters,
+        transformation=ref.transformation,
+        one_body_integrals=im.one_body_integrals,
+        two_body_integrals=im.two_body_integrals,
+        overlap_integrals=im.overlap_integrals,
+        orbital_coefficients=C,
+        nuclear_repulsion=im.constant_term,
+    )
+    assert len(mol.integral_manager.orbitals) == 5 and mol.n_orbitals == 4
+    fci = small.compute_energy("fci")
+    assert numpy.isclose(mol.compute_energy("fci"), fci)
+    U = numpy.linalg.qr(numpy.random.default_rng(0).normal(size=(4, 4)))[0]
+    assert numpy.isclose(mol.transform_orbitals(U).compute_energy("fci"), fci)
+    # native orbitals: as many as orbitals, orthonormal, inside the span of C
+    D = mol.use_native_orbitals().integral_manager.orbital_coefficients
+    S = im.overlap_integrals
+    assert D.shape == C.shape
+    assert numpy.allclose(D.T @ S @ D, numpy.eye(5))
+    assert numpy.allclose(C @ C.T @ S @ D, D)

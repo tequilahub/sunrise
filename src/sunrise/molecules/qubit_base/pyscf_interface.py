@@ -80,7 +80,8 @@ class PySCFMixin:
     *args, **kwargs
         Passed to the backend base class (e.g. ``transformation``, ``select``). If ``one_body_integrals``
         is not given, PySCF computes all integrals. Additional keywords used here: ``point_group``
-        (str, "c1" disables symmetry; default is to detect it), ``verbose`` (PySCF verbosity of the HF run)
+        (str, "c1" disables symmetry; default is to detect it), ``use_cart`` (bool, cartesian AOs, e.g. 6 d
+        functions; default False: spherical), ``verbose`` (PySCF verbosity of the HF run)
         and ``cholesky_tolerance`` (float: store the Cholesky vectors of the two-body integrals up to this
         tolerance, e.g. 1e-8, and use them in the HF run too; False: store the exact integrals; default
         None: Cholesky vectors with tolerance 1e-8 only if the exact integrals would need more than 2 GB).
@@ -89,6 +90,7 @@ class PySCFMixin:
     def __init__(self, parameters: ParametersQC, *args, **kwargs):
         """See the class docstring."""
         orbitals = kwargs.pop("orbitals", None)
+        use_cart = kwargs.pop("use_cart", False)
         if "one_body_integrals" not in kwargs:
             geometry = parameters.get_geometry(ghost="pyscf")
             pyscf_geomstring = ""
@@ -101,6 +103,7 @@ class PySCFMixin:
             mol.atom = pyscf_geomstring
             mol.basis = parameters.basis_set
             mol.charge = parameters.charge
+            mol.cart = use_cart
 
             if point_group is not None:
                 if point_group.lower() != "c1":
@@ -197,6 +200,7 @@ class PySCFMixin:
             if str(kwargs.get("orbital_type")).lower() != "native":
                 kwargs["orbital_type"] = "hf"
             kwargs.setdefault("basis_convention", "pyscf")
+            kwargs.setdefault("cartesian", bool(mol.cart))
 
             if "nuclear_repulsion" not in kwargs:
                 kwargs["nuclear_repulsion"] = mol.energy_nuc()

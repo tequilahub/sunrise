@@ -193,6 +193,15 @@ class HybridBase(qc_base):
             self.transformation: EncodingBase = transformation
         self.update_select(select, n_orb=self.n_orbitals)
 
+    def _nature_settings(self) -> dict:
+        """See QuantumChemistryBase._nature_settings."""
+        return {
+            "select": "".join(self.select.values()),
+            "condense": self.condense,
+            "two_qubit": self.two_qubit,
+            "integral_tresh": self.integral_tresh,
+        }
+
     # Select Related Functions
     def update_select(
         self, select: str | dict | list | tuple, n_orb: int | None = None
@@ -749,7 +758,7 @@ class HybridBase(qc_base):
         if len(self.FER_MO):
             print(
                 "Warning HCB Hamiltonian called but the encoding is not full HCB, with encoding: ",
-                self.encoding,
+                self.select,
             )
         return self.make_hamiltonian()
 
@@ -1556,7 +1565,7 @@ class HybridBase(qc_base):
         >>> mol = mol.transform_orbitals(C, ignore_active_space=True)  # C: new orbital coefficients
         """
 
-        U = numpy.eye(self.integral_manager.orbital_coefficients.shape[0])
+        U = numpy.eye(self.integral_manager.orbital_coefficients.shape[1])
         # mo_coeff by default only acts on the active space
         active_indices = [o.idx_total for o in self.integral_manager.active_orbitals]
 

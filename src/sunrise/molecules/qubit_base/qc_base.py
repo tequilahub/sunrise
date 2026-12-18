@@ -213,7 +213,9 @@ class QuantumChemistryBase:
             kwargs.pop("active_orbitals")
         if transformation is None:
             transformation = molecule.transformation
-        parameters = molecule.parameters
+        parameters = deepcopy(
+            molecule.parameters
+        )  # not the original: shared by its transformed copies
         parameters.frozen_core = False
         if parameters.geometry is None:
             # without atoms the electron count comes from the reference orbitals
@@ -234,12 +236,13 @@ class QuantumChemistryBase:
             basis_convention=getattr(
                 molecule.integral_manager, "_basis_convention", None
             ),
+            cartesian=getattr(molecule.integral_manager, "_cartesian", None),
             parameters=parameters,
             reference_orbitals=molecule.integral_manager.active_space.reference_orbitals,
             **kwargs,
         )
 
-    def save(self, filename: str):
+    def save(self, filename: str, variables: dict | None = None):
         """Save the molecule to an HDF5 file without pickle.
 
         Like a PySCF chkfile, only plain data is stored: parameters, integrals in the basis,
@@ -251,6 +254,9 @@ class QuantumChemistryBase:
         ----------
         filename : str
             Name of the HDF5 file.
+        variables : dict, optional
+            Variables of a circuit (e.g. the optimal angles of ``tq.minimize``) saved next to the molecule,
+            ``sunrise.load_variables`` gives them back (TODO: tequila.load_variables once merged). The circuit itself is not saved.
 
         See Also
         --------
@@ -319,19 +325,6 @@ class QuantumChemistryBase:
                 TequilaWarning,
             )
 
-        # keyword arguments of the nature
-        if nature == "hybrid":
-            settings = {
-                "select": "".join(self.select.values()),
-                "condense": self.condense,
-                "two_qubit": self.two_qubit,
-                "integral_tresh": self.integral_tresh,
-            }
-        elif nature == "fermionic" and self.fermionic_backend is not None:
-            settings = {"fermionic_backend": self.fermionic_backend}
-        else:
-            settings = {}
-
         manager = self.integral_manager
         data = {
             "nature": nature,
@@ -341,6 +334,7 @@ class QuantumChemistryBase:
             "basis_name": manager._basis_name,
             "orbital_type": manager._orbital_type,
             "basis_convention": manager._basis_convention,
+            "cartesian": manager._cartesian,
             "active_orbitals": manager.active_space.active_orbitals,
             "reference_orbitals": manager.active_space.reference_orbitals,
             "orbitals": [asdict(o) for o in manager.orbitals],
@@ -348,7 +342,7 @@ class QuantumChemistryBase:
             if self._point_group is None
             else self._point_group.schoenflies_label,
             "transformation": transformation,
-            "settings": settings,
+            "settings": self._nature_settings(),
             "irreps": getattr(self, "irreps", None),
             "pyscf_molecule": self.pyscf_molecule.dumps()
             if hasattr(self, "pyscf_molecule")
@@ -370,6 +364,25 @@ class QuantumChemistryBase:
                 f["two_body_integrals"] = g.reorder(to="chem").elems
             f["overlap_integrals"] = manager.overlap_integrals
             f["orbital_coefficients"] = manager.orbital_coefficients
+            # TODO: use tequila.load_variables once merged, no duplicate in sunrise
+            if variables is not None:
+                # [name, value] pairs, the names are often tuples (tagged by to_json_data)
+                f["variables"] = json.dumps(
+                    to_json_data(
+                        [
+                            [getattr(k, "name", k), float(v)]
+                            for k, v in variables.items()
+                        ]
+                    )
+                )
+
+    def _nature_settings(self) -> dict:
+        """Return the keyword arguments of the molecule nature (e.g. ``select`` of hybrid molecules).
+
+        ``save`` stores them and ``load_molecule`` gives them back to ``__init__``; backends that
+        rebuild the molecule (e.g. frayedends after an orbital refinement) pass them too.
+        """
+        return {}
 
     def _backend_data(self) -> dict | None:
         """Return the backend data that ``save`` stores, so ``load_molecule`` can rebuild the molecule in its backend.
@@ -977,7 +990,13 @@ class QuantumChemistryBase:
             kwargs.pop("nuclear_repulsion")
 
         if "active_space" not in kwargs:
-            active_orbitals = [i for i in range(one_body_integrals.shape[0])]
+            coefficients = kwargs.get("orbital_coefficients")
+            n_mo = (
+                one_body_integrals.shape[0]
+                if coefficients is None
+                else numpy.shape(coefficients)[1]
+            )
+            active_orbitals = [i for i in range(n_mo)]
             if "active_orbitals" in kwargs and kwargs["active_orbitals"] is not None:
                 active_orbitals = deepcopy(kwargs["active_orbitals"])
             if "frozen_orbitals" in kwargs and kwargs["frozen_orbitals"] is not None:
@@ -1040,7 +1059,7 @@ class QuantumChemistryBase:
         >>> mol = mol.transform_orbitals(C, ignore_active_space=True)  # C: new orbital coefficients
         """
 
-        U = numpy.eye(self.integral_manager.orbital_coefficients.shape[0])
+        U = numpy.eye(self.integral_manager.orbital_coefficients.shape[1])
         # mo_coeff by default only acts on the active space
         active_indices = [o.idx_total for o in self.integral_manager.active_orbitals]
 
@@ -1082,7 +1101,7 @@ class QuantumChemistryBase:
         core = 0
         while self.integral_manager.orbitals[core].idx is None:
             core += 1
-        n_mo = len(self.integral_manager.orbital_coefficients)
+        n_mo = self.integral_manager.orbital_coefficients.shape[1]
         params = []
         indices = []
         for gate in reversed(U.gates):
@@ -1478,9 +1497,17 @@ class QuantumChemistryBase:
         )
 
         if inplace:
-            self.integral_manager.orbital_coefficients = (
-                meao_mol.integral_manager.orbital_coefficients.copy()
-            )
+            s = self.integral_manager.overlap_integrals
+            if (
+                s.shape == meao_mol.integral_manager.overlap_integrals.shape
+                and numpy.allclose(s, meao_mol.integral_manager.overlap_integrals)
+            ):
+                self.integral_manager.orbital_coefficients = (
+                    meao_mol.integral_manager.orbital_coefficients.copy()
+                )
+            else:
+                # other AOs (e.g. psi4): the MEAOs are on the pyscf AOs, so the whole integral manager of the new molecule
+                self.integral_manager = meao_mol.integral_manager
             try:
                 # hybrid molecules also take the encoding of the new molecule
                 self.transformation = meao_mol.transformation
@@ -1647,6 +1674,7 @@ class QuantumChemistryBase:
             unit="angstrom",
             basis=self.parameters.basis_set,
             charge=self.parameters.charge,
+            cart=bool(self.integral_manager._cartesian),
             verbose=0,
         )
         S_ao = pyscf_mol.intor("int1e_ovlp")
@@ -1784,6 +1812,7 @@ class QuantumChemistryBase:
             symmetry=True,
             symmetry_subgroup=self.abelian_point_group.schoenflies_label,
             charge=self.parameters.charge,
+            cart=bool(self.integral_manager._cartesian),
             verbose=0,
         )
         orbital_coefficients = orbital_coefficients_for_pyscf(self, pyscf_mol)[
