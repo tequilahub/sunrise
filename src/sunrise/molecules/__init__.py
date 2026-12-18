@@ -8,8 +8,10 @@ import warnings
 from collections.abc import Callable
 
 import h5py
+import openfermion
 import pyscf
-from numpy import ndarray
+from numpy import allclose, ndarray
+from openfermion.chem.molecular_data import spinorb_from_spatial
 from pyscf.gto import Mole
 from tequila import TequilaException, TequilaWarning
 
@@ -46,6 +48,7 @@ def Molecule(
     guess_wfn=None,
     name: str | None = None,
     *args,
+    hamiltonian: openfermion.FermionOperator | None = None,
     **kwargs,
 ) -> QuantumChemistryBase:
     r"""Create a sunrise molecule of the chosen nature.
@@ -74,6 +77,12 @@ def Molecule(
         Psi4 wavefunction (or filename of a stored one) to start the SCF cycle from.
     name : str, optional
         Name of the molecule. Default is deduced from the geometry (and vice versa the geometry is read from ``name.xyz``).
+    hamiltonian : openfermion.FermionOperator, optional
+        Fermionic Hamiltonian in creation and annihilation operators of spin orbitals in OpenFermion's
+        interleaved ordering (``2 * i`` is orbital ``i`` with spin up, ``2 * i + 1`` with spin down), e.g. from
+        ``openfermion.fermi_hubbard``. It is converted to the spatial integrals and constant of the base
+        backend, used instead of ``one_body_integrals``, ``two_body_integrals`` and ``nuclear_repulsion``.
+        Requires ``n_electrons`` without geometry.
     *args, **kwargs
         Passed to the molecule class, e.g. ``charge``, ``frozen_core``, ``active_orbitals``, ``transformation``,
         ``n_pno``, or the integrals for the base backend: ``one_body_integrals``, ``two_body_integrals``
@@ -93,8 +102,9 @@ def Molecule(
     Raises
     ------
     TequilaException
-        If the nature is unknown, ``n_electrons`` is missing for a molecule without geometry, the
-        electrons do not fit into the orbitals of the integrals, or the integrals have more orbitals
+        If ``hamiltonian`` is not hermitian, not real, has terms beyond two-body particle-conserving
+        ones or is not spin-adapted (has no spatial-integral form), if the nature is unknown,
+        ``n_electrons`` is missing for a molecule without geometry, the electrons do not fit into the orbitals of the integrals, or the integrals have more orbitals
         than the geometry has basis functions in ``basis_set``.
 
     Notes
@@ -117,7 +127,16 @@ def Molecule(
     >>> mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", backend="pyscf")
     >>> fmol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", nature="fermionic")
     >>> hubbard = sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4, ordering="chem")
+    >>> H = openfermion.fermi_hubbard(1, 4, 1.0, 4.0, periodic=False)
+    >>> hubbard = sun.Molecule(hamiltonian=H, n_electrons=4, nature="fermionic")
     """
+    if hamiltonian is not None:
+        c, h, g = _integrals_from_fermion_operator(hamiltonian)
+        kwargs.update(
+            one_body_integrals=h,
+            two_body_integrals=NBodyTensor(elems=g, ordering="openfermion"),
+            nuclear_repulsion=c,
+        )
     if "units" not in kwargs:
         kwargs["units"] = "angstrom"
     if "one_body_integrals" in kwargs:
@@ -199,6 +218,69 @@ def Molecule(
         raise TequilaException(
             f"Molecule Nature not identified: {nature}. Only qubit, hybrid and fermionic allowed."
         )
+
+
+def _integrals_from_fermion_operator(hamiltonian: openfermion.FermionOperator):
+    """Return the constant and the spatial one- and two-body integrals of a spin-adapted fermionic Hamiltonian.
+
+    Parameters
+    ----------
+    hamiltonian : openfermion.FermionOperator
+        Hamiltonian in spin orbitals of OpenFermion's interleaved ordering (up, down, up, down, ...).
+
+    Returns
+    -------
+    tuple of (float, numpy.ndarray, numpy.ndarray)
+        Constant, one-body integrals ``h[p, q]`` and two-body integrals ``g[p, q, r, s]`` in OpenFermion
+        ordering, i.e. ``H = c + sum h[p, q] a^p_s a_q,s + 1/2 sum g[p, q, r, s] a^p_s a^q_t a_r,t a_s,s``.
+
+    Raises
+    ------
+    TequilaException
+        If the Hamiltonian is not hermitian, not real, has terms beyond two-body particle-conserving ones,
+        or is not spin-adapted.
+    """
+    if not openfermion.is_hermitian(hamiltonian):
+        raise TequilaException("the hamiltonian is not hermitian")
+    n_qubits = openfermion.count_qubits(hamiltonian)
+    try:
+        op = openfermion.get_interaction_operator(
+            hamiltonian, n_qubits=n_qubits + n_qubits % 2
+        )
+    except openfermion.InteractionOperatorError as e:
+        raise TequilaException(
+            "the hamiltonian has terms other than constant, a^p a_q and a^p a^q a_r a_s"
+        ) from e
+    if not all(
+        allclose(t.imag, 0.0)
+        for t in (op.constant, op.one_body_tensor, op.two_body_tensor)
+    ):
+        raise TequilaException("the hamiltonian has complex coefficients")
+
+    def antisymmetrized(t):
+        # a^p a^q a_r a_s with p<->q or r<->s swapped is the same term up to sign
+        return (
+            t
+            - t.transpose(1, 0, 2, 3)
+            - t.transpose(0, 1, 3, 2)
+            + t.transpose(1, 0, 3, 2)
+        ) / 4
+
+    one_body, two_body = (
+        op.one_body_tensor.real,
+        antisymmetrized(op.two_body_tensor.real),
+    )
+    h = one_body[::2, ::2]
+    # the up-down block a^p_up a^q_down a_r_down a_s_up holds g[p, q, r, s] / 4 once antisymmetrized
+    g = 4 * two_body[::2, 1::2, 1::2, ::2]
+    spin_h, spin_g = spinorb_from_spatial(h, g)
+    if not (
+        allclose(spin_h, one_body) and allclose(antisymmetrized(spin_g / 2), two_body)
+    ):
+        raise TequilaException(
+            "the hamiltonian is not spin-adapted: it has no form in spatial integrals"
+        )
+    return float(op.constant.real), h, g
 
 
 def MoleculeFromSunrise(

@@ -293,6 +293,45 @@ def test_molecule_without_geometry(nature):
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_molecule_from_fermion_operator(nature):
+    # the 4-site open Hubbard chain as operator gives the same molecule as from its integrals
+    t, U, L = 1.0, 4.0, 4
+    h = numpy.diag(numpy.full(L - 1, -t), 1) + numpy.diag(numpy.full(L - 1, -t), -1)
+    g = numpy.zeros((L,) * 4)
+    for i in range(L):
+        g[i, i, i, i] = U
+    ref = sun.Molecule(
+        one_body_integrals=h,
+        two_body_integrals=g,
+        n_electrons=4,
+        ordering="chem",
+        nature=nature,
+    )
+    hubbard = openfermion.fermi_hubbard(1, L, t, U, periodic=False)
+    mol = sun.Molecule(hamiltonian=hubbard, n_electrons=4, nature=nature)
+    assert numpy.isclose(mol.compute_energy("fci"), ref.compute_energy("fci"))
+    energies = []
+    for m in (mol, ref):
+        U_circuit = m.make_ansatz("UpCCGSD")
+        variables = {
+            k: 0.1 * (i + 1) for i, k in enumerate(U_circuit.extract_variables())
+        }
+        energies.append(
+            sun.simulate(sun.ExpectationValue(U=U_circuit, mol=m), variables=variables)
+        )
+    assert numpy.isclose(*energies)
+    with pytest.raises(tq.TequilaException, match="not spin-adapted"):
+        # hopping of spin up only
+        sun.Molecule(
+            hamiltonian=openfermion.FermionOperator("0^ 2", -1.0)
+            + openfermion.FermionOperator("2^ 0", -1.0),
+            n_electrons=2,
+            nature=nature,
+        )
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
 def test_molecule_geometry_and_integrals(nature):
     geometry = "Li 0 0 0\nH 0 0 1.6"
     ref = sun.Molecule(geometry=geometry, basis_set="sto-3g", frozen_core=False)

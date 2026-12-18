@@ -33,6 +33,16 @@ mol = sun.Molecule(
 )
 ```
 
+The same Hamiltonian can be written with creation and annihilation operators, as an `openfermion.FermionOperator` in interleaved spin orbitals (`2*i` up, `2*i+1` down).
+It is converted to spatial integrals and a constant; an error is raised if it has no such form (not spin-adapted, not hermitian, complex, or beyond two-body particle-conserving terms).
+
+```python
+import openfermion
+
+H = openfermion.fermi_hubbard(1, 4, 1.0, 4.0, periodic=False)
+mol = sun.Molecule(hamiltonian=H, n_electrons=4)
+```
+
 Useful methods: `make_ansatz("SPA", edges=...)`, `make_hamiltonian()`, `compute_energy("fci")`, `use_native_orbitals()`, `use_CLPO_orbitals_and_edges()`, `save()`.
 
 ```python
