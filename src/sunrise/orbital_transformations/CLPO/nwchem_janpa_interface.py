@@ -19,6 +19,7 @@ from .janpa_tools import clpo_molecule, hao_molecule, run_janpa
 
 def _mp2_occupations(mol: QuantumChemistryBase, molden_file: MoldenFile) -> np.ndarray:
     """Return the diagonal of the (unrelaxed, all electron) MP2 density matrix in the Hartree-Fock orbitals of ``molden_file``."""
+    mol.is_closed_shell(verify=True)  # pairs of electrons
     manager = mol.integral_manager
     c = molden_file.get_mo_coef_matrix().T
     e = np.array([mo.energy for mo in molden_file.mos])

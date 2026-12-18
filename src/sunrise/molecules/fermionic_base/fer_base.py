@@ -430,6 +430,7 @@ class FermionicBase(QuantumChemistryBase):
         -------
         FCircuit
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         spin_indices = []
         for p, q in indices:
             spin_indices += [(2 * p, 2 * q), (2 * p + 1, 2 * q + 1)]
@@ -807,6 +808,7 @@ class FermionicBase(QuantumChemistryBase):
         In the hard-core boson orbital optimization it is faster to use the fermionic Hamiltonian
         with pseudo hard-core boson states and circuits.
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         return "HCB"
 
     def prepare_reference(self, state=None, *args, **kwargs) -> FCircuit:
@@ -852,6 +854,7 @@ class FermionicBase(QuantumChemistryBase):
         -------
         FCircuit
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         warnings.warn(
             "No HCB operations (qubit reduction) in Fermionic Backends; treated as electron pairs",
             TequilaWarning,
@@ -875,6 +878,7 @@ class FermionicBase(QuantumChemistryBase):
         -------
         FCircuit
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         warnings.warn(
             "No HCB operations (qubit reduction) in Fermionic Backends; treated as electron pairs",
             TequilaWarning,
@@ -910,6 +914,7 @@ class FermionicBase(QuantumChemistryBase):
         -------
         FCircuit
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         warnings.warn(
             "No HCB operations (qubit reduction) in Fermionic Backends; treated as electron pairs",
             TequilaWarning,
@@ -974,6 +979,7 @@ class FermionicBase(QuantumChemistryBase):
         --------
         >>> U = mol.make_spa_ansatz(edges=[(0, 1), (2, 3)])
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
 
         if edges is None:
             raise ValueError(
@@ -1145,6 +1151,7 @@ class FermionicBase(QuantumChemistryBase):
         --------
         >>> U = mol.make_upccgsd_ansatz(name="UpCCGSD")
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
 
         name = name.upper()
 
@@ -1355,6 +1362,7 @@ class FermionicBase(QuantumChemistryBase):
         --------
         >>> U = mol.make_ansatz("UCCSD", add_singles=False)
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
 
         if hasattr(initial_amplitudes, "lower"):
             if initial_amplitudes.lower() == "mp2" and add_singles is None:
@@ -1561,6 +1569,8 @@ class FermionicBase(QuantumChemistryBase):
         --------
         >>> rdm1, rdm2 = mol.compute_rdms(U, variables=variables)
         """
+        if use_hcb:
+            self.is_closed_shell(verify=True)  # pairs of electrons
         # Check whether unitary circuit is not 0
         if U is None:
             raise TequilaException("Need to specify a Quantum Circuit.")

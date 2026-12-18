@@ -697,6 +697,7 @@ class QuantumChemistryBase:
         -------
         tq.QCircuit
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
 
         def make_hcb_exct_tapered(pair):
             # the tapered orbital L is implicit (see make_hardcore_boson_hamiltonian): the pair only
@@ -1283,6 +1284,7 @@ class QuantumChemistryBase:
         >>> edges = mol.get_spa_edges()
         >>> U = mol.make_spa_ansatz(edges=edges)
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         from sunrise.orbital_transformations.CLPO import generate_CLPO_molecule_edges
 
         _, edges = generate_CLPO_molecule_edges(
@@ -2132,6 +2134,7 @@ class QuantumChemistryBase:
         --------
         >>> H = mol.make_hardcore_boson_hamiltonian()
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
 
         def hcb_ham_tapered():
             # the last orbital L is implicit: it holds a pair if the other orbitals hold one pair less
@@ -2310,6 +2313,7 @@ class QuantumChemistryBase:
         -------
         tq.QCircuit
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         U = gates.X(
             target=[self.transformation.up(i.idx) for i in self.reference_orbitals]
         )
@@ -2337,6 +2341,7 @@ class QuantumChemistryBase:
         --------
         >>> U = mol.hcb_to_me(U=U_hcb)  # map a hard-core boson circuit to this encoding
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         if U is None:
             U = QCircuit()
         else:
@@ -2524,6 +2529,7 @@ class QuantumChemistryBase:
         -------
         tq.QCircuit
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         if hasattr(indices, "lower"):
             indices = self.make_upccgsd_indices(key=indices.lower())
 
@@ -2585,6 +2591,7 @@ class QuantumChemistryBase:
         --------
         >>> U = mol.make_spa_ansatz(edges=[(0, 1)])
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
 
         def _make_spa_tapered(
             edges,
@@ -2898,6 +2905,7 @@ class QuantumChemistryBase:
         --------
         >>> U = mol.make_upccgsd_ansatz(name="UpCCD")
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
 
         name = name.upper()
 
@@ -3268,10 +3276,7 @@ class QuantumChemistryBase:
         elif add_singles is None:
             add_singles = True
 
-        if self.n_electrons % 2 != 0:
-            raise TequilaException(
-                "make_uccsd_ansatz currently only for closed shell systems"
-            )
+        self.is_closed_shell(verify=True)  # closed-shell amplitudes
 
         nocc = self.n_electrons // 2
         nvirt = self.n_orbitals - nocc
@@ -3461,6 +3466,7 @@ class QuantumChemistryBase:
 
     def compute_fock_matrix(self):
         """Return the closed-shell Fock matrix in the current orbital basis."""
+        self.is_closed_shell(verify=True)  # pairs of electrons
         _c, h, g = self.get_integrals()
         g = g.reorder(to="phys")
 
@@ -3729,6 +3735,8 @@ class QuantumChemistryBase:
         --------
         >>> rdm1, rdm2 = mol.compute_rdms(U, variables=variables)
         """
+        if use_hcb:
+            self.is_closed_shell(verify=True)  # pairs of electrons
         # Check whether unitary circuit is not 0
         if U is None:
             raise TequilaException("Need to specify a Quantum Circuit.")

@@ -58,6 +58,18 @@ def test_rebuild_keeps_singly_occupied(nature, tmp_path):
         assert other.compute_energy("hf") == pytest.approx(energy, abs=1e-8)
 
 
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_pair_methods_raise(nature):
+    mol = sun.Molecule(geometry=OH, basis_set="sto-3g", nature=nature)
+    for name in ["SPA", "UpCCGSD", "UCCSD"]:
+        with pytest.raises(tq.TequilaException, match="closed shell"):
+            mol.make_ansatz(name, edges=[(0, 1)]) if name == "SPA" else mol.make_ansatz(
+                name
+            )
+    with pytest.raises(tq.TequilaException, match="closed shell"):
+        mol.make_hardcore_boson_hamiltonian()
+
+
 @pytest.mark.parametrize("backend", sorted(sun.expval.INSTALLED_FERMIONIC_BACKENDS))
 def test_expectation_values(backend):
     """Open-shell molecules and kets with odd or Sz != 0 electrons agree with the tequila backend."""
@@ -88,3 +100,5 @@ def test_expectation_values(backend):
             backend=backend,
         )
     ) == pytest.approx(oh.compute_energy("hf"), abs=1e-8)
+    with pytest.raises(tq.TequilaException, match="closed shell"):
+        sun.ExpectationValue(U=oh.prepare_reference(), H="HCB", mol=oh, backend=backend)

@@ -223,6 +223,7 @@ def get_hcb_part(mol):
     --------
     >>> hcb_mol, res_mol = sun.measurement.get_hcb_part(mol)
     """
+    mol.is_closed_shell(verify=True)  # pairs of electrons
     c, h, g = mol.get_integrals()
 
     # Get the HCB part of the one-body integral
@@ -347,6 +348,7 @@ def rotate_and_hcb(
     ...     molecule=mol, rotators=rotators, circuit=U, variables=variables
     ... )
     """
+    molecule.is_closed_shell(verify=True)  # pairs of electrons
 
     # Initialize the input state in a wrapper class
     state = input_state(

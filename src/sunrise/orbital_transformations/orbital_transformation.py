@@ -232,6 +232,9 @@ def transform(
         the orbital matrix and the active ones fill the others) and a dict
         ``{active orbital index in modified: index in the new molecule}``.
     """
+    original.is_closed_shell(
+        verify=True
+    )  # the reference is rebuilt from electron pairs
     assert len(original.integral_manager.orbitals) == len(
         modified.integral_manager.orbitals
     )

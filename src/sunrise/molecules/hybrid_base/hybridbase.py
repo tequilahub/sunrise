@@ -748,6 +748,7 @@ class HybridBase(qc_base):
         --------
         >>> H = mol.make_hardcore_boson_hamiltonian()
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         if len(self.FER_MO):
             print(
                 "Warning HCB Hamiltonian called but the encoding is not full HCB, with encoding: ",
@@ -822,6 +823,8 @@ class HybridBase(qc_base):
         --------
         >>> rdm1, rdm2 = mol.compute_rdms(U, variables=variables)
         """
+        if use_hcb:
+            self.is_closed_shell(verify=True)  # pairs of electrons
         # Check whether unitary circuit is not 0
         if U is None:
             raise TequilaException("Need to specify a Quantum Circuit.")
@@ -2033,6 +2036,7 @@ class HybridBase(qc_base):
         -------
         QCircuit
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         pos = self.transformation.pos
         U = gates.X(target=[pos[2 * i.idx] for i in self.reference_orbitals])
         U.n_qubits = self.n_orbitals
@@ -2175,6 +2179,7 @@ class HybridBase(qc_base):
         --------
         >>> U = mol.make_spa_ansatz(edges=mol.get_spa_edges())
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         if edges is None:
             edges = self.get_spa_edges()
         # sanity checks
@@ -2350,6 +2355,7 @@ class HybridBase(qc_base):
         --------
         >>> U = mol.make_upccgsd_ansatz(name="UpCCGSD")
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
 
         name = name.upper()
 
@@ -2722,6 +2728,7 @@ class HybridBase(qc_base):
         TequilaException
             If the indices are inconsistent with the encoding.
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         target = []
         for pair in indices:
             assert len(pair) == 2
@@ -2764,6 +2771,7 @@ class HybridBase(qc_base):
         --------
         >>> U = mol.hcb_to_me(U=U_hcb)  # map a hard-core boson circuit to this encoding
         """
+        self.is_closed_shell(verify=True)  # pairs of electrons
         UX = self.transformation.hcb_to_me(**kwargs)
         if U is None:
             return UX

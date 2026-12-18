@@ -47,6 +47,7 @@ def solve_gem(circuits, solver, variables, mol: QuantumChemistryBase, silent=Tru
     ValueError
         If ``solver`` is unknown.
     """
+    mol.is_closed_shell(verify=True)  # pairs of electrons
     transition_matrix = np.eye(len(circuits))
     overlap_matrix = np.eye(len(circuits))
 

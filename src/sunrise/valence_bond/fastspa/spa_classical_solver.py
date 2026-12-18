@@ -119,6 +119,7 @@ def hcb_model(mol: QuantumChemistryBase):
     c : float
         Constant (nuclear repulsion) term.
     """
+    mol.is_closed_shell(verify=True)  # pairs of electrons
     if isinstance(mol.integral_manager.two_body_integrals, CholeskyTensor):
         # Cholesky vectors: only J = (pp|qq) and K = (pq|qp) are formed, O(n_vectors n^2)
         c, h, L = mol.integral_manager.get_cholesky_integrals()

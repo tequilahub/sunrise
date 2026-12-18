@@ -71,6 +71,7 @@ def run_spa(
     >>> opt = sun.SPAFP.run_spa(mol=mol, edges=edges, initial_guess=False, grouping=12)
     >>> opt.energy
     """
+    mol.is_closed_shell(verify=True)  # pairs of electrons
     if edges is None:
         U = mol.make_ansatz(name="HCB-SPA")
     elif isinstance(edges, (tq.QCircuit, FCircuit)):

@@ -323,6 +323,9 @@ def Braket(
     if bra is not None and ket is None:
         ket = bra
         bra = None
+    if isinstance(operator, str) and operator == "HCB" and mol is not None:
+        # the hard-core boson Hamiltonian pairs all electrons
+        mol.is_closed_shell(verify=True)
     if isinstance(operator, list):
         shape = kwargs.pop("shape", None) or (len(operator),)
         return QTensor(

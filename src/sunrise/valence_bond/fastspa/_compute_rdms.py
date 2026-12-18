@@ -79,6 +79,7 @@ def compute_rdms(
     TequilaException
         If ``U`` is None.
     """
+    self.is_closed_shell(verify=True)  # pairs of electrons
     if isinstance(self, HybridBase):
         return compute_rdms_hybrid(
             self=self,
@@ -168,6 +169,7 @@ def compute_rdms_hybrid(
     TequilaException
         If ``U`` is None.
     """
+    self.is_closed_shell(verify=True)  # pairs of electrons
     # Check whether unitary circuit is not 0
     if U is None:
         raise TequilaException("Need to specify a Quantum Circuit.")
@@ -906,6 +908,7 @@ def compute_rdms_tequila(
     TequilaException
         If ``U`` is None.
     """
+    self.is_closed_shell(verify=True)  # pairs of electrons
     # Check whether unitary circuit is not 0
     if U is None:
         raise TequilaException("Need to specify a Quantum Circuit.")
