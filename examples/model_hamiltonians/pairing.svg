@@ -1,0 +1,51 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 460 340" width="460" height="340" font-family="Helvetica, Arial, sans-serif" font-size="15" fill="#191919">
+<rect width="460" height="340" fill="#ffffff"/>
+<line x1="134" y1="152.0" x2="292" y2="152.0" stroke="#191919" stroke-width="1.5" stroke-dasharray="6 4"/>
+<text x="300" y="157.0" fill="#191919">Fermi level</text>
+<line x1="140" y1="264" x2="240" y2="264" stroke="#666666" stroke-width="1.5"/>
+<text x="126" y="269" text-anchor="end" fill="#666666">ε = 0 d</text>
+<rect x="156" y="253" width="68" height="22" rx="11" fill="#d6e7fb" stroke="#257de0" stroke-width="1.5"/>
+<circle cx="170" cy="264" r="7" fill="#257de0"/>
+<circle cx="210" cy="264" r="7" fill="#257de0"/>
+<line x1="140" y1="232" x2="240" y2="232" stroke="#666666" stroke-width="1.5"/>
+<text x="126" y="237" text-anchor="end" fill="#666666">ε = 1 d</text>
+<rect x="156" y="221" width="68" height="22" rx="11" fill="#d6e7fb" stroke="#257de0" stroke-width="1.5"/>
+<circle cx="170" cy="232" r="7" fill="#257de0"/>
+<circle cx="210" cy="232" r="7" fill="#257de0"/>
+<line x1="140" y1="200" x2="240" y2="200" stroke="#666666" stroke-width="1.5"/>
+<text x="126" y="205" text-anchor="end" fill="#666666">ε = 2 d</text>
+<rect x="156" y="189" width="68" height="22" rx="11" fill="#d6e7fb" stroke="#257de0" stroke-width="1.5"/>
+<circle cx="170" cy="200" r="7" fill="#257de0"/>
+<circle cx="210" cy="200" r="7" fill="#257de0"/>
+<line x1="140" y1="168" x2="240" y2="168" stroke="#666666" stroke-width="1.5"/>
+<text x="126" y="173" text-anchor="end" fill="#666666">ε = 3 d</text>
+<circle cx="170" cy="168" r="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<circle cx="210" cy="168" r="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<line x1="140" y1="136" x2="240" y2="136" stroke="#666666" stroke-width="1.5"/>
+<text x="126" y="141" text-anchor="end" fill="#666666">ε = 4 d</text>
+<circle cx="170" cy="136" r="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<circle cx="210" cy="136" r="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<line x1="140" y1="104" x2="240" y2="104" stroke="#666666" stroke-width="1.5"/>
+<text x="126" y="109" text-anchor="end" fill="#666666">ε = 5 d</text>
+<circle cx="170" cy="104" r="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<circle cx="210" cy="104" r="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<line x1="140" y1="72" x2="240" y2="72" stroke="#666666" stroke-width="1.5"/>
+<text x="126" y="77" text-anchor="end" fill="#666666">ε = 6 d</text>
+<circle cx="170" cy="72" r="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<circle cx="210" cy="72" r="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<line x1="140" y1="40" x2="240" y2="40" stroke="#666666" stroke-width="1.5"/>
+<text x="126" y="45" text-anchor="end" fill="#666666">ε = 7 d</text>
+<circle cx="170" cy="40" r="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<circle cx="210" cy="40" r="7" fill="#ffffff" stroke="#666666" stroke-width="1.5"/>
+<rect x="156" y="157" width="68" height="22" rx="11" fill="none" stroke="#257de0" stroke-width="1.5" stroke-dasharray="4 3"/>
+<rect x="156" y="93" width="68" height="22" rx="11" fill="#d6e7fb" stroke="#257de0" stroke-width="1.5"/>
+<circle cx="170" cy="104" r="7" fill="#257de0"/>
+<circle cx="210" cy="104" r="7" fill="#257de0"/>
+<path d="M 228 168 C 285 168, 285 104, 228 104" fill="none" stroke="#f47230" stroke-width="2"/>
+<path d="M 240 98 L 226 104 L 240 110 Z" fill="#f47230"/>
+<text x="282" y="88" fill="#f47230">−g scatters a pair</text>
+<text x="282" y="107" fill="#f47230">between levels</text>
+<text x="170" y="298" text-anchor="middle" fill="#666666">p↑</text>
+<text x="210" y="298" text-anchor="middle" fill="#666666">p↓</text>
+<text x="190.0" y="326" text-anchor="middle">each level holds one pair (p↑, p↓)</text>
+</svg>

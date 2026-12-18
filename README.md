@@ -88,7 +88,7 @@ Each module in [`src/sunrise`](src/sunrise) has a short README with an introduct
 | Module | What it does |
 |---|---|
 | [molecules](src/sunrise/molecules) | `Molecule` object: qubit, fermionic and hybrid representations |
-| [fermionic_operations](src/sunrise/fermionic_operations) | fermionic gates and circuits (`FCircuit`) |
+| [fermionic_operations](src/sunrise/fermionic_operations) | fermionic gates and circuits (`FCircuit`), fermionic operators (`sun.creation_op`, `sun.annihilation_op`, spin operators, FCI of an operator) |
 | [expval](src/sunrise/expval) | expectation values, fermionic backends, orbital optimization |
 | [ADAPT](src/sunrise/ADAPT) | adaptive circuit construction (ADAPT-VQE) |
 | [orbital_transformations](src/sunrise/orbital_transformations) | orbital bases, also by name with `mol.use_orbitals`: native (Löwdin) orbitals, CLPO and HAO, MEAO |

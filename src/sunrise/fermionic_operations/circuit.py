@@ -883,6 +883,8 @@ class FCircuit:
             fermion-to-qubit transformation.
         transformation : callable, optional
             Function ``transformation(FCircuit) -> QCircuit``. Used if no molecule is given.
+            Without both, the Jordan-Wigner encoding is used, qubit ``k`` is spin orbital ``k``
+            (interleaved), as ``sun.operators.jordan_wigner`` maps operators.
 
         Returns
         -------
@@ -891,8 +893,7 @@ class FCircuit:
         Raises
         ------
         TequilaException
-            If neither argument is given or (hybrid molecules) a gate
-            breaks an electron pair of a bosonic orbital.
+            If a gate breaks an electron pair of a bosonic orbital (hybrid molecules).
         AssertionError
             If the molecule has no qubit transformation (a fermionic molecule).
 
@@ -966,8 +967,15 @@ class FCircuit:
         elif transformation is not None:
             return transformation(U)
         else:
-            raise TequilaException(
-                "No Possible to transform from FCircuit to QCircuit without further information"
+            # Jordan-Wigner, qubit k is spin orbital k, as sun.operators.jordan_wigner maps operators;
+            # imported here since sunrise.molecules imports this module
+            from sunrise.molecules import placeholder_molecule
+
+            n_electrons = self.n_electrons or 0
+            return self.to_qcircuit(
+                placeholder_molecule(
+                    (self.n_qubits + 1) // 2, n_electrons, transformation="JordanWigner"
+                )
             )
 
     def _verify_state(self):

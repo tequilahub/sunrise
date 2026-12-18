@@ -41,6 +41,31 @@ mol = sun.Molecule(
 )
 ```
 
+A Hamiltonian can also be given with creation and annihilation operators (`sun.creation_op`, `sun.annihilation_op`, see [operators](../fermionic_operations)) in interleaved spin orbitals (`2*i` up, `2*i+1` down).
+It is converted to spatial integrals and a constant; an error is raised if it has no such form (not spin-adapted, not hermitian, complex, or beyond two-body particle-conserving terms).
+
+Here the H2 Hamiltonian is built term by term from its integrals (`sun.operators.operator_from_integrals` does the same):
+
+```python
+import itertools
+
+h2 = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g")
+c, h, g = h2.get_integrals(ordering="openfermion")
+a, ad = sun.annihilation_op, sun.creation_op
+n = h2.n_orbitals
+H = c
+for p, q, s in itertools.product(range(n), range(n), range(2)):
+    H += ad(2 * p + s, h[p, q]) * a(2 * q + s)
+for p, q, r, t, s, u in itertools.product(*[range(n)] * 4, range(2), range(2)):
+    H += (
+        ad(2 * p + s, 0.5 * g.elems[p, q, r, t])
+        * ad(2 * q + u)
+        * a(2 * r + u)
+        * a(2 * t + s)
+    )
+mol = sun.Molecule(hamiltonian=H, n_electrons=2)
+```
+
 Useful methods: `make_ansatz("SPA", edges=...)`, `make_hamiltonian()`, `compute_energy("fci")`, `use_native_orbitals()`, `use_CLPO_orbitals_and_edges()`, `save()`.
 
 ```python
