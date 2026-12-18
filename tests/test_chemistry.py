@@ -979,6 +979,29 @@ def test_hybrid_backends(backend, basis_set, tmp_path, monkeypatch):
     assert numpy.isclose(result.energy, qmol.compute_energy("fci"), atol=1.0e-5)
 
 
+@pytest.mark.parametrize("backend, basis_set", BACKENDS_AND_BASIS_SETS)
+def test_zmatrix_geometry(backend, basis_set, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    # the same H4 twisted by a 90 degree dihedral, as Z-matrix and as xyz
+    zmatrix = "H\nH 1 0.75\nH 2 1.5 1 90\nH 3 0.75 2 90 1 90"
+    xyz = "H 0 0 0\nH 0 0 0.75\nH 1.5 0 0.75\nH 1.5 0.75 0.75"
+    zmol, mol = (
+        sun.Molecule(
+            geometry=geometry, basis_set=basis_set, units="angstrom", backend=backend
+        )
+        for geometry in (zmatrix, xyz)
+    )
+    coordinates = [
+        numpy.array([c for _, c in m.parameters.get_geometry()]) for m in (zmol, mol)
+    ]
+    distances = [
+        numpy.linalg.norm(c[:, None] - c[None, :], axis=-1) for c in coordinates
+    ]
+    assert numpy.allclose(*distances)
+    assert zmol.parameters.get_atoms() == mol.parameters.get_atoms()
+    assert numpy.isclose(zmol.compute_energy("fci"), mol.compute_energy("fci"))
+
+
 def _ground_state_energy(mol):
     # lowest eigenvalue of the hamiltonian, whatever the nature returns
     H = mol.make_hamiltonian()

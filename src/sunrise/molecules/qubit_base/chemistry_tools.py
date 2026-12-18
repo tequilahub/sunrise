@@ -450,8 +450,10 @@ class ParametersQC:
         Basis set name, e.g. "sto-3g", "6-31g", "cc-pvdz" or "def2-svp".
     geometry : str, optional
         Either the path to an ``.xyz`` file or the geometry as string, one atom per line,
-        e.g. ``"H 0.0 0.0 0.0\\nH 0.0 0.0 0.75"``. Without ``geometry`` and ``name`` the
-        molecule has no atoms (a model given by its integrals).
+        e.g. ``"H 0.0 0.0 0.0\\nH 0.0 0.0 0.75"``. A Z-matrix is accepted as well, e.g.
+        ``"O\\nH 1 0.96\\nH 1 0.96 2 104.5"`` (lengths in ``units``, angles in degrees).
+        Without ``geometry`` and ``name`` the molecule has no atoms (a model given by its
+        integrals).
     units : str, optional
         Units of the geometry, "angstrom" or "bohr". Default is angstrom.
     description : str, optional
@@ -731,6 +733,8 @@ class ParametersQC:
         ----------
         geometry : str
             Molecular structure, one atom per line, e.g. ``"h 0.0 0.0 0.0\n h 0.0 0.0 1.0"``.
+            A Z-matrix (rows of 1, 3, 5 and then 7 words, angles in degrees) is converted to
+            Cartesian coordinates with ``pyscf.gto.mole.from_zmatrix``.
         initial_units : str
             Units of the input geometry.
         desired_units : str
@@ -747,6 +751,19 @@ class ParametersQC:
         result = []
         # Remove blank lines
         lines = [l for l in geometry.split("\n") if l]
+
+        # a Z-matrix has 1, 3, 5 and then 7 words per row, an xyz line has 4
+        rows = [l.split() for l in lines]
+        if len(rows) > 1 and all(
+            len(words) == min(2 * i + 1, 7) for i, words in enumerate(rows)
+        ):
+            from pyscf.gto.mole import from_zmatrix
+
+            # placeholder symbols, pyscf does not know every ghost format
+            cartesian = from_zmatrix("\n".join(" ".join(["H"] + w[1:]) for w in rows))
+            lines = [
+                f"{w[0]} {x} {y} {z}" for w, (_, (x, y, z)) in zip(rows, cartesian)
+            ]
 
         for line in lines:
             words = line.split()
