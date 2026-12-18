@@ -1298,7 +1298,7 @@ def test_spin_flip_operator(backend):
 
 
 @pytest.mark.parametrize(
-    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tcc"]
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b not in ("tcc", "tequila")]
 )
 def test_generic_fermionic_operation(backend):
     # the generators of a double excitation and of a phase, in one generic gate, give the same state
@@ -1345,9 +1345,6 @@ def test_generic_fermionic_operation_raises():
     for G in [
         FermionOperator("2^ 0"),  # not Hermitian
         FermionOperator("1^ 0") + FermionOperator("0^ 1"),  # flips a spin
-        FermionOperator("2^ 0")
-        + FermionOperator("0^ 2")
-        + FermionOperator("2^ 2"),  # terms do not commute
     ]:
         with pytest.raises(tq.TequilaException):
             sun.gates.GenericFermionicOperation(G, "g")
@@ -1357,6 +1354,74 @@ def test_generic_fermionic_operation_raises():
     if HAS_TCC:
         with pytest.raises(tq.TequilaException):
             sun.simulate(Braket(ket=U, mol=mol), {"g": 0.1}, backend="tcc")
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b not in ("tcc", "tequila")]
+)
+@pytest.mark.parametrize("kind", ["excitations", "hamiltonian", "controlled"])
+def test_generic_fermionic_operation_noncommuting(backend, kind):
+    import scipy.linalg
+    from openfermion import get_sparse_operator, hermitian_conjugated
+
+    from sunrise.utils.fermionic_utils import make_fermionic_hamiltonian
+
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
+    if kind == "hamiltonian":  # the full Hamiltonian, kept small so that fqe is fast
+        geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9"
+    mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
+    c, h, g = mol.get_integrals()
+    H = make_fermionic_hamiltonian(
+        one_body_integrals=h, two_body_integrals=g.elems, constant=c
+    )
+    n = 2 * mol.n_orbitals
+    # a single and a double excitation sharing mode 0
+    T = FermionOperator("2^ 0", 0.7) + FermionOperator("6^ 5^ 1 0", 0.4)
+    G = H if kind == "hamiltonian" else T + hermitian_conjugated(T)
+    theta = 0.6
+    U = sun.gates.GenericFermionicOperation(G, "g")
+    if kind == "controlled":
+        # control on the occupied mode 3 and on the empty mode 7, which G does not touch
+        U = U.add_controls(control=[3], anti_control=[7])
+        n3, n7 = FermionOperator("3^ 3"), FermionOperator("7^ 7")
+        G = (n3 * (FermionOperator((), 1.0) - n7)) * G
+    assert not U.gates[0].commuting
+    # not H itself: e^{-i H t} commutes with it, the energy would not change
+    O = FermionOperator("0^ 0") + 0.5 * (
+        FermionOperator("0^ 2") + FermionOperator("2^ 0")
+    )
+    E = Braket(ket=U, mol=mol, operator=O)
+    hf = np.zeros(2**n)
+    hf[sum(1 << (n - 1 - p) for p in range(mol.n_electrons))] = 1.0
+    psi = scipy.linalg.expm(-0.5j * theta * get_sparse_operator(G, n).toarray()) @ hf
+    ref = (psi.conj() @ get_sparse_operator(O, n) @ psi).real
+    assert isclose(sun.simulate(E, {"g": theta}, backend=backend), ref, atol=1e-8)
+    assert not isclose(ref, (hf @ get_sparse_operator(O, n) @ hf).real, atol=1e-3)
+
+
+def test_generic_fermionic_operation_noncommuting_qubits_and_grad():
+    import scipy.linalg
+    from openfermion import get_sparse_operator
+
+    mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.9", basis_set="sto-3g", nature="f")
+    G = FermionOperator("2^ 0") + FermionOperator("0^ 2") + FermionOperator("2^ 2")
+    O = FermionOperator("0^ 0")
+    hf = np.zeros(16)
+    hf[0b1100] = 1.0
+    psi = scipy.linalg.expm(-0.3j * get_sparse_operator(G, 4).toarray()) @ hf
+    ref = (psi.conj() @ get_sparse_operator(O, 4) @ psi).real
+    errors = []
+    for steps in (
+        1,
+        16,
+    ):  # the qubit circuit is a Trotter product: it converges to the exact gate
+        U = sun.gates.GenericFermionicOperation(G, "g", trotter_steps=steps)
+        assert not U.gates[0].commuting
+        E = Braket(ket=U, mol=mol, operator=O)
+        errors.append(abs(sun.simulate(E, {"g": 0.6}, backend="tequila") - ref))
+    assert errors[1] < 1e-2 * errors[0] and errors[1] < 1e-3
+    with pytest.raises(tq.TequilaException):  # gradient
+        sun.grad(E, "g")
 
 
 def test_generic_fermionic_operation_list():
@@ -1376,7 +1441,7 @@ def test_generic_fermionic_operation_list():
 
 
 @pytest.mark.parametrize(
-    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tcc"]
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b not in ("tcc", "tequila")]
 )
 def test_generic_fermionic_operation_grad(backend):
     # coefficients that are not 1, a complex pair, a phase and a conditioned hop, against finite differences
@@ -1424,7 +1489,7 @@ def test_fswap_matrix():
 
 
 @pytest.mark.parametrize(
-    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tcc"]
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b not in ("tcc", "tequila")]
 )
 def test_fswap(backend):
     geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
@@ -1487,7 +1552,7 @@ def _n(p):
 
 
 @pytest.mark.parametrize(
-    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tcc"]
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b not in ("tcc", "tequila")]
 )
 def test_controlled_gates(backend):
     # energy against the controlled qubit gates and a generator built by hand, gradient against finite differences

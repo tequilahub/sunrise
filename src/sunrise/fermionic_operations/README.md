@@ -33,7 +33,7 @@ U += gates.PairFSwap(0, 3)  # swap orbitals 0 and 3, both spins
 **Custom generators**
 
 `GenericFermionicOperation(G, theta)` takes an openfermion `FermionOperator` $G$ on interleaved spin orbitals (even up, odd down).
-$G$ must be Hermitian, conserve the up and down electrons, and its terms (each with its Hermitian conjugate) must commute. Not on `tcc`.
+$G$ must be Hermitian, conserve the up and down electrons, (its terms need not commute: then there are no gradients and no qubit compilation). Not on `tcc`.
 
 ```python
 from openfermion import FermionOperator

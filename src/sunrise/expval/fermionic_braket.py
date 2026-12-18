@@ -336,6 +336,10 @@ def _shifted_gates(gate: FGateImpl) -> list[tuple[Callable, float]]:
             return [g]
 
         return [(shift_excitation, 1.0)]
+    if not gate.commuting:
+        raise TequilaException(
+            "Gradients through a GenericFermionicOperation with non-commuting terms are not supported"
+        )
     G = gate.generators[0]
     parts = []
     terms = dict(G.terms)

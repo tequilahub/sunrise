@@ -19,7 +19,12 @@ from tequila import (
     Variable,
     assign_variable,
 )
-from tequila.circuit.gates import GeneralizedRotation, GlobalPhase, QubitExcitationImpl
+from tequila.circuit.gates import (
+    GeneralizedRotation,
+    GlobalPhase,
+    QubitExcitationImpl,
+    Trotterized,
+)
 from tequila.utils.exceptions import TequilaException, TequilaWarning
 
 import sunrise
@@ -859,6 +864,7 @@ class FCircuit:
                     control=(*getattr(gate, "control", ()), *marks),
                     # the first factor draws the shapes of the uncontrolled gate, the others nothing
                     drawn=deepcopy(getattr(gate, "drawn", gate)) if k == 0 else False,
+                    trotter_steps=getattr(gate, "trotter_steps", 1),
                 )
                 for k, G in enumerate(gate.generators)
             ]
@@ -939,10 +945,11 @@ class FCircuit:
                     )
             for gate in U.gates:
                 if gate.indices is None:
-                    # GenericFermionicOperation: one Trotter step is exact since the terms commute
-                    res += GeneralizedRotation(
-                        angle=gate.variables,
+                    # GenericFermionicOperation: a Trotter product, exact in one step if the terms commute
+                    res += Trotterized(
                         generator=molecule.transformation(gate.generators[0]),
+                        angle=gate.variables,
+                        steps=gate.trotter_steps,
                     )
                     continue
                 # the gate is prod_k exp(-i*theta/2*G_k): an excitation, or a phase for a (p, p) term
