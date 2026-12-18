@@ -577,6 +577,9 @@ class ParametersQC:
         return [x[0] for x in self.get_geometry(ghost=ghost)]
 
     def __post_init__(self, *args, **kwargs):
+        # openfermion needs a string
+        if self.description is None:
+            self.description = ""
         if self.name is None and self.geometry is None:
             # no atoms, e.g. a lattice model given by its integrals
             return
@@ -603,9 +606,6 @@ class ParametersQC:
         if self.name is None:
             if ".xyz" in self.geometry or ".zmat" in self.geometry:
                 self.name = self.geometry.rsplit(".", 1)[0]
-                if self.description is None:
-                    _coord, description = self.read_xyz_from_file()
-                    self.description = description
             else:
                 atoms = self.get_atoms()
                 atom_names = sorted(
@@ -919,7 +919,7 @@ class ParametersQC:
                 coord += content[2 + i]
             return coord, comment
 
-    def get_xyz(self, desired_units="angstrom", ghost="of") -> str:
+    def get_xyz(self, desired_units="angstrom", ghost="pyscf") -> str:
         """Return the content of an ``.xyz`` file with coordinates in ``desired_units``.
 
         Parameters
@@ -927,7 +927,8 @@ class ParametersQC:
         desired_units : str, optional
             "angstrom" (default) or "bohr".
         ghost : str, optional
-            Ghost atom format, see ``format_element_name``. Default is "of".
+            Ghost atom format, see ``format_element_name``. Default is "pyscf" (``ghost:H``),
+            which is read back as ghost atom; "of" drops the ghost marker.
         """
         geom = self.get_geometry(desired_units=desired_units, ghost=ghost)
         f = ""
@@ -937,7 +938,7 @@ class ParametersQC:
             f += f"{at[0]} {at[1][0]} {at[1][1]} {at[1][2]}\n"
         return f
 
-    def get_zmatrix(self, desired_units="angstrom", ghost="of") -> str:
+    def get_zmatrix(self, desired_units="angstrom", ghost="pyscf") -> str:
         """Return the geometry as a Z-matrix.
 
         Each atom is bonded to the nearest atom before it; the angle and the dihedral refer
@@ -948,7 +949,8 @@ class ParametersQC:
         desired_units : str, optional
             Units of the bond lengths, "angstrom" (default) or "bohr".
         ghost : str, optional
-            Ghost atom format, see ``format_element_name``. Default is "of".
+            Ghost atom format, see ``format_element_name``. Default is "pyscf" (``ghost:H``),
+            which is read back as ghost atom; "of" drops the ghost marker.
 
         Returns
         -------

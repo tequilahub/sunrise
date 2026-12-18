@@ -1179,17 +1179,16 @@ class QuantumChemistryBase:
         return generate_loewdin_molecule(self, inplace=inplace, core=core, **kwargs)
 
     def get_xyz(self) -> str:
-        """Return the geometry as a string in xyz format."""
-        geom = self.parameters.get_geometry()
-        f = ""
-        f += f"{len(geom)}\n"
-        f += f"{self.parameters.name}\n"
-        for at in geom:
-            f += f"{at[0]} {at[1][0]} {at[1][1]} {at[1][2]}\n"
-        return f
+        """Return the geometry in xyz format, in angstrom, ghost atoms as ``ghost:H``.
+
+        See Also
+        --------
+        ParametersQC.get_xyz : Other units and ghost atom formats.
+        """
+        return self.parameters.get_xyz()
 
     def get_zmatrix(self) -> str:
-        """Return the geometry as a Z-matrix, lengths in angstrom and angles in degrees.
+        """Return the geometry as a Z-matrix, in angstrom and degrees, ghost atoms as ``ghost:H``.
 
         See Also
         --------

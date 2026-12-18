@@ -2120,7 +2120,7 @@ def test_ghost_atom_far(chemistry_backend):
     assert numpy.isclose(fci0, fci1, atol=1.0e-4)
 
 
-def test_ghost_atom(chemistry_backend):
+def test_ghost_atom(chemistry_backend, tmp_path):
     mol = sun.Molecule(
         backend=chemistry_backend,
         geometry="H 0.0 0.0 0.0\nLi 0.0 0.0 1.",
@@ -2137,6 +2137,17 @@ def test_ghost_atom(chemistry_backend):
     fci1 = mol.compute_energy("fci")
     mol.make_molecule().get_molecular_hamiltonian()  # ensure that openfermion doesn't break with the ghost atom
     assert fci0 > fci1
+
+    # the written geometries are read back with the ghost atom
+    (tmp_path / "lih.xyz").write_text(mol.get_xyz())
+    for geometry in (str(tmp_path / "lih.xyz"), mol.get_zmatrix()):
+        parameters = sunrise.molecules.qubit_base.chemistry_tools.ParametersQC(
+            geometry=geometry, units="angstrom", basis_set="6-31G"
+        )
+        assert parameters.get_atoms(ghost="pyscf") == mol.parameters.get_atoms(
+            ghost="pyscf"
+        )
+        assert parameters.total_n_electrons == mol.parameters.total_n_electrons
 
 
 def test_ghost_atom_formats(chemistry_backend):
@@ -2556,7 +2567,13 @@ def test_save_load_geometry_file(
     monkeypatch.chdir(tmp_path)
     with open(filename, "w") as f:
         f.write(content)
-    mol = sun.Molecule(geometry=filename, basis_set="sto-3g", backend=chemistry_backend)
+    # description=None used to crash with a geometry file
+    mol = sun.Molecule(
+        geometry=filename,
+        basis_set="sto-3g",
+        backend=chemistry_backend,
+        description=None,
+    )
     H = mol.make_hamiltonian()
     loaded = save_and_load(mol, tmp_path, monkeypatch)
 
