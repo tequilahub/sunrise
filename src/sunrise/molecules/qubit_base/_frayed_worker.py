@@ -26,23 +26,24 @@ def run_frayed(request: dict) -> dict:
     with open(os.path.join(workdir, "request.json"), "w") as f:
         json.dump(request, f)
 
-    proc = subprocess.run(
-        [sys.executable, "-m", "sunrise.molecules.qubit_base._frayed_worker", workdir],
-        cwd=workdir,  # MADNESS writes its files into the cwd
-        capture_output=True,
-        text=True,
-        check=False,  # the return code is checked below, with the stderr of the worker in the error
-    )
-    if proc.returncode != 0:
-        shutil.rmtree(
-            workdir, ignore_errors=True
-        )  # the caller never gets the workdir to remove it
-        raise RuntimeError(
-            f"frayedends worker failed ({proc.returncode}):\n{proc.stderr[-3000:]}"
+    try:
+        proc = subprocess.run(
+            [sys.executable, "-m", "sunrise.molecules.qubit_base._frayed_worker", workdir],
+            cwd=workdir,  # MADNESS writes its files into the cwd
+            capture_output=True,
+            text=True,
+            check=False,  # the return code is checked below, with the stderr of the worker in the error
         )
-
-    with numpy.load(os.path.join(workdir, "result.npz")) as data:
-        result = {k: data[k] for k in data.files}
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"frayedends worker failed ({proc.returncode}):\n{proc.stderr[-3000:]}"
+            )
+        with numpy.load(os.path.join(workdir, "result.npz")) as data:
+            result = {k: data[k] for k in data.files}
+    except BaseException:
+        # failed or interrupted (e.g. Ctrl-C): the caller never gets the workdir to remove it
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise
     result["workdir"] = workdir
     return result
 
@@ -445,7 +446,7 @@ def _state_average_exct_state_refinement(request: dict, workdir: str) -> dict:
         f.save_to_file(os.path.join(workdir, f"orbital_{i}"))
 
     # the madness objects have to go before their world, otherwise madness crashes on finalize
-    del orbitals, core, active, integrals, vnuc, world
+    del orbitals, core, active, integrals, vnuc, world, f
     return result
 
 

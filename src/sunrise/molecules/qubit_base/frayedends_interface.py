@@ -200,6 +200,18 @@ class FrayedEndsMixin:
         }
         self.datadir = datadir
         super().__init__(*args, parameters=parameters, orbitals=orbitals, **kwargs)
+        # new molecules get the encoding object of the old one: rebuild it by name if the sizes changed
+        trafo = self.transformation
+        if hasattr(trafo, "n_orbitals") and (trafo.n_orbitals, trafo.n_electrons) != (self.n_orbitals, self.n_electrons):
+            try:
+                self.transformation = self._initialize_transformation(trafo.name)
+            except (TequilaException, ValueError):
+                warnings.warn(
+                    f"user defined transformation {trafo.name} was made for {trafo.n_orbitals} orbitals and "
+                    f"{trafo.n_electrons} electrons, the molecule has {self.n_orbitals} and {self.n_electrons}: "
+                    "pass a new transformation",
+                    TequilaWarning,
+                )
         if pno_file is not None:
             # as the old madness interface kept its files: the next sun.Molecule(..., n_pno="read") reads it
             if datadir is not None:
@@ -500,10 +512,7 @@ class FrayedEndsMixin:
                     o.idx_total for o in source.integral_manager.active_orbitals
                 ]
                 U[numpy.ix_(active_indices, active_indices)] = orbital_coefficients
-        integral_kwargs = {
-            **self._integral_kwargs,
-            **{k: kwargs.pop(k) for k in _INTEGRAL_DEFAULTS if k in kwargs},
-        }
+        integral_kwargs = self._pop_integral_kwargs(kwargs)
         active_orbitals = [o.idx_total for o in source.integral_manager.active_orbitals]
         reference_orbitals = source.integral_manager.active_space.reference_orbitals
         orbital_type = source.integral_manager._orbital_type if name is None else name
@@ -608,10 +617,7 @@ class FrayedEndsMixin:
         if self.mra_orbitals is None:
             raise SunriseFrayedEndsException("molecule has no MRA orbitals to project")
         C = self.integral_manager.orbital_coefficients
-        integral_kwargs = {
-            **self._integral_kwargs,
-            **{k: kwargs.pop(k) for k in _INTEGRAL_DEFAULTS if k in kwargs},
-        }
+        integral_kwargs = self._pop_integral_kwargs(kwargs)
         return self._project(
             C,
             [o.idx_total for o in self.integral_manager.active_orbitals],
@@ -656,19 +662,13 @@ class FrayedEndsMixin:
             # PNO pair structure: the given orbitals in no pair (not in the SPA edges), virtuals of the UpCCGSD excitations
             kwargs.setdefault(
                 "orbitals",
-                [
-                    OrbitalData(idx_total=o.idx_total, pair=o.pair, occ=o.occ)
-                    for o in self.integral_manager.orbitals
-                ]
+                self._orbital_labels()
                 + [
                     OrbitalData(idx_total=n + i, pair=(-1, -1), occ=0.0)
                     for i in range(len(extra))
                 ],
             )
-        integral_kwargs = {
-            **self._integral_kwargs,
-            **{k: kwargs.pop(k) for k in _INTEGRAL_DEFAULTS if k in kwargs},
-        }
+        integral_kwargs = self._pop_integral_kwargs(kwargs)
         return self._project(
             C,
             [o.idx_total for o in self.integral_manager.active_orbitals]
@@ -680,6 +680,20 @@ class FrayedEndsMixin:
             project_out=project_out,
             **kwargs,
         )
+
+    def _pop_integral_kwargs(self, kwargs: dict) -> dict:
+        # integral options of the molecule, the ones in kwargs (taken out of them) override them
+        return {
+            **self._integral_kwargs,
+            **{k: kwargs.pop(k) for k in _INTEGRAL_DEFAULTS if k in kwargs},
+        }
+
+    def _orbital_labels(self) -> list[OrbitalData]:
+        # PNO pair structure (occ only marks reference (2.0) vs PNO) for a new molecule with the same orbital order
+        return [
+            OrbitalData(idx_total=o.idx_total, pair=o.pair, occ=o.occ)
+            for o in self.integral_manager.orbitals
+        ]
 
     def _mra_orbitals_are_orbitals(self):
         # MRA functions = orbitals (coefficients the identity): no projection needed
@@ -830,17 +844,15 @@ class FrayedEndsMixin:
                 saved_variables = "variables" in f
             if saved_variables:
                 solver_kwargs.setdefault("initial_values", load_variables(path))
-            dill_path = f"{path[:-3]}_circuit.dill"
-            if circuit is None and solver is None and os.path.exists(dill_path):
-                import dill
-
-                with open(dill_path, "rb") as f:
-                    circuit = dill.load(f)
+            if circuit is None and solver is None:
+                circuit = _chkfile_circuit(path)
         if circuit is not None:
             if solver is None:
                 solver = circuit
             elif isinstance(solver, str) and solver.lower() in ("vqe", "vqd"):
                 solver_kwargs.setdefault("U", circuit)
+                if solver.lower() == "vqd" and isinstance(circuit, list):
+                    solver_kwargs.setdefault("n_roots", len(circuit))
             else:
                 raise SunriseFrayedEndsException(
                     f"circuit with solver={solver}: only for vqe and vqd (or no solver: VQE with it)"
@@ -888,6 +900,9 @@ class FrayedEndsMixin:
                     os.replace(
                         f"{path[:-3]}_circuit.tmp.dill", f"{path[:-3]}_circuit.dill"
                     )
+                elif os.path.exists(f"{path[:-3]}_circuit.dill"):
+                    # the circuit of an earlier run with this file would be read back on restart
+                    os.remove(f"{path[:-3]}_circuit.dill")
             if not silent:
                 info = f"orbital refinement iteration {iteration} energy {new_energy}"
                 if energy is not None:
@@ -940,23 +955,24 @@ class FrayedEndsMixin:
             reference_orbitals=space.reference_orbitals,
             orbital_type="refined",
             # the refinement keeps the order of the orbitals, so the PNO pair structure stays (occ only marks reference (2.0) vs PNO)
-            orbitals=[
-                OrbitalData(idx_total=o.idx_total, pair=o.pair, occ=o.occ)
-                for o in self.integral_manager.orbitals
-            ],
+            orbitals=self._orbital_labels(),
             integral_kwargs=integral_kwargs,
         ), converged
 
     def state_average_refinement(
         self,
         n_roots: int,
-        solver: str | typing.Callable | list = "fci",
+        solver: str | typing.Callable | list | None = None,
         solver_kwargs: dict | None = None,
         refinement_kwargs: dict | None = None,
         maxiter: int = 10,
         econv: float = 1.0e-6,
         silent: bool = False,
+        circuit: list | None = None,
+        restrict_to_active_space: bool = True,
+        read_chkfile: str | None = None,
         save_chkfile: str | None = None,
+        use_hcb: bool = False,
     ):
         """
         State average orbital refinement for excited states, as FrayedEnds examples/excited_states/h4_mra_pno_{fci,dmrg}.py
@@ -965,7 +981,7 @@ class FrayedEndsMixin:
         Parameters
         ----------
         n_roots: number of states averaged (ground state + n_roots - 1 excited states)
-        solver: name in _frayed_worker._SA_SOLVERS (fci, dmrg): the whole loop runs in the worker
+        solver: name in _frayed_worker._SA_SOLVERS (fci, dmrg; default fci without circuit): the whole loop runs in the worker
             otherwise circuits: "vqd", a list of circuits (one per root) or a state average callable (see refine_orbitals).
             They run in this process, so this is refine_orbitals with that solver (same algorithm: state average rdms ->
             OrbitalRefinement -> new integrals, but a worker call and the full integrals per iteration)
@@ -973,18 +989,38 @@ class FrayedEndsMixin:
             fci, dmrg and vqd (default equal weights). Excited VQD roots need initial_values away from 0 (the reference
             is a stationary point of the overlap penalty)
         refinement_kwargs: for frayedends OrbitalRefinement, as in refine_orbitals
-        save_chkfile: only for circuit solvers, as in refine_orbitals (fci and dmrg run the whole loop in the worker)
+        circuit: one circuit per root: without solver state average VQD with them, with solver="vqd" its circuits U
+        restrict_to_active_space: as in refine_orbitals (False: the frozen core is refined too)
+        read_chkfile, save_chkfile, use_hcb: only for circuit solvers, as in refine_orbitals (fci and dmrg run the
+            whole loop in the worker and give the full rdms)
         Returns
         -------
         Molecule with the refined orbitals, energies of the roots in every iteration (n_iterations, n_roots)
         (circuit solvers: the averaged energy, (n_iterations, 1))
         """
-        if self.mra_orbitals is None:
+        if self.mra_orbitals is None and read_chkfile is None:
             raise SunriseFrayedEndsException("molecule has no MRA orbitals to refine")
+        solver_kwargs = dict(solver_kwargs or {})
+        refinement_kwargs = dict(refinement_kwargs or {})
+        refinement_kwargs.setdefault("refine_core", not restrict_to_active_space)
+        if read_chkfile is not None and circuit is None and solver is None:
+            circuit = _chkfile_circuit(read_chkfile)
+        if circuit is not None:
+            if solver is None:
+                solver = circuit
+            elif isinstance(solver, str) and solver.lower() == "vqd":
+                solver_kwargs.setdefault("U", circuit)
+            else:
+                raise SunriseFrayedEndsException(
+                    f"circuit with solver={solver}: only for vqd (or no solver: state average VQD with them)"
+                )
+        if solver is None:
+            solver = "fci"
+        if isinstance(solver, str) and solver.lower() in _SA_SOLVERS:
+            solver = solver.lower()
         if not (isinstance(solver, str) and solver in _SA_SOLVERS):
             from .frayed_solvers import get_solver
 
-            solver_kwargs = dict(solver_kwargs or {})
             if isinstance(solver, str) and solver.lower() == "vqd":
                 solver_kwargs.setdefault("n_roots", n_roots)
             elif isinstance(solver, list) and len(solver) != n_roots:
@@ -1005,18 +1041,19 @@ class FrayedEndsMixin:
                 maxiter=maxiter,
                 econv=econv,
                 silent=silent,
+                read_chkfile=read_chkfile,
                 save_chkfile=save_chkfile,
+                use_hcb=use_hcb,
             )
             return refined, numpy.array(history)
-        if save_chkfile is not None:
+        if save_chkfile is not None or read_chkfile is not None or use_hcb:
             raise SunriseFrayedEndsException(
-                f"save_chkfile only for circuit solvers, solver={solver} runs the whole loop in the worker"
+                f"read_chkfile, save_chkfile and use_hcb only for circuit solvers, solver={solver} runs the whole loop in the worker"
             )
         # the MRA functions have to be the orbitals (e.g. not the AOs of the projector)
         mol = self if self._mra_orbitals_are_orbitals() else self.project_orbitals()
 
         space = mol.integral_manager.active_space
-        refinement_kwargs = refinement_kwargs or {}
         # integral options of the molecule, the refinement_kwargs override them (for the refinement and the new molecule)
         integral_kwargs = {
             **mol._integral_kwargs,
@@ -1043,7 +1080,7 @@ class FrayedEndsMixin:
                     "n_electrons": mol.n_electrons,
                     "n_roots": n_roots,
                     "solver": solver,
-                    "solver_kwargs": solver_kwargs or {},
+                    "solver_kwargs": solver_kwargs,
                     "integrals": integral_kwargs,
                     "refinement": {**integral_kwargs, **refinement_kwargs},
                     "maxiter": maxiter,
@@ -1066,10 +1103,7 @@ class FrayedEndsMixin:
             reference_orbitals=space.reference_orbitals,
             orbital_type="refined",
             # the refinement keeps the order of the orbitals, so the PNO pair structure stays (occ only marks reference (2.0) vs PNO)
-            orbitals=[
-                OrbitalData(idx_total=o.idx_total, pair=o.pair, occ=o.occ)
-                for o in mol.integral_manager.orbitals
-            ],
+            orbitals=mol._orbital_labels(),
             integral_kwargs=integral_kwargs,
         )
         return new, energies
@@ -1097,6 +1131,161 @@ class FrayedEndsMixin:
             for x in self.orbitals
             if x.pair is not None and len(x.pair) == 1 and x.pair[0] < 0
         ]
+
+    def local_qubit_map(self, hcb=False, up_then_down=False):
+        """Return a qubit map that orders the orbitals pair by pair.
+
+        It does not make the circuit more local, but shows the locality better in pictures.
+        Apply it with ``H = H.map_qubits(qubit_map)`` and ``U = U.map_qubits(qubit_map)``.
+
+        Parameters
+        ----------
+        hcb : bool, optional
+            Map for the hard-core boson representation. Default is False.
+        up_then_down : bool, optional
+            Order the spin orbitals as all up then all down. Default is False.
+
+        Returns
+        -------
+        dict
+            Maps qubit indices to the new indices.
+
+        Examples
+        --------
+        >>> qubit_map = mol.local_qubit_map()
+        """
+        ordered_qubits = []
+        for i in self.reference_orbitals:
+            pnos = [i.idx] + [a.idx for a in self.get_pair_orbitals(i=i, j=i, exclude=i)]
+            if hcb:
+                ordered_qubits += pnos
+                continue
+            up = [self.transformation.up(p) for p in pnos]
+            # hybrid molecules: bosonic orbitals have no down qubit
+            down = [self.transformation.down(p) for p in pnos]
+            if up_then_down:
+                ordered_qubits += up + [d for d in down if d is not None]
+            else:
+                for u, d in zip(up, down):
+                    ordered_qubits += [u] if d is None else [u, d]
+        return {x: i for i, x in enumerate(ordered_qubits)}
+
+    def _verify_pair_excitation(self, idx) -> bool:
+        # every pair excitation is allowed, hybrid molecules restrict them to their bosonic orbitals
+        return True
+
+    def make_upccgsd_indices(
+        self, name="UpCCGD", exclude: list | None = None, *args, **kwargs
+    ):
+        """Return the excitation indices missing between PNO-UpCCD and UpCC(G)D.
+
+        Parameters
+        ----------
+        name : str, optional
+            Excitation type. "G" in the name also adds the generalized excitations (otherwise
+            UpCCD), "PNO" or "SPA" returns only the PNO-pair excitations. Default is "UpCCGD".
+        exclude : list, optional
+            Indices to leave out.
+
+        Returns
+        -------
+        list
+            Formatted excitation indices, see ``format_excitation_indices``.
+        """
+        if not any(o.pair is not None for o in self.orbitals):
+            # no PNO structure: the indices of the base class (it calls this method with key=name)
+            return super().make_upccgsd_indices(kwargs.pop("key", name), **kwargs)
+        if exclude is None:
+            exclude = []
+        name = name.upper()
+        indices = []
+
+        def add(p, q):
+            idx = self.format_excitation_indices([(p, q)])
+            if idx not in exclude and idx not in indices and self._verify_pair_excitation(idx):
+                indices.append(idx)
+
+        # HF-X -- PNO-XX indices
+        for i in self.reference_orbitals:
+            for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
+                add(i.idx, a.idx)
+        if "G" in name:
+            for i in self.reference_orbitals:
+                for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
+                    for b in self.get_pair_orbitals(i=i, j=i, exclude=i):
+                        if a.idx > b.idx:
+                            add(a.idx, b.idx)
+        if "PNO" in name or "SPA" in name:
+            return indices
+
+        virtuals = [i for i in self.orbitals if len(i.pair) == 2 and i.occ != 2.0]
+        virtuals += self.get_virtual_orbitals()  # this is usually empty
+        # HF-X -- PNO-XY/PNO-YY indices
+        for i in self.reference_orbitals:
+            for a in virtuals:
+                add(i.idx, a.idx)
+        # HF-HF and PNO-PNO indices
+        if "G" in name:
+            for i in self.reference_orbitals:
+                for j in self.reference_orbitals:
+                    if i.idx > j.idx:
+                        add(i.idx, j.idx)
+            for a in virtuals:
+                for b in virtuals:
+                    if a.idx_total > b.idx_total:
+                        add(a.idx, b.idx)
+        return indices
+
+    def make_pno_upccgsd_ansatz(
+        self, generalized=False, include_offdiagonals=False, **kwargs
+    ):
+        """Return a UpCCGSD-type ansatz restricted to the PNO excitations.
+
+        Parameters
+        ----------
+        generalized : bool, optional
+            Also add excitations between the PNOs of a pair. Default is False.
+        include_offdiagonals : bool, optional
+            Also add excitations of off-diagonal pairs. Default is False.
+        **kwargs
+            Passed on to ``make_upccgsd_ansatz``.
+
+        Examples
+        --------
+        >>> U = mol.make_pno_upccgsd_ansatz(name="UpCCD")
+        """
+        if not any(o.pair is not None for o in self.orbitals):
+            raise SunriseFrayedEndsException(
+                "make_pno_upccgsd_ansatz needs PNOs (orbitals with pair labels), use make_upccgsd_ansatz"
+            )
+        indices = []
+        for i in self.reference_orbitals:
+            for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
+                indices.append((i.idx, a.idx))
+            if generalized:
+                for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
+                    for b in self.get_pair_orbitals(i=i, j=i, exclude=i):
+                        if b.idx_total <= a.idx_total:
+                            continue
+                        indices.append((a.idx, b.idx))
+
+        if include_offdiagonals:
+            for i in self.reference_orbitals:
+                for j in self.reference_orbitals:
+                    pairs_ij = self.get_pair_orbitals(i=i, j=j, exclude=[i, j])
+                    if i.idx <= j.idx:
+                        continue
+                    for a in pairs_ij:
+                        indices.append((j.idx, a.idx))
+
+                    if generalized:
+                        for a in pairs_ij:
+                            for b in pairs_ij:
+                                if a.idx <= b.idx:
+                                    continue
+                                indices.append((a.idx, b.idx))
+
+        return self.make_upccgsd_ansatz(indices=indices, **kwargs)
 
     def get_spa_edges(self, *args, **kwargs):
         """SPA edges from the PNO structure: each reference orbital with its PNOs (active indices), without PNOs as the base class"""
@@ -1240,53 +1429,53 @@ class FrayedEndsMixin:
             name = "HCB-" + name
         return self.make_upccgsd_ansatz(name=name, label=label)
 
-    # def perturbative_f12_correction(
-    #     self,
-    #     rdm1: numpy.ndarray | None = None,
-    #     rdm2: numpy.ndarray | None = None,
-    #     n_ri: int | None = None,
-    #     f12_filename: str = "molecule_f12tensor.bin",
-    #     **kwargs,
-    # ) -> float:
-    #     """
-    #     Computes the spin-free [2]_R12 correction, needing only the 1- and 2-RDM of a reference method
-    #     Requires either 1-RDM, 2-RDM or information to compute them in kwargs
+    def perturbative_f12_correction(
+        self,
+        rdm1: numpy.ndarray | None = None,
+        rdm2: numpy.ndarray | None = None,
+        n_ri: int | None = None,
+        f12_filename: str = "molecule_f12tensor.bin",
+        **kwargs,
+    ) -> float:
+        """
+        Computes the spin-free [2]_R12 correction, needing only the 1- and 2-RDM of a reference method
+        Requires either 1-RDM, 2-RDM or information to compute them in kwargs
 
-    #     Parameters
-    #     ----------
-    #     rdm1 :
-    #         1-electron reduced density matrix
-    #     rdm2 :
-    #         2-electron reduced density matrix
-    #     gamma :
-    #         f12-exponent, for a correlation factor f_12 = -1/gamma * exp[-gamma*r_12]
-    #     n_ri :
-    #         dimensionality of RI-basis; if None, then the maximum available via tensors / basis-set is used
-    #     f12_filename :
-    #         when using madness_interface, <q|h|p> and <rs|1/r_12|pq> already available;
-    #         need to provide f12-tensor <rs|f_12|pq> as ".bin" from madness or ".npy", assuming Mulliken ordering
-    #     kwargs :
-    #         e.g. RDM-information via {"U": QCircuit, "variables": optimal angles}, needs to be passed if rdm1,rdm2 not
-    #         yet computed
+        Parameters
+        ----------
+        rdm1 :
+            1-electron reduced density matrix
+        rdm2 :
+            2-electron reduced density matrix
+        gamma :
+            f12-exponent, for a correlation factor f_12 = -1/gamma * exp[-gamma*r_12]
+        n_ri :
+            dimensionality of RI-basis; if None, then the maximum available via tensors / basis-set is used
+        f12_filename :
+            when using madness_interface, <q|h|p> and <rs|1/r_12|pq> already available;
+            need to provide f12-tensor <rs|f_12|pq> as ".bin" from madness or ".npy", assuming Mulliken ordering
+        kwargs :
+            e.g. RDM-information via {"U": QCircuit, "variables": optimal angles}, needs to be passed if rdm1,rdm2 not
+            yet computed
 
-    #     Returns
-    #     -------
-    #         the f12 correction for the energy
-    #     """
-    #     from .f12_corrections._f12_correction_frayed_ends import (
-    #         ExplicitCorrelationCorrectionFrayedends,
-    #     )
+        Returns
+        -------
+            the f12 correction for the energy
+        """
+        from .f12_corrections._f12_correction_frayed_ends import (
+            ExplicitCorrelationCorrectionFrayedends,
+        )
 
-    #     correction = ExplicitCorrelationCorrectionFrayedends(
-    #         mol=self,
-    #         rdm1=rdm1,
-    #         rdm2=rdm2,
-    #         n_ri=n_ri,
-    #         f12_filename=f12_filename,
-    #         **kwargs,
-    #     )
+        correction = ExplicitCorrelationCorrectionFrayedends(
+            mol=self,
+            rdm1=rdm1,
+            rdm2=rdm2,
+            n_ri=n_ri,
+            f12_filename=f12_filename,
+            **kwargs,
+        )
 
-    #     return correction.compute()
+        return correction.compute()
 
     def __str__(self):
         info = super().__str__()
@@ -1388,32 +1577,6 @@ class QuantumChemistryFrayed(FrayedEndsMixin, QuantumChemistryBase):
             active_orbitals=active_orbitals,
             **kwargs,
         )
-
-    def local_qubit_map(self, hcb=False, up_then_down=False):
-        # re-arrange orbitals to result in more local circuits
-        # does not make the circuit more local, but rather will show locality better in pictures
-        # transform circuits and Hamiltonians with this map
-        # H = H.map_qubits(qubit_map), U = U.map_qubits(qubit_map)
-        # hcb: same for the harcore_boson representation
-        ordered_qubits = []
-        pairs = [i for i in range(self.n_electrons // 2)]
-        for i in pairs:
-            pnos = [i] + [a.idx for a in self.get_pair_orbitals(i=i, j=i, exclude=i)]
-            if hcb:
-                up = [i for i in pnos]
-                ordered_qubits += up
-            else:
-                if up_then_down:
-                    up = [self.transformation.up(i) for i in pnos]
-                    down = [self.transformation.down(i) for i in pnos]
-                    ordered_qubits += up + down
-                else:
-                    for i in pnos:
-                        ordered_qubits.append(self.transformation.up(i))
-                        ordered_qubits.append(self.transformation.down(i))
-
-        qubit_map = {x: i for i, x in enumerate(ordered_qubits)}
-        return qubit_map
 
     def make_upccgsd_ansatz(
         self,
@@ -1702,103 +1865,6 @@ class QuantumChemistryFrayed(FrayedEndsMixin, QuantumChemistryBase):
 
         return U
 
-    def make_upccgsd_indices(
-        self, name="UpCCGD", exclude: list | None = None, *args, **kwargs
-    ):
-        """
-        :param label: label the angles
-        :param generalized: if true the complement to UpCCGD is created (otherwise UpCCD)
-        :param exclude: list of indices to exclude
-        :return: All gates missing between PNO-UpCCD and UpCC(G)D
-        """
-
-        if not any(o.pair is not None for o in self.orbitals):
-            # no PNO structure: the indices of the base class (it calls this method with key=name)
-            return super().make_upccgsd_indices(kwargs.pop("key", name), **kwargs)
-        if exclude is None:
-            exclude = []
-        name = name.upper()
-
-        indices = []
-
-        # HF-X -- PNO-XX indices
-        for i in self.reference_orbitals:
-            for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                idx = self.format_excitation_indices([(i.idx, a.idx)])
-                if idx not in exclude and idx not in indices:
-                    indices.append(idx)
-
-        if "G" in name:
-            for i in self.reference_orbitals:
-                for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                    for b in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                        if a.idx <= b.idx:
-                            continue
-
-                        idx = self.format_excitation_indices([(a.idx, b.idx)])
-                        if idx not in exclude and idx not in indices:
-                            indices.append(idx)
-
-        if "PNO" in name or "SPA" in name:
-            return indices
-
-        virtuals = [i for i in self.orbitals if len(i.pair) == 2 and i.occ != 2.0]
-        virtuals += self.get_virtual_orbitals()  # this is usually empty
-        # HF-X -- PNO-XY/PNO-YY indices
-        for i in self.reference_orbitals:
-            for a in virtuals:
-                idx = self.format_excitation_indices([(i.idx, a.idx)])
-                if idx not in exclude and idx not in indices:
-                    indices.append(idx)
-        # HF-HF and PNO-PNO indices
-        if "G" in name:
-            for i in self.reference_orbitals:
-                for j in self.reference_orbitals:
-                    if i.idx <= j.idx:
-                        continue
-                    idx = self.format_excitation_indices([(i.idx, j.idx)])
-                    if idx not in exclude and idx not in indices:
-                        indices.append(idx)
-            for a in virtuals:
-                for b in virtuals:
-                    if a.idx_total <= b.idx_total:
-                        continue
-                    idx = self.format_excitation_indices([(a.idx, b.idx)])
-                    if idx not in exclude and idx not in indices:
-                        indices.append(idx)
-        return indices
-
-    def make_pno_upccgsd_ansatz(
-        self, generalized=False, include_offdiagonals=False, **kwargs
-    ):
-        indices = []
-        for i in self.reference_orbitals:
-            for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                indices.append((i.idx, a.idx))
-            if generalized:
-                for a in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                    for b in self.get_pair_orbitals(i=i, j=i, exclude=i):
-                        if b.idx_total <= a.idx_total:
-                            continue
-                        indices.append((a.idx, b.idx))
-
-        if include_offdiagonals:
-            for i in self.reference_orbitals:
-                for j in self.reference_orbitals:
-                    pairs_ij = self.get_pair_orbitals(i=i, j=j, exclude=[i, j])
-                    if i.idx <= j.idx:
-                        continue
-                    for a in pairs_ij:
-                        indices.append((j.idx, a.idx))
-
-                    if generalized:
-                        for a in pairs_ij:
-                            for b in pairs_ij:
-                                if a.idx <= b.idx:
-                                    continue
-                                indices.append((a.idx, b.idx))
-
-        return self.make_upccgsd_ansatz(indices=indices, **kwargs)
 
 
 def get_madness_sort_key(item):
@@ -1867,6 +1933,17 @@ def _geometry_without_ghosts(parameters) -> str:
 def _chkfile_name(name: str) -> str:
     # checkpoint file of refine_orbitals, the circuits go next to it as {name without .h5}_circuit.dill
     return name if name.endswith(".h5") else f"{name}.h5"
+
+
+def _chkfile_circuit(name: str):
+    # the circuit(s) saved with a checkpoint of refine_orbitals, None if there are none
+    path = f"{_chkfile_name(name)[:-3]}_circuit.dill"
+    if not os.path.exists(path):
+        return None
+    import dill
+
+    with open(path, "rb") as f:
+        return dill.load(f)
 
 
 def _write_orbitals(

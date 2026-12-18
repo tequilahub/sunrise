@@ -47,10 +47,13 @@ def vqe(
     U=None,
     H: typing.Callable | None = None,
     silent: bool = True,
+    hcb: bool | None = None,
     **minimize_kwargs,
 ):
     """
     VQE with any ansatz of mol.make_ansatz, minimize_kwargs go to sn.minimize
+    hcb: the circuit is in the hardcore boson encoding (hardcore boson hamiltonian), default: "HCB" in the ansatz name.
+        Give hcb=True for own HCB circuits U
     U: custom circuit instead of the ansatz, a circuit or a function f(mol) -> circuit
     H: custom hamiltonian, a function f(mol) -> hamiltonian (the integrals change with the orbitals, so no fixed one).
         The refinement uses the rdms of the state with the integrals of the molecule
@@ -61,16 +64,21 @@ def vqe(
         )
     if U is None and ansatz.upper() in ["HCB-SPA", "SPA"]:
         return spa(mol=mol, **(ansatz_kwargs or {}), **minimize_kwargs)
+    if hcb is None:
+        hcb = ansatz is not None and "HCB" in ansatz.upper()
     U = (
         mol.make_ansatz(name=ansatz, **(ansatz_kwargs or {}))
         if U is None
         else _custom(U, mol)
     )
-    H = mol.make_hamiltonian() if H is None else H(mol)
+    if H is not None:
+        H = H(mol)
+    else:
+        H = mol.make_hardcore_boson_hamiltonian() if hcb else mol.make_hamiltonian()
     result = sun.minimize(
         sun.ExpectationValue(H=H, U=U, mol=mol), silent=silent, **minimize_kwargs
     )
-    rdm1, rdm2 = mol.compute_rdms(U=U, variables=result.variables)
+    rdm1, rdm2 = mol.compute_rdms(U=U, variables=result.variables, use_hcb=hcb)
     return result.energy, rdm1, rdm2, U, result.variables
 
 
@@ -105,7 +113,9 @@ def spa(
     if isinstance(U, FCircuit) or fermionic_orbitals:
         # no HCB circuit for the SPASolver, plain sunrise expectation value
         result = sun.minimize(
-            sun.ExpectationValue(H="H", U=U, mol=mol), silent=True, **kwargs
+            sun.ExpectationValue(H="H", U=U, mol=mol),
+            silent=kwargs.pop("silent", True),
+            **kwargs,
         )
         rdm1, rdm2 = mol.compute_rdms(U=U, variables=result.variables)
         return result.energy, rdm1, rdm2, U, result.variables
@@ -128,12 +138,12 @@ def upccd(mol, **kwargs):
 
 
 def fci_solver(mol, **kwargs):
-    """pyscf FCI in the active space, kwargs go to fci.direct_spin1.kernel"""
+    """pyscf FCI in the active space (singlet, as sa_fci of the worker), kwargs go to fci.direct_spin0.kernel"""
     c, h, g = mol.get_integrals(ordering="chem")
-    energy, civec = fci.direct_spin1.kernel(
+    energy, civec = fci.direct_spin0.kernel(
         h, g.elems, mol.n_orbitals, mol.n_electrons, **kwargs
     )
-    rdm1, rdm2 = fci.direct_spin1.make_rdm12(civec, mol.n_orbitals, mol.n_electrons)
+    rdm1, rdm2 = fci.direct_spin0.make_rdm12(civec, mol.n_orbitals, mol.n_electrons)
     # pyscf: rdm2[p, q, r, s] = <p^ r^ s q>
     return energy + c, rdm1, rdm2.transpose(0, 2, 1, 3)
 

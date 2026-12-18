@@ -536,6 +536,12 @@ def test_frayed_ansatz_natures_without_madness(nature, select):
     # the frozen orbital 0 stays (core), the total index 3 is deleted
     assert [o.idx_total for o in frozen.remove_orbitals([2]).integral_manager.active_orbitals] == [1, 2]
     assert numpy.isclose(frozen.remove_orbitals([2]).compute_energy("fci"), mol.remove_orbitals([0, 3]).compute_energy("fci"))
+    if nature == "fermionic":
+        return  # no encoding
+    # the encoding is rebuilt for the new orbital count
+    reordered = sun.Molecule(**kwargs, orbitals=pairs, transformation="ReorderedJordanWigner").remove_orbitals([3])
+    assert reordered.transformation.n_orbitals == 3 and reordered.transformation.name == "ReorderedJordanWigner"
+    assert numpy.isclose(reordered.compute_energy("fci"), removed.compute_energy("fci"))
 
 
 @pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
@@ -763,6 +769,18 @@ def test_frayed_refine_orbitals_vqd(tmp_path, monkeypatch):
 
     energy = vqd(refined, **solver_kwargs)[0]
     assert energy < vqd(projected, **solver_kwargs)[0]
+    circuits = [projected.make_ansatz(name="UpCCGSD", label=k) for k in range(2)]
+    start = projected.project_orbitals()  # MRA functions = orbitals, so maxiter=0 returns it unchanged
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        same = start.refine_orbitals(
+            circuit=circuits,
+            solver="vqd",
+            solver_kwargs={"beta": 2.0, "initial_values": initial_values},
+            maxiter=0,
+            silent=True,
+        )
+    assert same is start
     # the checkpoint holds the last molecule (the refined one) with its variables, and the circuits in a dill file
     restart = sun.load_molecule("checkpoint.h5")
     # TODO: use tequila.load_variables once merged, no duplicate in sunrise
@@ -1054,6 +1072,7 @@ def test_frayed_refine_chkfile_hcb(tmp_path, monkeypatch):
     mol = sun.Molecule(geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.75", basis_set="6-31g", backend="frayedends").project_orbitals()
     edges = [(0, 1)]
     U = mol.make_ansatz(name="HCB-SPA", edges=edges)
+    open("spa_circuit.dill", "wb").close()  # an earlier run with a circuit
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # not converged in 2 iterations
         refined = mol.refine_orbitals(
@@ -1062,6 +1081,7 @@ def test_frayed_refine_chkfile_hcb(tmp_path, monkeypatch):
         # hardcore boson formulation of the refinement, the same for a seniority zero state
         hcb = mol.refine_orbitals(solver="spa", solver_kwargs={"edges": edges}, maxiter=2, silent=True, use_hcb=True)
         restarted = mol.refine_orbitals(solver="spa", solver_kwargs={"edges": edges}, maxiter=1, silent=True, read_chkfile="spa.h5")
+    assert not os.path.exists("spa_circuit.dill")
     energy = refined.compute_energy("fci")
     assert numpy.isclose(hcb.compute_energy("fci"), energy, atol=1.0e-6)
     assert energy < mol.compute_energy("fci")
@@ -1081,3 +1101,70 @@ def test_frayed_hcb_rdms():
     variables = {((0, 2), "D", None): 0.3, ((2, 4), "D", None): -0.7, ((1, 3), "D", None): 1.1}
     for a, b in zip(hcb_rdms(*spa_rdms(edges, variables, 5)), spa_rdms_bosonic(edges, variables, 5)):
         assert numpy.allclose(a, b)
+
+
+@pytest.mark.skipif(not has_frayedends or not has_pyscf, reason="frayedends or pyscf not installed")
+def test_frayed_solvers_without_madness(monkeypatch):
+    # solvers, ansatz helpers and the worker call without running madness
+    from unittest import mock
+
+    import sunrise.molecules.qubit_base._frayed_worker as worker
+    import sunrise.molecules.qubit_base.frayedends_interface as interface
+    from sunrise.molecules.qubit_base.chemistry_tools import OrbitalData
+    from sunrise.molecules.qubit_base.frayed_solvers import fci_solver, spa, vqe
+
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"
+    c, h, g = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf").get_integrals()
+    kwargs = dict(geometry=geometry, basis_set="sto-3g", backend="frayedends", one_body_integrals=h, two_body_integrals=g, nuclear_repulsion=c)
+    plain = sun.Molecule(**kwargs)
+    pairs = [OrbitalData(idx_total=i, pair=(i % 2, i % 2), occ=2.0 if i < 2 else 0.1) for i in range(4)]
+    mol = sun.Molecule(**kwargs, orbitals=pairs)
+
+    # HCB circuits: hardcore boson hamiltonian, same state as the fermionic pair doubles
+    e_hcb, rdm1_hcb, _, _, _ = vqe(plain, ansatz="HCB-UpCCD")
+    e_fer, rdm1_fer, _, _, _ = vqe(plain, ansatz="UpCCD")
+    assert numpy.isclose(e_hcb, e_fer, atol=1.0e-6) and numpy.allclose(rdm1_hcb, rdm1_fer, atol=1.0e-4)
+    # the singlet FCI
+    assert numpy.isclose(fci_solver(plain)[0], plain.compute_energy("fci"))
+    # silent is passed on (no "multiple values for silent"), circuit path of spa with a chain
+    fermionic = sun.Molecule(**kwargs, nature="fermionic")
+    assert spa(fermionic, edges=[(0, 2, 3), (1,)], silent=True)[0] < fermionic.compute_energy("hf")
+    # PNO ansatz only with pairs, the qubit map pair by pair
+    with pytest.raises(SunriseFrayedEndsException, match="needs PNOs"):
+        plain.make_pno_upccgsd_ansatz()
+    assert mol.local_qubit_map() == {0: 0, 1: 1, 4: 2, 5: 3, 2: 4, 3: 5, 6: 6, 7: 7}
+    assert mol.local_qubit_map(hcb=True) == {0: 0, 2: 1, 1: 2, 3: 3}
+
+    # state average: solver names in any case go to the worker
+    fake = sun.Molecule(**kwargs, mra_orbitals=[b""] * 4, mra_parameters={})
+    requests = []
+
+    def stop(request):
+        requests.append(request)
+        raise RuntimeError("stop")
+
+    with mock.patch.object(interface, "run_frayed", stop), pytest.raises(RuntimeError, match="stop"):
+        fake.state_average_refinement(2, solver="FCI")
+    assert requests[0]["solver"] == "fci" and requests[0]["n_roots"] == 2
+    # restrict_to_active_space reaches the worker refinement, use_hcb is only for circuit solvers
+    with mock.patch.object(interface, "run_frayed", stop), pytest.raises(RuntimeError, match="stop"):
+        fake.state_average_refinement(2, restrict_to_active_space=False)
+    assert requests[1]["solver"] == "fci" and requests[1]["refinement"]["refine_core"] is True
+    with pytest.raises(SunriseFrayedEndsException, match="only for circuit solvers"):
+        fake.state_average_refinement(2, use_hcb=True)
+    # circuits: state average VQD through refine_orbitals with the same arguments
+    calls = []
+    circuits = [mol.make_ansatz(name="UpCCD", label=k) for k in range(2)]
+    with mock.patch.object(type(fake), "refine_orbitals", lambda self, **kw: calls.append(kw) or self):
+        fake.state_average_refinement(2, circuit=circuits, use_hcb=True, save_chkfile="x")
+    assert calls[0]["use_hcb"] and calls[0]["save_chkfile"] == "x" and calls[0]["refinement_kwargs"]["refine_core"] is False
+    with pytest.raises(SunriseFrayedEndsException, match="one circuit per root"):
+        fake.state_average_refinement(3, circuit=circuits)
+
+    # an interrupted worker leaves no temporary directory
+    made = []
+    real_mkdtemp = worker.tempfile.mkdtemp
+    monkeypatch.setattr(worker.tempfile, "mkdtemp", lambda **kw: made.append(real_mkdtemp(**kw)) or made[-1])
+    with mock.patch.object(worker.subprocess, "run", side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
+        worker.run_frayed({"task": "project"})
+    assert made and not os.path.exists(made[0])
