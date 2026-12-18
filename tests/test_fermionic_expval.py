@@ -1349,11 +1349,12 @@ def test_generic_fermionic_operation_raises():
         with pytest.raises(tq.TequilaException):
             sun.gates.GenericFermionicOperation(G, "g")
     mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.9", basis_set="sto-3g", nature="f")
-    G = FermionOperator("2^ 0") + FermionOperator("0^ 2")
-    U = mol.make_ansatz("UpCCD") + sun.gates.GenericFermionicOperation(G, "g")
-    if HAS_TCC:
-        with pytest.raises(tq.TequilaException):
-            sun.simulate(Braket(ket=U, mol=mol), {"g": 0.1}, backend="tcc")
+    hop = FermionOperator("2^ 0") + FermionOperator("0^ 2")
+    for G in (hop, hop + FermionOperator("2^ 2")):  # commuting terms, then not
+        U = mol.make_ansatz("UpCCD") + sun.gates.GenericFermionicOperation(G, "g")
+        if HAS_TCC:
+            with pytest.raises(tq.TequilaException):
+                sun.simulate(Braket(ket=U, mol=mol), {"g": 0.1}, backend="tcc")
 
 
 @pytest.mark.parametrize(
