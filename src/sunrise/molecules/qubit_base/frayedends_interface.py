@@ -98,7 +98,6 @@ class FrayedEndsMixin:
         datadir: str | None = None,
         **kwargs,
     ):
-        # TODO ghost atoms
         orbitals = kwargs.pop("orbitals", None)
         given_integrals = {k: kwargs.pop(k) for k in _INTEGRAL_DEFAULTS if k in kwargs}
         pno_file = None
@@ -127,6 +126,15 @@ class FrayedEndsMixin:
                             "integrals": {**_INTEGRAL_DEFAULTS, **given_integrals},
                             # the projector takes the geometry as string (or file), not as MolecularGeometry
                             "geometry": parameters.get_geometry_string(),
+                            # ghost atoms: their AOs are projected (in the geometry as plain elements), no nuclear charge
+                            "nuclear_geometry": _geometry_without_ghosts(parameters),
+                            # the projector counts the ghost atoms as real ones: their electrons as charge
+                            "charge": parameters.charge
+                            + sum(
+                                parameters.get_atom_number(a[len("ghost:") :])
+                                for a in parameters.get_atoms(ghost="pyscf")
+                                if a.startswith("ghost:")
+                            ),
                             "basis": parameters.basis_set,
                             "silent": kwargs.get("silent", True),
                         }
@@ -268,12 +276,17 @@ class FrayedEndsMixin:
                 k: kwargs.pop(k) for k in ("dft", "pno", "nemo", "plot") if k in kwargs
             }
             madness["dft"] = {"charge": parameters.charge, **madness.get("dft", {})}
+            if _geometry_without_ghosts(parameters) != parameters.get_geometry_string():
+                warnings.warn(
+                    "ghost atoms have no effect on MRA-PNOs (no basis set), they are left out",
+                    SunriseFrayedEndWarning,
+                )
             result = run_frayed(
                 {
                     "task": "pno",
                     "world": world_kwargs,
                     "integrals": integral_kwargs,
-                    "geometry": parameters.get_geometry_string(),
+                    "geometry": _geometry_without_ghosts(parameters),
                     "n_orbitals": n_electrons // 2 + n_pno,
                     "frozen_core": parameters.frozen_core,
                     "silent": kwargs.get("silent", True),
@@ -694,7 +707,7 @@ class FrayedEndsMixin:
                     "input_dir": tmp,
                     "n_orbitals": len(self.mra_orbitals),
                     "C": C.tolist(),
-                    "geometry": self.parameters.get_geometry_string(),
+                    "geometry": _geometry_without_ghosts(self.parameters),
                     "mra_parameters": self.mra_parameters,
                     "integrals": integral_kwargs,
                     "n_extra": len(extra),
@@ -865,7 +878,7 @@ class FrayedEndsMixin:
                     "core": list(space.frozen_reference_orbitals),
                     "active": list(space.active_orbitals),
                     "nuclear_repulsion": self.integral_manager.constant_term,
-                    "geometry": self.parameters.get_geometry_string(),
+                    "geometry": _geometry_without_ghosts(self.parameters),
                     "mra_parameters": self.mra_parameters,
                     "integrals": integral_kwargs,
                     "refinement": {**integral_kwargs, **refinement_kwargs},
@@ -974,7 +987,7 @@ class FrayedEndsMixin:
                     "core": list(space.frozen_reference_orbitals),
                     "active": list(space.active_orbitals),
                     "nuclear_repulsion": mol.integral_manager.constant_term,
-                    "geometry": mol.parameters.get_geometry_string(),
+                    "geometry": _geometry_without_ghosts(mol.parameters),
                     "mra_parameters": mol.mra_parameters,
                     "c": float(c),
                     "h": h.tolist(),
@@ -1792,6 +1805,15 @@ def _solve_rhf(h, g, S, n_electrons, nuclear_repulsion):
             "RHF in the projected AO basis did not converge", SunriseFrayedEndWarning
         )
     return mf
+
+
+def _geometry_without_ghosts(parameters) -> str:
+    # madness has no ghost atoms (its bq has no basis functions): the nuclear potential is the one of the real atoms
+    return "".join(
+        f"{name} {x} {y} {z}\n"
+        for name, (x, y, z) in parameters.get_geometry(ghost="pyscf")
+        if not name.startswith("ghost:")
+    )
 
 
 def _write_orbitals(

@@ -53,7 +53,16 @@ def _project(request: dict, workdir: str) -> dict:
     import frayedends as fe
 
     world = fe.MadWorld(ndims=3, **request["world"])
-    ao = fe.AtomicBasisProjector(
+    projector = fe.AtomicBasisProjector
+    if request["charge"]:
+
+        class projector(fe.AtomicBasisProjector):
+            # frayedends passes no charge to the madness setup (wrong electron count, odd ones fail)
+            def parameter_string(self, *args, **kwargs):
+                s = super().parameter_string(*args, **kwargs)
+                return s[:-1] + f'; charge={request["charge"]}"'
+
+    ao = projector(
         madworld=world,
         geometry=request["geometry"],
         units="angstrom",
@@ -62,11 +71,18 @@ def _project(request: dict, workdir: str) -> dict:
     )
     functions = ao.get_orbitals()
     vnuc = ao.get_nuclear_potential()
+    nuclear_repulsion = ao.get_nuclear_repulsion()
+    if request["nuclear_geometry"] != request["geometry"]:
+        # ghost atoms: AOs on them, but not in the nuclear potential
+        vnuc = _nuclear_potential(fe, {"geometry": request["nuclear_geometry"]}, world)
+        nuclear_repulsion = fe.MolecularGeometry(
+            geometry=request["nuclear_geometry"], units="angstrom", silent=True
+        ).get_nuclear_repulsion()
 
     integrals = fe.Integrals(madworld=world, **request["integrals"])
 
     result = {
-        "nuclear_repulsion": ao.get_nuclear_repulsion(),
+        "nuclear_repulsion": nuclear_repulsion,
         "S": integrals.compute_overlap_integrals(functions),
         "h": integrals.compute_kinetic_integrals(functions)
         + integrals.compute_potential_integrals(functions, vnuc),
@@ -126,14 +142,17 @@ def _cube_plot(request: dict, workdir: str) -> dict:
     import frayedends as fe
 
     from sunrise.molecules import load_molecule
-    from sunrise.molecules.qubit_base.frayedends_interface import mra_from_bytes
+    from sunrise.molecules.qubit_base.frayedends_interface import (
+        _geometry_without_ghosts,
+        mra_from_bytes,
+    )
 
     mol = load_molecule(request["molecule"])
     manager = mol.integral_manager
     world = fe.MadWorld(ndims=3, **mol.mra_parameters)
     integrals = fe.Integrals(world, **mol._integral_kwargs)
     geometry = fe.MolecularGeometry(
-        geometry=mol.parameters.get_geometry_string(), units="angstrom", silent=True
+        geometry=_geometry_without_ghosts(mol.parameters), units="angstrom", silent=True
     )
     # mo[i] = sum_j ao[j] C[j, i]
     mos = integrals.transform(

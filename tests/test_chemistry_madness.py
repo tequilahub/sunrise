@@ -1010,3 +1010,37 @@ def test_frayed_add_orbitals(tmp_path, monkeypatch):
     assert abs(reference_energy(new) - mol.compute_energy("hf")) < 1.0e-5
     assert abs(new.compute_energy("fci") - together.compute_energy("fci")) < 1.0e-5
     assert new.compute_energy("fci") < mol.compute_energy("fci") - 1.0e-3
+
+
+@pytest.mark.skipif(not has_frayedends or not has_pyscf, reason="frayedends or pyscf not installed")
+def test_frayed_ghost_atoms(tmp_path, monkeypatch):
+    # AOs on the ghost atom, no nuclear charge: as pyscf with the ghost atom, lower than without
+    monkeypatch.chdir(tmp_path)
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.75\nghost:H 0.0 0.0 2.0"
+    mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="frayedends")
+    reference = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
+    assert mol.n_orbitals == 3 and mol.n_electrons == 2
+    assert numpy.isclose(mol.integral_manager.constant_term, reference.integral_manager.constant_term)
+    assert numpy.isclose(mol.compute_energy("fci"), reference.compute_energy("fci"), atol=1.0e-5)
+    assert numpy.isclose(mol.project_orbitals().compute_energy("fci"), reference.compute_energy("fci"), atol=1.0e-5)
+    # charged: H3+ (odd number of electrons of the neutral atoms, madness fails without the charge)
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.75\nH 0.0 0.0 1.5"
+    mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="frayedends", charge=1)
+    reference = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf", charge=1)
+    assert numpy.isclose(mol.compute_energy("fci"), reference.compute_energy("fci"), atol=1.0e-5)
+
+
+@pytest.mark.skipif(not has_frayedends or not has_pyscf, reason="frayedends or pyscf not installed")
+def test_frayed_run_spa(tmp_path, monkeypatch):
+    # orbital optimization over pyscf: the result is again a frayedends molecule with its MRA functions
+    from sunrise.molecules.qubit_base.frayed_solvers import spa_solve_graph
+
+    monkeypatch.chdir(tmp_path)
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"
+    edges = [(0, 1), (2, 3)]
+    mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="frayedends")
+    result = sun.SPAFP.run_spa(mol, edges=edges, silent=True)
+    assert type(result.molecule) is type(mol) and result.molecule.mra_orbitals is not None
+    assert numpy.isclose(spa_solve_graph(mol=result.molecule, graph=edges)[1], result.energy, atol=1.0e-6)
+    reference = sun.SPAFP.run_spa(sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf"), edges=edges, silent=True)
+    assert numpy.isclose(result.energy, reference.energy, atol=1.0e-5)

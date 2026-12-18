@@ -297,6 +297,9 @@ def optimize_orbitals(
             parameters=result.molecule.parameters,
             integral_manager=result.molecule.integral_manager,
         )
+    if hasattr(molecule, "mra_orbitals"):
+        # frayedends (any nature): same basis functions, the optimized coefficients on the molecule with its MRA functions
+        result.molecule = molecule.transform_orbitals(source=result.molecule, name="optimized")
     return result
 
 
