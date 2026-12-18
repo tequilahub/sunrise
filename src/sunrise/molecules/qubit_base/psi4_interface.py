@@ -140,7 +140,9 @@ class Psi4Mixin:
             @property
             def psi4_representable(self):
                 """bool : whether Psi4 can represent the active space with frozen_docc and frozen_uocc (needs the standard reference orbitals)."""
-                standard_ref = [self.reference_orbitals[0] == 0] + [
+                standard_ref = [
+                    not self.reference_orbitals or self.reference_orbitals[0] == 0
+                ] + [
                     self.reference_orbitals[i] == self.reference_orbitals[i + 1] - 1
                     for i in range(len(self.reference_orbitals) - 1)
                 ]
@@ -162,7 +164,9 @@ class Psi4Mixin:
         elif active_orbitals is None:
             active_idx = [i for i in range(self.n_orbitals)]
 
-        standard_ref = sorted([i for i in range(self.n_electrons // 2)])
+        # the doubly occupied orbitals of the scf, the lowest ones in energy unless set from the wavefunction
+        n_docc = len(self.integral_manager.active_space.reference_orbitals)
+        standard_ref = sorted(self._scf_occupations()[0] or range(n_docc))
         if isinstance(reference, dict):
             ref_idx = []
             for key, value in reference.items():
@@ -170,7 +174,6 @@ class Psi4Mixin:
                 ref_idx += [x.idx_total for x in orbitals]
                 ref_idx = sorted(ref_idx)
         elif reference is None:
-            assert self.n_electrons % 2 == 0
             ref_idx = standard_ref
 
         # determine if the active space can be represented by psi4
@@ -232,6 +235,9 @@ class Psi4Mixin:
         return ActiveSpaceDataPsi4(
             active_orbitals=sorted(active_idx),
             reference_orbitals=sorted(ref_idx),
+            singly_occupied_orbitals=sorted(
+                self.integral_manager.active_space.singly_occupied_orbitals
+            ),
             frozen_docc=frozen_docc,
             frozen_uocc=frozen_uocc,
         )
@@ -312,6 +318,11 @@ class Psi4Mixin:
             orbitals_by_irrep[o.irrep] += [o]
 
         self.orbitals_by_irrep = orbitals_by_irrep
+        docc, socc = self._scf_occupations()
+        if socc and reference_orbitals is None:
+            # ROHF occupies the orbitals per irrep, not always the lowest in energy
+            self.integral_manager.active_space.reference_orbitals = docc
+            self.integral_manager.active_space.singly_occupied_orbitals = socc
         if reference_orbitals is None:
             reference_orbitals = [x.idx_total for x in self.reference_orbitals]
 
@@ -368,6 +379,27 @@ class Psi4Mixin:
         self._update_after_active_space(*args, **kwargs)
 
         self.kwargs = kwargs
+
+    def _scf_occupations(self) -> tuple[list, list]:
+        """Return the doubly and singly occupied orbitals (total indices) of the Psi4 scf wavefunction.
+
+        Returns
+        -------
+        tuple of (list of int, list of int)
+            Empty lists for a closed shell or if there is no wavefunction yet.
+        """
+        if "hf" not in self.logs or not hasattr(self, "orbitals_by_irrep"):
+            return [], []
+        wfn = self.logs["hf"].wfn
+        if not wfn.soccpi().sum():
+            return [], []
+        docc, socc = [], []
+        for h, irrep in enumerate(self.irreps):
+            orbitals = self.orbitals_by_irrep.get(irrep, [])
+            nd, ns = wfn.doccpi()[h], wfn.soccpi()[h]
+            docc += [o.idx_total for o in orbitals[:nd]]
+            socc += [o.idx_total for o in orbitals[nd : nd + ns]]
+        return sorted(docc), sorted(socc)
 
     def _update_after_active_space(self, *args, **kwargs):
         """Hook for the backend class, called once the Psi4 active space is set (e.g. to rebuild the transformation for the number of active orbitals).
@@ -639,7 +671,8 @@ class Psi4Mixin:
         mol = psi4.geometry(self.parameters.get_geometry_string(ghost="psi4"))
         mol.set_multiplicity(self.parameters.multiplicity)
         if self.parameters.multiplicity != 1:
-            raise TequilaPsi4Exception("Multiplicity != 1 no yet supported")
+            # restricted open shell, the orbitals of the high-spin reference
+            options = {"reference": "rohf", **options}
         mol.set_molecular_charge(self.parameters.charge)
 
         if point_group is not None:
@@ -882,13 +915,41 @@ class Psi4Mixin:
             warnings.warn(
                 "Warning: Active space is not Psi4 representable", TequilaWarning
             )
-        return self._run_psi4(
-            *args,
-            method=method,
-            options=options,
-            ignore_active_space=ignore_active_space,
-            **kwargs,
-        )[0]
+        try:
+            return self._run_psi4(
+                *args,
+                method=method,
+                options=options,
+                ignore_active_space=ignore_active_space,
+                **kwargs,
+            )[0]
+        except RuntimeError as error:
+            # e.g. one active electron: the reference is the only determinant of its symmetry
+            single = "at least two determinants" in str(error)
+            same_space = not ignore_active_space and (
+                self.integral_manager.active_space_is_trivial()
+                or self.active_space.psi4_representable
+            )
+            if not (single and same_space):
+                raise
+            energy = self._reference_determinant_energy()
+            self.energies[method.lower()] = energy
+            return energy
+
+    def _reference_determinant_energy(self):
+        """Return the energy of the reference determinant from the integrals of the active space."""
+        c, h, g = self.get_integrals(ordering="chem")
+        g = g.elems
+        docc = [o.idx for o in self.reference_orbitals]
+        socc = [o.idx for o in self.singly_occupied_orbitals]
+        alpha, beta = docc + socc, docc
+
+        def same_spin(occ):
+            return sum(g[i, i, j, j] - g[i, j, j, i] for i in occ for j in occ) / 2
+
+        one_body = sum(h[i, i] for i in alpha) + sum(h[i, i] for i in beta)
+        coulomb = sum(g[i, i, j, j] for i in alpha for j in beta)
+        return float(c + one_body + same_spin(alpha) + same_spin(beta) + coulomb)
 
     def __str__(self):
         """Return a summary of the molecule with the Psi4 point groups and irreps."""

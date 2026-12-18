@@ -2753,13 +2753,18 @@ OPEN_SHELL = [
     ("O 0 0 0\nH 0 0 0.97", {}, (4, 3)),  # OH doublet, frozen core
     ("O 0 0 0\nO 0 0 1.21", {"multiplicity": 3}, (7, 5)),  # O2 triplet
     ("H 0 0 0\nH 0 0 0.74", {"charge": 1}, (1, 0)),  # H2+
+    ("Li 0 0 0", {}, (1, 0)),  # Li, one active electron
 ]
 
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize(
     "backend",
-    [b for b, has in [("pyscf", HAS_PYSCF)] if has],
+    [
+        b
+        for b, has in [("pyscf", HAS_PYSCF), ("psi4", HAS_PSI4), ("nwchem", HAS_NWCHEM)]
+        if has
+    ],
 )
 @pytest.mark.parametrize("geometry, kwargs, electrons", OPEN_SHELL)
 def test_open_shell_molecule(backend, geometry, kwargs, electrons):
@@ -2787,14 +2792,13 @@ def test_open_shell_molecule(backend, geometry, kwargs, electrons):
         assert mol.compute_energy("hf") == pytest.approx(rohf.e_tot, abs=1e-6)
     # FCI in the active space: frozen core as in the molecule
     exact = mcscf.CASCI(rohf, mol.n_orbitals, (mol.n_alpha, mol.n_beta)).kernel()[0]
-    if mol.n_alpha + mol.n_beta > 1:  # psi4's detci needs two determinants
-        assert mol.compute_energy("fci") == pytest.approx(exact, abs=1e-6)
+    assert mol.compute_energy("fci") == pytest.approx(exact, abs=1e-6)
 
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize(
     "backend",
-    [b for b, has in [("pyscf", HAS_PYSCF)] if has],
+    [b for b, has in [("pyscf", HAS_PYSCF), ("nwchem", HAS_NWCHEM)] if has],
 )
 def test_open_shell_ccsd(backend):
     """ROHF-based CCSD of OH as in PySCF (psi4 is left out: its density-fitted HF shifts it)."""

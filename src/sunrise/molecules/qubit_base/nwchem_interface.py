@@ -93,6 +93,16 @@ class NWChemMixin:
 
             mo_coeff = orbitals.get_mo_coef_matrix().T
             energies = [mo.energy for mo in orbitals.mos]
+            occupations = numpy.array([mo.occupancy for mo in orbitals.mos])
+            if parameters.multiplicity != 1:
+                # ROHF orbitals with two and one (spin-up) electrons, not always the lowest ones
+                kwargs.setdefault(
+                    "reference_orbitals", numpy.flatnonzero(occupations == 2).tolist()
+                )
+                kwargs.setdefault(
+                    "singly_occupied_orbitals",
+                    numpy.flatnonzero(occupations == 1).tolist(),
+                )
 
             # (ij|kl), h_ij with k = l = 0 and the nuclear repulsion with only zeros; unique elements only
             n = mo_coeff.shape[1]
@@ -147,8 +157,12 @@ class NWChemMixin:
         executable = cls.find_executable()
         if executable is None:
             raise TequilaNWChemException("nwchem executable not found")
-        if parameters.multiplicity != 1:
-            raise TequilaNWChemException("Multiplicity != 1 not yet supported")
+        # restricted open shell (high spin) for multiplicity > 1
+        open_shell = (
+            f" mult {parameters.multiplicity}\n rodft\n"
+            if parameters.multiplicity != 1
+            else ""
+        )
 
         geometry = parameters.get_geometry_string(ghost="nwchem")
         # the library entry "*" does not include the ghost atoms
@@ -169,7 +183,7 @@ class NWChemMixin:
             f"geometry units angstrom noautosym nocenter noautoz\n{geometry}\nend\n"
             f'basis "ao basis" spherical\n * library "{parameters.basis_set}"\n{basis}end\n'
             "set lindep:n_dep 0\n"
-            "dft\n xc hfexch\n direct\n iterations 200\n tolerances tight\n"
+            f"dft\n xc hfexch\n{open_shell} direct\n iterations 200\n tolerances tight\n"
             " convergence energy 1e-10 density 1e-8 gradient 1e-7\nend\n"
             f"task dft\n{tasks}"
         )
@@ -241,12 +255,15 @@ class NWChemMixin:
         active = manager.active_space.active_orbitals
         n_core = active[0]
         n_virtual = n_orbitals - 1 - active[-1]
-        n_occupied = self.parameters.total_n_electrons // 2
+        n_docc = len(manager.active_space.reference_orbitals)
+        n_socc = len(manager.active_space.singly_occupied_orbitals)
         if (
             str(manager._orbital_type).lower() != "hf"
             or active != list(range(n_core, n_orbitals - n_virtual))
-            or manager.active_space.reference_orbitals != list(range(n_occupied))
-            or self.n_electrons != 2 * (n_occupied - n_core)
+            or manager.active_space.reference_orbitals != list(range(n_docc))
+            or manager.active_space.singly_occupied_orbitals
+            != list(range(n_docc, n_docc + n_socc))
+            or self.n_electrons != 2 * (n_docc - n_core) + n_socc
         ):
             warnings.warn(
                 f"NWChem can not represent the orbitals of this molecule, {method} is computed from its integrals",
@@ -258,8 +275,13 @@ class NWChemMixin:
         if method != "hf":
             keyword, name = TCE_METHODS[method]
             name += " total energy / hartree"
-            tasks = (
-                f"tce\n dft\n {keyword}\n freeze core {n_core} virtual {n_virtual}\n"
+            reference = "dft"
+            if n_socc:
+                # TCE does not read open-shell DFT orbitals, it takes those of the ROHF scf module
+                reference = "scf"
+                tasks = f"scf\n rohf\n nopen {n_socc}\n thresh 1e-10\n maxiter 200\nend\ntask scf\n"
+            tasks += (
+                f"tce\n {reference}\n {keyword}\n freeze core {n_core} virtual {n_virtual}\n"
                 " thresh 1e-8\n maxiter 200\nend\ntask tce energy\n"
             )
         with tempfile.TemporaryDirectory() as directory:
