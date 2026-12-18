@@ -41,7 +41,16 @@ All of them are in `sunrise.fermionic_operations.gates`.
 The circuits are simulated as fermionic circuits, without any qubits. The same expectation value
 also runs on a qubit simulator, which maps the circuit and `H` to qubits with the Jordan-Wigner
 encoding: `sun.minimize(E, backend="qulacs")`, or with `samples=...` and a noise model for
-measurements on a noisy device.
+measurements on a noisy device. The qubit circuit and qubit Hamiltonian themselves (qubit `k` is
+spin orbital `k`) are
+
+```python
+import tequila as tq
+
+Q = circuit.to_qcircuit()  # tequila QCircuit
+H_qubits = sun.operators.jordan_wigner(H)  # tequila QubitHamiltonian
+E_qubits = tq.ExpectationValue(U=Q, H=H_qubits)  # same value as E
+```
 
 ## `double_well.py`
 

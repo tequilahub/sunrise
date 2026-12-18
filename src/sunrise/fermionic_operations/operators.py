@@ -19,8 +19,9 @@ from openfermion import (
     jw_get_ground_state_at_particle_number,
     normal_ordered,
 )
+from openfermion import jordan_wigner as _jordan_wigner
 from pyscf import fci
-from tequila import TequilaException
+from tequila import QubitHamiltonian, TequilaException
 
 __all__ = [
     "FermionOperator",
@@ -30,6 +31,7 @@ __all__ = [
     "hermitian_conjugated",
     "integrals_from_operator",
     "is_hermitian",
+    "jordan_wigner",
     "normal_ordered",
     "number_op",
     "operator_from_integrals",
@@ -275,6 +277,31 @@ def integrals_from_operator(
             "the hamiltonian is not spin-adapted: its coefficients depend on the spin"
         )
     return float(constant.real), h, g
+
+
+def jordan_wigner(operator: FermionOperator) -> QubitHamiltonian:
+    """Return the qubit operator of a fermionic operator in the Jordan-Wigner encoding.
+
+    Qubit ``k`` is spin orbital ``k`` (interleaved, ``2 * i`` up, ``2 * i + 1`` down), the same
+    encoding as ``FCircuit.to_qcircuit()`` without a molecule, so the two fit together in
+    ``tq.ExpectationValue``.
+
+    Parameters
+    ----------
+    operator : FermionOperator
+        Fermionic operator, e.g. a Hamiltonian.
+
+    Returns
+    -------
+    QubitHamiltonian
+
+    Examples
+    --------
+    >>> H = sun.creation_op(0) * sun.annihilation_op(2) + sun.creation_op(2) * sun.annihilation_op(0)
+    >>> sun.operators.jordan_wigner(H)
+    +0.5000Y(0)Z(1)Y(2)+0.5000X(0)Z(1)X(2)
+    """
+    return QubitHamiltonian.from_openfermion(_jordan_wigner(operator))
 
 
 def exact_energy(hamiltonian: FermionOperator, n_particles: int) -> float:

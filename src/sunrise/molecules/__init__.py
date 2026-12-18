@@ -227,7 +227,9 @@ def Molecule(
         )
 
 
-def placeholder_molecule(n_orbitals: int, n_electrons: int) -> QuantumChemistryBase:
+def placeholder_molecule(
+    n_orbitals: int, n_electrons: int, transformation: str = "reordered-jordan-wigner"
+) -> QuantumChemistryBase:
     """Return a molecule with zero integrals, holding only the sizes a fermionic backend needs.
 
     Brakets of an operator without a molecule run with it: the backends read the numbers of
@@ -239,11 +241,13 @@ def placeholder_molecule(n_orbitals: int, n_electrons: int) -> QuantumChemistryB
         Number of spatial orbitals.
     n_electrons : int
         Number of electrons.
+    transformation : str, optional
+        Qubit encoding. Default is "reordered-jordan-wigner", as the tequila backend uses.
 
     Returns
     -------
     QuantumChemistryBase
-        Qubit molecule with the reordered Jordan-Wigner transformation, singlet.
+        Qubit molecule with the given transformation.
     """
     return Molecule(
         one_body_integrals=numpy.zeros((n_orbitals,) * 2),
@@ -252,7 +256,7 @@ def placeholder_molecule(n_orbitals: int, n_electrons: int) -> QuantumChemistryB
         n_electrons=n_electrons,
         # the electrons of a ket can be odd: the backends take them from its initial state
         reference_orbitals=list(range(n_electrons // 2)),
-        transformation="reordered-jordan-wigner",
+        transformation=transformation,
     )
 
 

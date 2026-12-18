@@ -4,7 +4,7 @@ import pytest
 import tequila as tq
 
 import sunrise as sun
-from sunrise.fermionic_operations import operators
+from sunrise.fermionic_operations import gates, operators
 
 HAS_PYSCF = "pyscf" in sun.qubit_base.INSTALLED_QCHEMISTRY_BACKENDS
 
@@ -131,3 +131,19 @@ def test_molecule_odd_electrons(nature):
     c, h, g = mol.get_integrals(ordering="openfermion")
     H = operators.operator_from_integrals(c, h, g.elems)
     assert numpy.isfinite(operators.exact_energy(H, n_particles=3))
+
+
+def test_qubits_without_molecule():
+    """The qubit circuit and qubit operator (Jordan-Wigner) give the fermionic expectation value."""
+    a, c, n = sun.annihilation_op, sun.creation_op, sun.number_op
+    H = sum(-(c(s) * a(2 + s) + c(2 + s) * a(s)) for s in (0, 1)) + sum(
+        -(c(2 + s) * a(4 + s) + c(4 + s) * a(2 + s)) for s in (0, 1)
+    )
+    H += 2.0 * n(0) * n(1) + 0.5 * n(4)
+    U = sun.FCircuit(initial_state="1*|110100>")  # 2 up, 1 down: odd particle number
+    U += gates.UC(0, 1, "c") + gates.UR(0, 1, "a") + gates.UR(1, 2, "b")
+    U += gates.FermionicExcitation([(0, 4)], "e")
+    variables = {"a": 0.3, "b": -0.7, "c": 0.5, "e": 0.2}
+    fermionic = sun.simulate(sun.ExpectationValue(U=U, H=H), variables)
+    qubits = tq.ExpectationValue(U=U.to_qcircuit(), H=operators.jordan_wigner(H))
+    assert numpy.isclose(tq.simulate(qubits, variables), fermionic)
