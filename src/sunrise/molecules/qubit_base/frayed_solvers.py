@@ -30,6 +30,7 @@ from sunrise.valence_bond.fastspa import (
     SPASolver,
     make_decomposed_clusters,
     spa_rdms,
+    spa_rdms_bosonic,
     spa_solve_graph,
 )
 
@@ -73,18 +74,25 @@ def vqe(
     return result.energy, rdm1, rdm2, U, result.variables
 
 
-def spa(mol, edges: list | None = None, grouping: int | list | None = None, **kwargs):
+def spa(
+    mol,
+    edges: list | None = None,
+    grouping: int | list | None = None,
+    hcb: bool = False,
+    **kwargs,
+):
     """
     SPA, edges in active space indices (e.g. [(0, 1), (2, 3)])
     edges of at most 2 orbitals: classical solver of spafastprototype (no circuit, as SPASolver), kwargs are ignored
     otherwise HCB-SPA with the spafastprototype SPASolver (decomposed expectation value and fast_rdm, without edges: PNO structure
     of the molecule), grouping as in spafastprototype.make_decomposed_clusters, kwargs go to sn.minimize
+    hcb: the classical solver gives the pair (hardcore boson) rdms (spa_rdms_bosonic), see refine_orbitals(use_hcb=True)
     """
     if grouping is None:
         grouping = 8
     if edges is not None and len(edges) and all(len(edge) < 3 for edge in edges):
         variables, energy = spa_solve_graph(mol=mol, graph=edges)
-        rdm1, rdm2 = spa_rdms(
+        rdm1, rdm2 = (spa_rdms_bosonic if hcb else spa_rdms)(
             edges=edges, variables=variables, n_orbitals=mol.n_orbitals
         )
         return energy, rdm1, rdm2
@@ -207,6 +215,21 @@ def vqd(
         circuits,
         variables,
     )
+
+
+def hcb_rdms(rdm1, rdm2):
+    """
+    Pair (hardcore boson) rdms of a seniority zero state from its spin summed rdms (dirac), as frayedends
+    OrbitalRefinement(use_hcb=True) takes them (as spa_rdms_bosonic):
+    rdm1[p, q] = <b_p^+ b_q> = rdm2[p, p, q, q] / 2, rdm2[p, q] = <n_p n_q> = rdm2[p, q, p, q] / 4 (p != q), rdm2[p, p] = n_p
+    Other states (e.g. with singles) lose their broken pairs
+    """
+    rdm1, rdm2 = numpy.asarray(rdm1), numpy.asarray(rdm2)
+    p, q = numpy.ix_(range(rdm1.shape[0]), range(rdm1.shape[0]))
+    pairs1 = rdm2[p, p, q, q] / 2
+    pairs2 = rdm2[p, q, p, q] / 4
+    numpy.fill_diagonal(pairs2, numpy.diag(rdm1) / 2)
+    return pairs1, pairs2
 
 
 SOLVERS = {

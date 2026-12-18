@@ -758,7 +758,7 @@ def test_frayed_refine_orbitals_vqd(tmp_path, monkeypatch):
             solver_kwargs=solver_kwargs,
             maxiter=2,
             silent=True,
-            checkpoint="checkpoint",
+            save_chkfile="checkpoint",
         )
 
     energy = vqd(refined, **solver_kwargs)[0]
@@ -1044,3 +1044,40 @@ def test_frayed_run_spa(tmp_path, monkeypatch):
     assert numpy.isclose(spa_solve_graph(mol=result.molecule, graph=edges)[1], result.energy, atol=1.0e-6)
     reference = sun.SPAFP.run_spa(sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf"), edges=edges, silent=True)
     assert numpy.isclose(result.energy, reference.energy, atol=1.0e-5)
+
+
+@pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
+@pytest.mark.skipif(not has_madness, reason="madness was not found")
+def test_frayed_refine_chkfile_hcb(tmp_path, monkeypatch):
+    # the arguments of sun.optimize_orbitals: checkpoint and restart, hardcore boson formulation
+    monkeypatch.chdir(tmp_path)
+    mol = sun.Molecule(geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.75", basis_set="6-31g", backend="frayedends").project_orbitals()
+    edges = [(0, 1)]
+    U = mol.make_ansatz(name="HCB-SPA", edges=edges)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")  # not converged in 2 iterations
+        refined = mol.refine_orbitals(
+            solver="spa", solver_kwargs={"edges": edges}, maxiter=2, silent=True, save_chkfile="spa"
+        )
+        # hardcore boson formulation of the refinement, the same for a seniority zero state
+        hcb = mol.refine_orbitals(solver="spa", solver_kwargs={"edges": edges}, maxiter=2, silent=True, use_hcb=True)
+        restarted = mol.refine_orbitals(solver="spa", solver_kwargs={"edges": edges}, maxiter=1, silent=True, read_chkfile="spa.h5")
+    energy = refined.compute_energy("fci")
+    assert numpy.isclose(hcb.compute_energy("fci"), energy, atol=1.0e-6)
+    assert energy < mol.compute_energy("fci")
+    # the restart refines the molecule of the checkpoint (the last one), not mol
+    assert restarted.compute_energy("fci") <= sun.load_molecule("spa.h5").compute_energy("fci") + 1.0e-6
+    with pytest.raises(SunriseFrayedEndsException, match="only for vqe and vqd"):
+        mol.refine_orbitals(solver="fci", circuit=U)
+
+
+@pytest.mark.skipif(not has_frayedends, reason="frayedends not installed")
+def test_frayed_hcb_rdms():
+    # pair rdms of refine_orbitals(use_hcb=True) from the full ones: as spa_rdms_bosonic for SPA (chains included)
+    from sunrise.molecules.qubit_base.frayed_solvers import hcb_rdms
+    from sunrise.valence_bond.fastspa import spa_rdms, spa_rdms_bosonic
+
+    edges = [(0, 2, 4), (1, 3)]
+    variables = {((0, 2), "D", None): 0.3, ((2, 4), "D", None): -0.7, ((1, 3), "D", None): 1.1}
+    for a, b in zip(hcb_rdms(*spa_rdms(edges, variables, 5)), spa_rdms_bosonic(edges, variables, 5)):
+        assert numpy.allclose(a, b)

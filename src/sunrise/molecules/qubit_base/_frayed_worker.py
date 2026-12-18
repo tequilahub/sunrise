@@ -238,6 +238,7 @@ def _transform_orbitals(request: dict, workdir: str) -> dict:
 
 
 _REFINEMENT_INIT_KEYS = (
+    "use_hcb",
     "orthonormalization_method",
     "degeneracy_tol",
     "truncation_tol",
