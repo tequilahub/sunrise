@@ -525,6 +525,18 @@ def test_frayed_ansatz_natures_without_madness(nature, select):
         assert len(mol.make_hardcore_boson_pno_upccd_ansatz().extract_variables()) == 2
     assert len(mol.make_upccgsd_ansatz("upccgsd").extract_variables()) == 12
 
+    removed = mol.remove_orbitals([3])  # a PNO deleted, the pair structure stays
+    assert removed.n_orbitals == 3 and removed.get_spa_edges() == [(0, 2), (1,)]
+    assert removed.integral_manager.one_body_integrals.shape == (3, 3)
+    reference = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf", active_orbitals=[0, 1, 2])
+    assert numpy.isclose(removed.compute_energy("fci"), reference.compute_energy("fci"))
+    # active space indices by default: after freezing orbital 0, active index 2 is the total index 3
+    frozen = mol.remove_orbitals([0])
+    assert frozen.remove_orbitals([2]).n_orbitals == frozen.remove_orbitals([3], use_active=False).n_orbitals == 2
+    # the frozen orbital 0 stays (core), the total index 3 is deleted
+    assert [o.idx_total for o in frozen.remove_orbitals([2]).integral_manager.active_orbitals] == [1, 2]
+    assert numpy.isclose(frozen.remove_orbitals([2]).compute_energy("fci"), mol.remove_orbitals([0, 3]).compute_energy("fci"))
+
 
 @pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
 def test_frayed_vqe_needs_a_circuit():
@@ -976,3 +988,25 @@ def test_frayed_natures_projected_orbitals(): ...
 
 
 # test_frayed_natures_projected_orbitals partly overlaps test_frayed_ansatz_natures_without_madness, which already covers molecules without PNO pairs, built from integrals. The new one would only add real MADNESS-projected orbitals.
+
+
+@pytest.mark.skipif(not has_frayedends, reason="frayedends not installed")
+def test_frayed_add_orbitals(tmp_path, monkeypatch):
+    # extra MRA functions (here the 6-31g AOs) on the sto-3g orbitals: project_out keeps the orbitals so far,
+    # without it all are orthonormalized together, same space so same FCI
+    monkeypatch.chdir(tmp_path)
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.74"
+    mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="frayedends")
+    extra = sun.Molecule(geometry=geometry, basis_set="6-31g", backend="frayedends").mra_orbitals
+    new = mol.add_orbitals(extra)
+    together = mol.add_orbitals(extra, project_out=False)
+    assert new.n_orbitals == together.n_orbitals == 6
+    assert len(new.integral_manager.active_orbitals) == 6
+
+    def reference_energy(m):  # closed shell determinant of the first orbital
+        c, h, g = m.get_integrals(ordering="chem")
+        return c + 2 * h[0, 0] + g.elems[0, 0, 0, 0]
+
+    assert abs(reference_energy(new) - mol.compute_energy("hf")) < 1.0e-5
+    assert abs(new.compute_energy("fci") - together.compute_energy("fci")) < 1.0e-5
+    assert new.compute_energy("fci") < mol.compute_energy("fci") - 1.0e-3

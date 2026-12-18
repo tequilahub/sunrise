@@ -192,6 +192,17 @@ def _transform_orbitals(request: dict, workdir: str) -> dict:
     orbitals = integrals.orthonormalize(
         orbitals=integrals.transform(aos, numpy.array(request["C"]))
     )
+    extra = [
+        fe.SavedFct3D(os.path.join(request["input_dir"], f"extra_{i}"))
+        for i in range(request.get("n_extra", 0))
+    ]
+    if extra and request["project_out"]:
+        # as frayedends examples/excited_states/cispd_pnos: the orbitals so far stay as they are
+        orbitals = orbitals + integrals.orthonormalize(
+            integrals.project_out(orbitals, extra)
+        )
+    elif extra:
+        orbitals = integrals.orthonormalize(orbitals + extra)
     vnuc = _nuclear_potential(fe, request, world)
 
     result = {
@@ -203,7 +214,7 @@ def _transform_orbitals(request: dict, workdir: str) -> dict:
         f.save_to_file(os.path.join(workdir, f"orbital_{i}"))
 
     # the madness objects have to go before their world, otherwise madness crashes on finalize
-    del orbitals, aos, vnuc, integrals, world
+    del orbitals, aos, extra, vnuc, integrals, world
     return result
 
 

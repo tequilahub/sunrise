@@ -512,6 +512,69 @@ class FrayedEndsMixin:
             **{**self._nature_settings(), "integral_kwargs": integral_kwargs, **kwargs},
         )
 
+    def remove_orbitals(self, orbitals: list[int], use_active: bool = True, **kwargs):
+        """
+        Remove orbitals: unoccupied ones are deleted (integrals and MRA functions), occupied ones are frozen.
+        The MRA functions are projected first if the coefficients are not the identity (madness call), afterwards they are
+        the orbitals (coefficients the identity) and the orbital labels (PNO pairs) are kept
+        Parameters
+        ----------
+        orbitals: indices of the orbitals to remove
+        use_active: True: active space indices (mol.integral_manager.orbitals[i].idx, as in the Hamiltonian),
+            False: total indices (.idx_total, e.g. the orbitals given to add_orbitals are the last ones)
+        kwargs: further arguments of the new molecule
+        """
+        key = "idx" if use_active else "idx_total"
+        reference = self.integral_manager.active_space.reference_orbitals
+        old = self.integral_manager.orbitals
+        removed = [o.idx_total for o in old if getattr(o, key) in orbitals]
+        active = [
+            o.idx_total
+            for o in self.integral_manager.active_orbitals
+            if o.idx_total not in removed
+        ]
+        keep = [o.idx_total for o in old if o.idx_total not in removed or o.idx_total in reference]
+        new = {j: i for i, j in enumerate(keep)}
+        mol = (
+            self
+            if self.mra_orbitals is None or self._mra_orbitals_are_orbitals()
+            else self.project_orbitals()
+        )
+        C = mol.integral_manager.orbital_coefficients[:, keep]
+        c, h, g = mol.integral_manager.get_integrals(
+            orbital_coefficients=C, ordering="mulliken", ignore_active_space=True
+        )
+        if any(o.pair is not None for o in old):
+            kwargs.setdefault(
+                "orbitals",
+                [
+                    OrbitalData(idx_total=new[o.idx_total], pair=o.pair, occ=o.occ)
+                    for o in old
+                    if o.idx_total in new
+                ],
+            )
+        kwargs = {
+            **self._nature_settings(),
+            "integral_kwargs": self._integral_kwargs,
+            **kwargs,
+        }
+        return type(self)(
+            parameters=self.parameters,
+            transformation=self.transformation,
+            one_body_integrals=h,
+            two_body_integrals=g,
+            nuclear_repulsion=c,
+            active_orbitals=[new[i] for i in active],
+            reference_orbitals=[new[i] for i in reference if i in new],
+            frozen_orbitals=[],  # the active space is given, no core is frozen on top of it
+            orbital_type=self.integral_manager._orbital_type,
+            mra_orbitals=None
+            if mol.mra_orbitals is None
+            else [mol.mra_orbitals[i] for i in keep],
+            mra_parameters=self.mra_parameters,
+            **kwargs,
+        )
+
     def project_orbitals(self, name: str | None = None, **kwargs):
         """
         Build the orbitals as MRA functions, MO[i] = sum_j f[j] C[j, i] (symmetric orthonormalized), and compute their
@@ -543,6 +606,66 @@ class FrayedEndsMixin:
             **kwargs,
         )
 
+    def add_orbitals(
+        self, orbitals: list, project_out: bool = True, name: str | None = None, **kwargs
+    ):
+        """
+        More orbitals: the current ones as MRA functions (as project_orbitals) and the given ones appended as active
+        virtuals, e.g. CIS functions of frayedends MadPNO.compute_cis made by the user (frayedends examples/excited_states/cispd_pnos)
+        Fewer orbitals need no new functions: leave them out of active_orbitals
+        Parameters
+        ----------
+        orbitals: MRA functions, as bytes (like mol.mra_orbitals) or frayedends functions (save_to_file), made in a world
+            with the parameters mol.mra_parameters. The current ones as frayedends functions: mra_from_bytes(mol.mra_orbitals)
+        project_out: True: the current orbitals are projected out of the given ones, which are orthonormalized: the current
+            orbitals stay as they are. False: all symmetric orthonormalized together (same space, the current orbitals change)
+        name, kwargs: as project_orbitals
+        Returns
+        -------
+        New frayedends molecule with the current and the given orbitals as its MRA functions
+        """
+        if self.mra_orbitals is None:
+            raise SunriseFrayedEndsException("molecule has no MRA orbitals to add to")
+        extra = []
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, "f")
+            for f in orbitals:
+                if not isinstance(f, bytes):
+                    f.save_to_file(path)
+                    with open(path, "rb") as fh:
+                        f = fh.read()
+                extra.append(f)
+        C = self.integral_manager.orbital_coefficients
+        n = C.shape[1]
+        if any(o.pair is not None for o in self.integral_manager.orbitals):
+            # PNO pair structure: the given orbitals in no pair (not in the SPA edges), virtuals of the UpCCGSD excitations
+            kwargs.setdefault(
+                "orbitals",
+                [
+                    OrbitalData(idx_total=o.idx_total, pair=o.pair, occ=o.occ)
+                    for o in self.integral_manager.orbitals
+                ]
+                + [
+                    OrbitalData(idx_total=n + i, pair=(-1, -1), occ=0.0)
+                    for i in range(len(extra))
+                ],
+            )
+        integral_kwargs = {
+            **self._integral_kwargs,
+            **{k: kwargs.pop(k) for k in _INTEGRAL_DEFAULTS if k in kwargs},
+        }
+        return self._project(
+            C,
+            [o.idx_total for o in self.integral_manager.active_orbitals]
+            + list(range(n, n + len(extra))),
+            self.integral_manager.active_space.reference_orbitals,
+            self.integral_manager._orbital_type if name is None else name,
+            integral_kwargs,
+            extra=extra,
+            project_out=project_out,
+            **kwargs,
+        )
+
     def _mra_orbitals_are_orbitals(self):
         # MRA functions = orbitals (coefficients the identity): no projection needed
         C = self.integral_manager.orbital_coefficients
@@ -557,11 +680,14 @@ class FrayedEndsMixin:
         reference_orbitals,
         orbital_type,
         integral_kwargs,
+        extra: list[bytes] = (),
+        project_out: bool = True,
         **kwargs,
     ):
-        # orbitals sum_j f[j] C[j, i] of the MRA functions f as new MRA functions, in the worker
+        # orbitals sum_j f[j] C[j, i] of the MRA functions f as new MRA functions, in the worker, the extra ones appended (see add_orbitals)
         with tempfile.TemporaryDirectory() as tmp:
             _write_orbitals(tmp, self.mra_orbitals)
+            _write_orbitals(tmp, extra, pattern="extra_{}")
             result = run_frayed(
                 {
                     "task": "transform_orbitals",
@@ -571,11 +697,13 @@ class FrayedEndsMixin:
                     "geometry": self.parameters.get_geometry_string(),
                     "mra_parameters": self.mra_parameters,
                     "integrals": integral_kwargs,
+                    "n_extra": len(extra),
+                    "project_out": project_out,
                 }
             )
         return self._from_worker_orbitals(
             result,
-            n_orbitals=C.shape[1],
+            n_orbitals=C.shape[1] + len(extra),
             active_orbitals=active_orbitals,
             reference_orbitals=reference_orbitals,
             orbital_type=orbital_type,
