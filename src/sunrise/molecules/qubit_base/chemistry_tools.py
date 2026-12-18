@@ -538,7 +538,7 @@ class ParametersQC:
             "mg": 12,
             "al": 13,
             "si": 14,
-            "ph": 15,
+            "p": 15,
             "s": 16,
             "cl": 17,
             "ar": 18,

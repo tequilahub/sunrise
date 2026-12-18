@@ -299,7 +299,9 @@ def optimize_orbitals(
         )
     if hasattr(molecule, "mra_orbitals"):
         # frayedends (any nature): same basis functions, the optimized coefficients on the molecule with its MRA functions
-        result.molecule = molecule.transform_orbitals(source=result.molecule, name="optimized")
+        result.molecule = molecule.transform_orbitals(
+            source=result.molecule, name="optimized"
+        )
     return result
 
 

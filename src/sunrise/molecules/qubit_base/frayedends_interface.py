@@ -74,13 +74,15 @@ class FrayedEndsMixin:
     Put it first in the bases so that it overrides the methods of the backend base class
 
     MadWorld keyword arguments (_WORLD_OPTIONS, given to the molecule, stored in mol.mra_parameters, frayedends defaults):
-        L: half the box length in bohr, the box is [-L, L]^3 (50.0)
-        k: wavelet order, polynomial degree of the functions in every box (7)
-        thresh: truncation threshold, precision of the function representation (1e-5)
-        initial_level: initial refinement level of the projections (3)
-        truncate_mode: 0 truncates with thresh, 1-3 scale thresh down with the box level (1)
-        refine: adaptive refinement when new functions are projected (True)
-        n_threads: number of threads, -1 for all available (-1)
+
+    - L: half the box length in bohr, the box is [-L, L]^3 (50.0)
+    - k: wavelet order, polynomial degree of the functions in every box (7)
+    - thresh: truncation threshold, precision of the function representation (1e-5)
+    - initial_level: initial refinement level of the projections (3)
+    - truncate_mode: 0 truncates with thresh, 1-3 scale thresh down with the box level (1)
+    - refine: adaptive refinement when new functions are projected (True)
+    - n_threads: number of threads, -1 for all available (-1)
+
     MRA orbitals are only valid in a world with the same L and k
 
     Integrals keyword arguments (_INTEGRAL_DEFAULTS, given to the molecule, stored in mol._integral_kwargs): truncation_tol,
@@ -202,7 +204,10 @@ class FrayedEndsMixin:
         super().__init__(*args, parameters=parameters, orbitals=orbitals, **kwargs)
         # new molecules get the encoding object of the old one: rebuild it by name if the sizes changed
         trafo = self.transformation
-        if hasattr(trafo, "n_orbitals") and (trafo.n_orbitals, trafo.n_electrons) != (self.n_orbitals, self.n_electrons):
+        if hasattr(trafo, "n_orbitals") and (trafo.n_orbitals, trafo.n_electrons) != (
+            self.n_orbitals,
+            self.n_electrons,
+        ):
             try:
                 self.transformation = self._initialize_transformation(trafo.name)
             except (TequilaException, ValueError):
@@ -367,19 +372,29 @@ class FrayedEndsMixin:
         """
         Same input as sunrise.plot_MO, but the MOs are built from the MRA orbitals instead of the gaussian AOs
         The plotting runs in a frayedends worker process (see _frayed_worker), this process does not need a madness world
+
         Parameters
         ----------
-        filename: Cube file will be saved as orb_index+filename
-        orbital: index of the orbitals to save
-        use_active: Wether to plot only the active orbitals, if orbital list passed and true, its assumed that the indices are w.r.t. active orbitals (mol.integral_manager.active_orbitals[x].idx instead of ...[x].idx_total).
-        print_orbital: whether to print the MOs
-        density: whether to print the electron density (frozen reference orbitals doubly occupied + active rdm1)
-        rdm1: active space rdm1 for the density (default: reference occupation)
-        outdir: folder for the cube files
-        kwargs: further arguments for MadWorld.cube_plot:
-            zoom: the cube is the box [-L, L]^3 divided by zoom (default 1.0)
-            datapoints: grid points per axis (default 81)
-            origin: center of the cube in bohr (default [0.0, 0.0, 0.0])
+        filename : str, optional
+            Cube file will be saved as orb_index+filename
+        orbital : list of int, optional
+            index of the orbitals to save
+        use_active : bool, optional
+            Wether to plot only the active orbitals, if orbital list passed and true, its assumed that the indices are w.r.t. active orbitals (mol.integral_manager.active_orbitals[x].idx instead of ...[x].idx_total).
+        print_orbital : bool, optional
+            whether to print the MOs
+        density : bool, optional
+            whether to print the electron density (frozen reference orbitals doubly occupied + active rdm1)
+        rdm1 : numpy.ndarray, optional
+            active space rdm1 for the density (default: reference occupation)
+        outdir : str, optional
+            folder for the cube files
+        **kwargs
+            further arguments for MadWorld.cube_plot:
+
+            - zoom: the cube is the box [-L, L]^3 divided by zoom (default 1.0)
+            - datapoints: grid points per axis (default 81)
+            - origin: center of the cube in bohr (default [0.0, 0.0, 0.0])
         """
         if self.mra_orbitals is None:
             raise SunriseFrayedEndsException("molecule has no MRA orbitals to plot")
@@ -443,16 +458,22 @@ class FrayedEndsMixin:
         """
         Same as QuantumChemistryBase.transform_orbitals: only the orbital coefficients change, the MRA functions and
         their integrals stay (no madness call). project_orbitals builds the orbitals as MRA functions when needed
+
         Parameters
         ----------
-        orbital_coefficients: second index is new orbital index, first is old orbital index (summed over), indices are assumed to be defined on the active space (default: no transformation)
-        ignore_active_space: if true orbital_coefficients are not assumed to be given in the active space
-        name: str, name the new orbitals (default: the orbital type of the source)
-        source: molecule (same geometry and basis) the orbitals come from, default is this molecule
+        orbital_coefficients : numpy.ndarray, optional
+            second index is new orbital index, first is old orbital index (summed over), indices are assumed to be defined on the active space (default: no transformation)
+        ignore_active_space : bool, optional
+            if true orbital_coefficients are not assumed to be given in the active space
+        name : str, optional
+            name the new orbitals (default: the orbital type of the source)
+        source : QuantumChemistryBase, optional
+            molecule (same geometry and basis) the orbitals come from, default is this molecule
             pyscf like molecules use mo_coeff_from_pyscf_base, psi4 molecules mo_coeff_from_psi4_base
             its active space is used for orbital_coefficients and kept in the new molecule
             Only for the AO molecule (basis_set given, MRA functions = projected AOs), unless the source has the same
             overlap as this molecule (its coefficients are then taken as they are)
+
         Returns
         -------
         New frayedends molecule with the same MRA functions and the new orbital coefficients
@@ -541,12 +562,16 @@ class FrayedEndsMixin:
         Remove orbitals: unoccupied ones are deleted (integrals and MRA functions), occupied ones are frozen.
         The MRA functions are projected first if the coefficients are not the identity (madness call), afterwards they are
         the orbitals (coefficients the identity) and the orbital labels (PNO pairs) are kept
+
         Parameters
         ----------
-        orbitals: indices of the orbitals to remove
-        use_active: True: active space indices (mol.integral_manager.orbitals[i].idx, as in the Hamiltonian),
+        orbitals : list of int
+            indices of the orbitals to remove
+        use_active : bool, optional
+            True: active space indices (mol.integral_manager.orbitals[i].idx, as in the Hamiltonian),
             False: total indices (.idx_total, e.g. the orbitals given to add_orbitals are the last ones)
-        kwargs: further arguments of the new molecule
+        **kwargs
+            further arguments of the new molecule
         """
         key = "idx" if use_active else "idx_total"
         reference = self.integral_manager.active_space.reference_orbitals
@@ -557,7 +582,11 @@ class FrayedEndsMixin:
             for o in self.integral_manager.active_orbitals
             if o.idx_total not in removed
         ]
-        keep = [o.idx_total for o in old if o.idx_total not in removed or o.idx_total in reference]
+        keep = [
+            o.idx_total
+            for o in old
+            if o.idx_total not in removed or o.idx_total in reference
+        ]
         new = {j: i for i, j in enumerate(keep)}
         mol = (
             self
@@ -582,7 +611,9 @@ class FrayedEndsMixin:
             "integral_kwargs": self._integral_kwargs,
             **kwargs,
         }
-        return type(self)(
+        return type(
+            self
+        )(
             parameters=self.parameters,
             transformation=self.transformation,
             one_body_integrals=h,
@@ -605,11 +636,15 @@ class FrayedEndsMixin:
         integrals with frayedends: afterwards the MRA functions are the orbitals and the coefficients the identity
         Same energies as before (up to the MRA precision). Needed by the orbital refinement (done there automatically),
         to write the orbitals (save_mra_orbitals) and worth doing once before refining the same molecule several times
-        The madness part runs in the frayedends worker (see _frayed_worker), as in examples/VB_embedding/embedding.py::orbital_refinement
+        The madness part runs in the frayedends worker (see _frayed_worker), as in ``examples/VB_embedding/embedding.py::orbital_refinement``
+
         Parameters
         ----------
-        name: str, name the orbitals (default: the current orbital type)
-        kwargs: integral options (truncation_tol, coulomb_lo, coulomb_eps) and further arguments of the new molecule
+        name : str, optional
+            name the orbitals (default: the current orbital type)
+        **kwargs
+            integral options (truncation_tol, coulomb_lo, coulomb_eps) and further arguments of the new molecule
+
         Returns
         -------
         New frayedends molecule with the orbitals as its MRA functions (always recomputed)
@@ -628,19 +663,28 @@ class FrayedEndsMixin:
         )
 
     def add_orbitals(
-        self, orbitals: list, project_out: bool = True, name: str | None = None, **kwargs
+        self,
+        orbitals: list,
+        project_out: bool = True,
+        name: str | None = None,
+        **kwargs,
     ):
         """
         More orbitals: the current ones as MRA functions (as project_orbitals) and the given ones appended as active
         virtuals, e.g. CIS functions of frayedends MadPNO.compute_cis made by the user (frayedends examples/excited_states/cispd_pnos)
         Fewer orbitals need no new functions: leave them out of active_orbitals
+
         Parameters
         ----------
-        orbitals: MRA functions, as bytes (like mol.mra_orbitals) or frayedends functions (save_to_file), made in a world
+        orbitals : list
+            MRA functions, as bytes (like mol.mra_orbitals) or frayedends functions (save_to_file), made in a world
             with the parameters mol.mra_parameters. The current ones as frayedends functions: mra_from_bytes(mol.mra_orbitals)
-        project_out: True: the current orbitals are projected out of the given ones, which are orthonormalized: the current
+        project_out : bool, optional
+            True: the current orbitals are projected out of the given ones, which are orthonormalized: the current
             orbitals stay as they are. False: all symmetric orthonormalized together (same space, the current orbitals change)
-        name, kwargs: as project_orbitals
+        name, **kwargs
+            as project_orbitals
+
         Returns
         -------
         New frayedends molecule with the current and the given orbitals as its MRA functions
@@ -794,36 +838,52 @@ class FrayedEndsMixin:
         save_chkfile: str | None = None,
     ):
         """
-        Orbital refinement as in examples/VB_embedding/embedding.py::orbital_refinement, alternates until the energy changes less than econv:
-            1. solver on the molecule -> energy, rdm1, rdm2 (in this process)
-            2. refinement of the active MRA orbitals with these rdms -> new molecule (in the frayedends worker)
+        Orbital refinement as in ``examples/VB_embedding/embedding.py::orbital_refinement``, alternates until the energy changes less than econv:
+
+        1. solver on the molecule -> energy, rdm1, rdm2 (in this process)
+        2. refinement of the active MRA orbitals with these rdms -> new molecule (in the frayedends worker)
+
+        circuit, restrict_to_active_space, save_chkfile, read_chkfile and use_hcb as in sun.optimize_orbitals,
+        so the same call works for both
+
         Parameters
         ----------
-        solver: name in frayed_solvers.SOLVERS (spa, vqe, vqd, upccgsd, upccd, fci), a callable f(mol, **solver_kwargs) -> (energy, rdm1, rdm2)
-            or (energy, rdm1, rdm2, U, variables), or "path/to/file.py:function" with such a function. rdms spin summed in dirac
+        solver : str, callable, FCircuit, QCircuit or list, optional
+            name in frayed_solvers.SOLVERS (spa, vqe, vqd, upccgsd, upccd, fci), a callable ``f(mol, **solver_kwargs) -> (energy, rdm1, rdm2)``
+            or ``(energy, rdm1, rdm2, U, variables)``, or "path/to/file.py:function" with such a function. rdms spin summed in dirac
             ordering, as mol.compute_rdms. Returned variables are the initial_values of the next iteration (warm start)
             Or directly a circuit (VQE with it) or a list of circuits (state average VQD, a root per circuit with own variables)
-        solver_kwargs: keyword arguments of the solver, e.g. {"edges": [(0, 1), (2, 3)]} for spa,
-            {"U": circuit or f(mol), "H": f(mol)} for custom circuits and hamiltonians in vqe (a list of circuits in vqd)
-        solver and solver_kwargs are similar to vqe_solver and vqe_solver_arguments of sun.optimize_orbitals, but the
+        solver_kwargs : dict, optional
+            keyword arguments of the solver, e.g. {"edges": [(0, 1), (2, 3)]} for spa,
+            {"U": circuit or f(mol), "H": f(mol)} for custom circuits and hamiltonians in vqe (a list of circuits in vqd).
+            solver and solver_kwargs are similar to vqe_solver and vqe_solver_arguments of sun.optimize_orbitals, but the
             solver gets the molecule (its integrals change with the refined orbitals) and returns the rdms itself
-        refinement_kwargs: for frayedends OrbitalRefinement: opt_thresh, occ_thresh, maxiter, refine_core, use_nonlinear_solver,
+        refinement_kwargs : dict, optional
+            for frayedends OrbitalRefinement: opt_thresh, occ_thresh, maxiter, refine_core, use_nonlinear_solver,
             orthonormalization_method, degeneracy_tol, truncation_tol, coulomb_lo, coulomb_eps, BSH_lo, BSH_eps
-        maxiter: maximum number of refinements
-        econv: energy convergence
-        silent: print the energy of every iteration
-        The following as in sun.optimize_orbitals, so the same call works for both:
-        circuit: without solver: VQE with it (a list of circuits: state average VQD, as solver=circuit).
+        maxiter : int, optional
+            maximum number of refinements
+        econv : float, optional
+            energy convergence
+        silent : bool, optional
+            print the energy of every iteration
+        circuit : FCircuit, QCircuit or list, optional
+            without solver: VQE with it (a list of circuits: state average VQD, as solver=circuit).
             With solver="vqe" or "vqd" its circuit U
-        restrict_to_active_space: True: only the active orbitals are refined, False: also the frozen core
+        restrict_to_active_space : bool, optional
+            True: only the active orbitals are refined, False: also the frozen core
             (frayedends refine_core, refinement_kwargs["refine_core"] has precedence)
-        save_chkfile: after every solver call the molecule is saved in this file (.h5 added if missing) with the
+        save_chkfile : str, optional
+            after every solver call the molecule is saved in this file (.h5 added if missing) with the
             solver variables (mol.save(..., variables=...)), and the circuit(s) in {name}_circuit.dill
-        read_chkfile: restart from such a file: its molecule is refined (not this one), its variables are the
+        read_chkfile : str, optional
+            restart from such a file: its molecule is refined (not this one), its variables are the
             initial_values of the solver, and its circuit(s) the circuit if neither circuit nor solver are given
-        use_hcb: hardcore boson formulation of the frayedends refinement, with the pair rdms (n x n instead of n**4).
+        use_hcb : bool, optional
+            hardcore boson formulation of the frayedends refinement, with the pair rdms (n x n instead of n**4).
             Only for seniority zero states (SPA, pair UpCCD, HCB circuits). spa gives them directly (spa_rdms_bosonic),
             the full rdms of other solvers are converted (frayed_solvers.hcb_rdms)
+
         Returns
         -------
         Molecule with the refined orbitals
@@ -978,25 +1038,35 @@ class FrayedEndsMixin:
         State average orbital refinement for excited states, as FrayedEnds examples/excited_states/h4_mra_pno_{fci,dmrg}.py
         The whole loop runs in the frayedends worker (solver and refinement), until the mean energy changes less than econv
         Similar to: Yalouz, Senjean et al., Quantum Sci. Technol. 6, 024004 (2021)
+
         Parameters
         ----------
-        n_roots: number of states averaged (ground state + n_roots - 1 excited states)
-        solver: name in _frayed_worker._SA_SOLVERS (fci, dmrg; default fci without circuit): the whole loop runs in the worker
+        n_roots : int
+            number of states averaged (ground state + n_roots - 1 excited states)
+        solver : str, callable or list, optional
+            name in _frayed_worker._SA_SOLVERS (fci, dmrg; default fci without circuit): the whole loop runs in the worker
             otherwise circuits: "vqd", a list of circuits (one per root) or a state average callable (see refine_orbitals).
             They run in this process, so this is refine_orbitals with that solver (same algorithm: state average rdms ->
             OrbitalRefinement -> new integrals, but a worker call and the full integrals per iteration)
-        solver_kwargs: keyword arguments of the solver, e.g. {"bond_dim": 200} for dmrg, {"weights": [0.5, 0.25, 0.25]} for
+        solver_kwargs : dict, optional
+            keyword arguments of the solver, e.g. {"bond_dim": 200} for dmrg, {"weights": [0.5, 0.25, 0.25]} for
             fci, dmrg and vqd (default equal weights). Excited VQD roots need initial_values away from 0 (the reference
             is a stationary point of the overlap penalty)
-        refinement_kwargs: for frayedends OrbitalRefinement, as in refine_orbitals
-        circuit: one circuit per root: without solver state average VQD with them, with solver="vqd" its circuits U
-        restrict_to_active_space: as in refine_orbitals (False: the frozen core is refined too)
-        read_chkfile, save_chkfile, use_hcb: only for circuit solvers, as in refine_orbitals (fci and dmrg run the
+        refinement_kwargs : dict, optional
+            for frayedends OrbitalRefinement, as in refine_orbitals
+        circuit : list, optional
+            one circuit per root: without solver state average VQD with them, with solver="vqd" its circuits U
+        restrict_to_active_space : bool, optional
+            as in refine_orbitals (False: the frozen core is refined too)
+        read_chkfile, save_chkfile, use_hcb
+            only for circuit solvers, as in refine_orbitals (fci and dmrg run the
             whole loop in the worker and give the full rdms)
+
         Returns
         -------
-        Molecule with the refined orbitals, energies of the roots in every iteration (n_iterations, n_roots)
-        (circuit solvers: the averaged energy, (n_iterations, 1))
+        tuple
+            Molecule with the refined orbitals, energies of the roots in every iteration (n_iterations, n_roots)
+            (circuit solvers: the averaged energy, (n_iterations, 1))
         """
         if self.mra_orbitals is None and read_chkfile is None:
             raise SunriseFrayedEndsException("molecule has no MRA orbitals to refine")
@@ -1156,7 +1226,9 @@ class FrayedEndsMixin:
         """
         ordered_qubits = []
         for i in self.reference_orbitals:
-            pnos = [i.idx] + [a.idx for a in self.get_pair_orbitals(i=i, j=i, exclude=i)]
+            pnos = [i.idx] + [
+                a.idx for a in self.get_pair_orbitals(i=i, j=i, exclude=i)
+            ]
             if hcb:
                 ordered_qubits += pnos
                 continue
@@ -1202,7 +1274,11 @@ class FrayedEndsMixin:
 
         def add(p, q):
             idx = self.format_excitation_indices([(p, q)])
-            if idx not in exclude and idx not in indices and self._verify_pair_excitation(idx):
+            if (
+                idx not in exclude
+                and idx not in indices
+                and self._verify_pair_excitation(idx)
+            ):
                 indices.append(idx)
 
         # HF-X -- PNO-XX indices
@@ -1402,14 +1478,16 @@ class FrayedEndsMixin:
     def make_spa_ansatz(self, label=None, hcb=False, edges=None, **kwargs):
         """
         Shortcut for convenience
+
         Parameters
         ----------
-        label:
+        label :
            label for the angles
-        hcb:
+        hcb :
            if True the circuit will not map from HCB to JW (or other encodings supported)
-        edges, kwargs:
+        edges, **kwargs :
            if given, the SPA of the backend base class is used (e.g. edges=mol.get_spa_edges())
+
         Returns
         -------
         Default SPA ansatz (equivalent to PNO-UpCCD with madness PNOs)
@@ -1866,8 +1944,11 @@ class QuantumChemistryFrayed(FrayedEndsMixin, QuantumChemistryBase):
         return U
 
 
-
 def get_madness_sort_key(item):
+    # shortcut: madness orders the shells of an atom as in its basis file (L = s then p), not by n. This key fits
+    # sto-3g and the first row in 6-31g(ss), but not 6-31gss from Na on, transition metals or aug-cc-pvdz (checked
+    # with AO overlaps). Fix when bigger basis sets are needed: match the MRA AO overlap shell by shell
+    # (pyscf_order._find_order). Also used by mo_coeff_from_psi4_base
     _original_idx, label_str = item
     parts = label_str.split()
     atom_idx = int(parts[0])
@@ -2065,6 +2146,7 @@ def mo_coeff_from_psi4_base(mol: QuantumChemistryBase):
         mo_coeff_cart = numpy.linalg.solve(
             s_cc, s_cs @ mol.integral_manager.orbital_coefficients
         )
+        ## shortcut: same (wrong for bigger basis sets) row order as get_madness_sort_key, see the comment there
         ## Same row order as mo_coeff_from_pyscf_base: (atom, n, l, component), n counts the shells of each l on an atom
         ## starting at l+1. Psi4 cartesian components are already ordered as madness (x, y, z / xx, xy, xz, yy, yz, zz, ...)
         keys, count = [], {}

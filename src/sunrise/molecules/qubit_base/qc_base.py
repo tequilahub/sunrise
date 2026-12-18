@@ -1471,8 +1471,9 @@ class QuantumChemistryBase:
 
         if inplace:
             s = self.integral_manager.overlap_integrals
-            if s.shape == meao_mol.integral_manager.overlap_integrals.shape and numpy.allclose(
-                s, meao_mol.integral_manager.overlap_integrals
+            if (
+                s.shape == meao_mol.integral_manager.overlap_integrals.shape
+                and numpy.allclose(s, meao_mol.integral_manager.overlap_integrals)
             ):
                 self.integral_manager.orbital_coefficients = (
                     meao_mol.integral_manager.orbital_coefficients.copy()

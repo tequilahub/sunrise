@@ -1,7 +1,10 @@
 """
-Solvers for FrayedEndsMixin.refine_orbitals: f(mol, **kwargs) -> (energy, rdm1, rdm2) or (energy, rdm1, rdm2, U, variables)
-The rdms are spin summed in dirac ordering, as mol.compute_rdms (and frayedends OrbitalRefinement) expect:
+Solvers for FrayedEndsMixin.refine_orbitals: ``f(mol, **kwargs) -> (energy, rdm1, rdm2) or (energy, rdm1, rdm2, U, variables)``
+
+The rdms are spin summed in dirac ordering, as mol.compute_rdms (and frayedends OrbitalRefinement) expect::
+
     rdm1[p, q] = <p^ q>,  rdm2[p, q, r, s] = <p^ q^ s r>
+
 Variational solvers also return their circuit(s) and optimal variables: refine_orbitals gives the variables back
 as initial_values in the next iteration (warm start, so the solver has to accept initial_values) and saves them in the checkpoint
 They run in the sunrise process, only the orbital refinement runs in the frayedends worker, so any method works here
@@ -52,10 +55,16 @@ def vqe(
 ):
     """
     VQE with any ansatz of mol.make_ansatz, minimize_kwargs go to sn.minimize
-    hcb: the circuit is in the hardcore boson encoding (hardcore boson hamiltonian), default: "HCB" in the ansatz name.
+
+    Parameters
+    ----------
+    hcb : bool, optional
+        the circuit is in the hardcore boson encoding (hardcore boson hamiltonian), default: "HCB" in the ansatz name.
         Give hcb=True for own HCB circuits U
-    U: custom circuit instead of the ansatz, a circuit or a function f(mol) -> circuit
-    H: custom hamiltonian, a function f(mol) -> hamiltonian (the integrals change with the orbitals, so no fixed one).
+    U : optional
+        custom circuit instead of the ansatz, a circuit or a function ``f(mol) -> circuit``
+    H : callable, optional
+        custom hamiltonian, a function ``f(mol) -> hamiltonian`` (the integrals change with the orbitals, so no fixed one).
         The refinement uses the rdms of the state with the integrals of the molecule
     """
     if U is None and ansatz is None:
@@ -163,16 +172,26 @@ def vqd(
     """
     State average over n_roots states (ground + n_roots - 1 excited) of the variational quantum deflation,
     for refine_orbitals: returns the mean energy, the averaged rdms, the circuits and the variables of all roots
-    Every root k gets its own circuit mol.make_ansatz(name=ansatz, label=k, **ansatz_kwargs[k]):
-        ansatz_kwargs: one dict for all roots or a list with a dict per root (a "name" in it replaces ansatz)
-    U: custom circuits instead, a list with a circuit or a function f(mol) -> circuit per root
-        (different variables per root, the variables of all roots are returned together)
-    H: custom hamiltonian, a function f(mol) -> hamiltonian, as in vqe
-    beta: penalty of the overlap with each lower root (one for all or a list per root), larger than the gap to the wanted state
-        (a warning if a root ends below a lower one: beta too small)
-    weights: weight of every root in the averaged energy and rdms (default equal)
+
+    Every root k gets its own circuit ``mol.make_ansatz(name=ansatz, label=k, **ansatz_kwargs[k])``.
     The excited roots need initial_values away from 0: the reference is a stationary point of the overlap penalty
-    minimize_kwargs go to sun.minimize of every root (initial_values may hold the variables of all roots).
+
+    Parameters
+    ----------
+    ansatz_kwargs : dict or list of dict, optional
+        one dict for all roots or a list with a dict per root (a "name" in it replaces ansatz)
+    U : list, optional
+        custom circuits instead, a list with a circuit or a function ``f(mol) -> circuit`` per root
+        (different variables per root, the variables of all roots are returned together)
+    H : callable, optional
+        custom hamiltonian, a function ``f(mol) -> hamiltonian``, as in vqe
+    beta : float or list of float, optional
+        penalty of the overlap with each lower root (one for all or a list per root), larger than the gap to the wanted state
+        (a warning if a root ends below a lower one: beta too small)
+    weights : list of float, optional
+        weight of every root in the averaged energy and rdms (default equal)
+    **minimize_kwargs
+        go to sun.minimize of every root (initial_values may hold the variables of all roots).
     """
     if U is not None and len(U) != n_roots:
         raise SunriseFrayedEndsException(

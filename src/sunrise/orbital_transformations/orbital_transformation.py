@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from warnings import warn
 
 import numpy
 
@@ -239,6 +240,7 @@ def transform(
     d_orig = modified.integral_manager.orbital_coefficients.copy()
     s = original.integral_manager.overlap_integrals.copy()
     n_basis = c_orig.shape[0]
+    n_mo = c_orig.shape[1]
     active = kwargs.pop("active", None)
     core = kwargs.pop("core", None)
     # unfreeze: total indices of frozen orbitals of original that join its active space
@@ -280,7 +282,7 @@ def transform(
     assert len(core) + len(active) == len(original.integral_manager.orbitals)
     core = list(core)
     active = list(active)
-    to_active = [i for i in range(n_basis) if i not in core]
+    to_active = [i for i in range(n_mo) if i not in core]
     to_active = {active[i]: to_active[i] for i in range(len(active))}
     reference_orbitals = core.copy()
     i = 0
@@ -298,7 +300,7 @@ def transform(
     jcoef = orthogonalize_active_space(c_combined, s, core, [*to_active.values()])
     occ = [i.idx_total for i in original.integral_manager.reference_orbitals]
     ref = [i for i in core if i in occ]
-    ref.extend([i for i in range(n_basis) if i not in core][: len(occ) - len(ref)])
+    ref.extend([i for i in range(n_mo) if i not in core][: len(occ) - len(ref)])
     if occupied:
         # core orbitals empty in Hartree-Fock take their electrons from the highest active ones
         ref = sorted(set(ref) | set(occupied))
@@ -310,7 +312,7 @@ def transform(
         one_body_integrals=original.integral_manager.one_body_integrals,
         two_body_integrals=original.integral_manager.two_body_integrals,
         constant_term=original.integral_manager.constant_term,
-        active_orbitals=[i for i in range(n_basis) if i not in core],
+        active_orbitals=[i for i in range(n_mo) if i not in core],
         frozen_orbitals=core,
         orbital_coefficients=jcoef,
         overlap_integrals=original.integral_manager.overlap_integrals,
@@ -322,16 +324,14 @@ def transform(
         return FermionicBase(
             parameters=parameters,
             integral_manager=integral_manager,
-            fermionic_backend=modified.fermionic_backend,
+            **modified._nature_settings(),
         ), to_active
     elif isinstance(modified, HybridBase):
         return HybridBase(
             parameters=parameters,
             integral_manager=integral_manager,
             transformation=modified.transformation,
-            select=modified.select,
-            two_qubit=modified.two_qubit,
-            condense=modified.condense,
+            **modified._nature_settings(),
         ), to_active
     return QuantumChemistryBase(
         parameters=parameters,

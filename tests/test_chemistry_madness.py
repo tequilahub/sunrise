@@ -528,19 +528,39 @@ def test_frayed_ansatz_natures_without_madness(nature, select):
     removed = mol.remove_orbitals([3])  # a PNO deleted, the pair structure stays
     assert removed.n_orbitals == 3 and removed.get_spa_edges() == [(0, 2), (1,)]
     assert removed.integral_manager.one_body_integrals.shape == (3, 3)
-    reference = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf", active_orbitals=[0, 1, 2])
+    reference = sun.Molecule(
+        geometry=geometry,
+        basis_set="sto-3g",
+        backend="pyscf",
+        active_orbitals=[0, 1, 2],
+    )
     assert numpy.isclose(removed.compute_energy("fci"), reference.compute_energy("fci"))
     # active space indices by default: after freezing orbital 0, active index 2 is the total index 3
     frozen = mol.remove_orbitals([0])
-    assert frozen.remove_orbitals([2]).n_orbitals == frozen.remove_orbitals([3], use_active=False).n_orbitals == 2
+    assert (
+        frozen.remove_orbitals([2]).n_orbitals
+        == frozen.remove_orbitals([3], use_active=False).n_orbitals
+        == 2
+    )
     # the frozen orbital 0 stays (core), the total index 3 is deleted
-    assert [o.idx_total for o in frozen.remove_orbitals([2]).integral_manager.active_orbitals] == [1, 2]
-    assert numpy.isclose(frozen.remove_orbitals([2]).compute_energy("fci"), mol.remove_orbitals([0, 3]).compute_energy("fci"))
+    assert [
+        o.idx_total
+        for o in frozen.remove_orbitals([2]).integral_manager.active_orbitals
+    ] == [1, 2]
+    assert numpy.isclose(
+        frozen.remove_orbitals([2]).compute_energy("fci"),
+        mol.remove_orbitals([0, 3]).compute_energy("fci"),
+    )
     if nature == "fermionic":
         return  # no encoding
     # the encoding is rebuilt for the new orbital count
-    reordered = sun.Molecule(**kwargs, orbitals=pairs, transformation="ReorderedJordanWigner").remove_orbitals([3])
-    assert reordered.transformation.n_orbitals == 3 and reordered.transformation.name == "ReorderedJordanWigner"
+    reordered = sun.Molecule(
+        **kwargs, orbitals=pairs, transformation="ReorderedJordanWigner"
+    ).remove_orbitals([3])
+    assert (
+        reordered.transformation.n_orbitals == 3
+        and reordered.transformation.name == "ReorderedJordanWigner"
+    )
     assert numpy.isclose(reordered.compute_energy("fci"), removed.compute_energy("fci"))
 
 
@@ -770,7 +790,9 @@ def test_frayed_refine_orbitals_vqd(tmp_path, monkeypatch):
     energy = vqd(refined, **solver_kwargs)[0]
     assert energy < vqd(projected, **solver_kwargs)[0]
     circuits = [projected.make_ansatz(name="UpCCGSD", label=k) for k in range(2)]
-    start = projected.project_orbitals()  # MRA functions = orbitals, so maxiter=0 returns it unchanged
+    start = (
+        projected.project_orbitals()
+    )  # MRA functions = orbitals, so maxiter=0 returns it unchanged
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         same = start.refine_orbitals(
@@ -999,10 +1021,97 @@ def test_frayed_plot_mo_density(): ...
 def test_frayed_get_solver_from_file(): ...
 
 
-def test_frayed_transform_orbitals_coefficients(): ...
+@pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
+@pytest.mark.skipif(not has_madness, reason="madness was not found")
+def test_frayed_transform_orbitals_coefficients(tmp_path, monkeypatch):
+    # transform_orbitals only changes the coefficients (same MRA functions), project_orbitals makes the MRA functions
+    # the orbitals. The frayed use_*_orbitals run the pyscf ones and take their coefficients over, so they match the
+    # pyscf molecule up to the MRA precision
+    import importlib.util
+
+    monkeypatch.chdir(tmp_path)
+    geometry = "Li 0.0 0.0 0.0\nH 0.0 0.0 1.6"
+    gaussian = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
+    ao = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="frayedends")
+    reference = gaussian.compute_energy("fci")
+
+    hf = ao.transform_orbitals(source=gaussian)
+    assert hf.mra_orbitals == ao.mra_orbitals
+    assert numpy.isclose(hf.compute_energy("fci"), reference, atol=1.0e-4)
+    # a rotation of the active orbitals: other integrals, same FCI
+    U = numpy.linalg.qr(numpy.random.default_rng(1).normal(size=(hf.n_orbitals,) * 2))[
+        0
+    ]
+    rotated = hf.transform_orbitals(orbital_coefficients=U)
+    assert not numpy.allclose(
+        rotated.get_integrals()[1], hf.get_integrals()[1], atol=1.0e-3
+    )
+    assert numpy.isclose(rotated.compute_energy("fci"), reference, atol=1.0e-4)
+    projected = rotated.project_orbitals()
+    assert (
+        projected._mra_orbitals_are_orbitals()
+        and not rotated._mra_orbitals_are_orbitals()
+    )
+    assert numpy.isclose(projected.compute_energy("fci"), reference, atol=1.0e-4)
+
+    methods = [
+        "use_native_orbitals",
+        "use_HAO_orbitals",
+        "use_HAO_orbitals_and_edges",
+        "use_CLPO_orbitals_and_edges",
+    ]
+    if importlib.util.find_spec("MEAO") is not None:
+        methods.append("use_MEAO_orbitals")
+    for method in methods:
+        frayed, ref = getattr(hf, method)(), getattr(gaussian, method)()
+        if isinstance(ref, tuple):
+            (frayed, frayed_edges), (ref, ref_edges) = frayed, ref
+            assert frayed_edges == ref_edges, method
+        assert frayed.mra_orbitals == ao.mra_orbitals, method
+        for a, b in zip(
+            frayed.get_integrals(ordering="chem"), ref.get_integrals(ordering="chem")
+        ):
+            assert numpy.allclose(
+                getattr(a, "elems", a), getattr(b, "elems", b), atol=1.0e-4
+            ), method
+    # inplace: same molecule and MRA functions, the orbitals of use_*_orbitals (JANPA may rotate the degenerate Li
+    # px, py differently in each call: compare the sorted orbital energies <i|h|i>)
+    hao = hf.use_HAO_orbitals()
+    assert (
+        hf.use_HAO_orbitals(inplace=True) is hf and hf.mra_orbitals == ao.mra_orbitals
+    )
+    assert hf.integral_manager._orbital_type == hao.integral_manager._orbital_type
+    assert numpy.allclose(
+        *(numpy.sort(numpy.diag(m.get_integrals()[1])) for m in (hf, hao)), atol=1.0e-6
+    )
 
 
-def test_frayed_natures_projected_orbitals(): ...
+@pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
+@pytest.mark.skipif(not has_madness, reason="madness was not found")
+@pytest.mark.parametrize(
+    "nature,select", [("qubit", None), ("fermionic", None), ("hybrid", "FFFFFF")]
+)
+def test_frayed_natures_projected_orbitals(nature, select, tmp_path, monkeypatch):
+    # MADNESS-projected HF orbitals in every nature (hybrid: all fermionic) give the pyscf FCI, and the frayed
+    # operations (project_orbitals, remove_orbitals) keep the nature
+    monkeypatch.chdir(tmp_path)
+    geometry = "Li 0.0 0.0 0.0\nH 0.0 0.0 1.6"
+    gaussian = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
+    mol = sun.Molecule(
+        geometry=geometry,
+        basis_set="sto-3g",
+        backend="frayedends",
+        nature=nature,
+        **({} if select is None else {"select": select}),
+    ).transform_orbitals(source=gaussian)
+    projected = mol.project_orbitals()
+    assert type(projected) is type(mol) and projected._mra_orbitals_are_orbitals()
+    for m in (mol, projected):
+        assert numpy.isclose(
+            m.compute_energy("fci"), gaussian.compute_energy("fci"), atol=1.0e-4
+        )
+    removed = projected.remove_orbitals([projected.n_orbitals - 1])
+    assert type(removed) is type(mol) and removed.n_orbitals == projected.n_orbitals - 1
 
 
 # test_frayed_natures_projected_orbitals partly overlaps test_frayed_ansatz_natures_without_madness, which already covers molecules without PNO pairs, built from integrals. The new one would only add real MADNESS-projected orbitals.
@@ -1015,7 +1124,9 @@ def test_frayed_add_orbitals(tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.74"
     mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="frayedends")
-    extra = sun.Molecule(geometry=geometry, basis_set="6-31g", backend="frayedends").mra_orbitals
+    extra = sun.Molecule(
+        geometry=geometry, basis_set="6-31g", backend="frayedends"
+    ).mra_orbitals
     new = mol.add_orbitals(extra)
     together = mol.add_orbitals(extra, project_out=False)
     assert new.n_orbitals == together.n_orbitals == 6
@@ -1030,7 +1141,9 @@ def test_frayed_add_orbitals(tmp_path, monkeypatch):
     assert new.compute_energy("fci") < mol.compute_energy("fci") - 1.0e-3
 
 
-@pytest.mark.skipif(not has_frayedends or not has_pyscf, reason="frayedends or pyscf not installed")
+@pytest.mark.skipif(
+    not has_frayedends or not has_pyscf, reason="frayedends or pyscf not installed"
+)
 def test_frayed_ghost_atoms(tmp_path, monkeypatch):
     # AOs on the ghost atom, no nuclear charge: as pyscf with the ghost atom, lower than without
     monkeypatch.chdir(tmp_path)
@@ -1038,17 +1151,33 @@ def test_frayed_ghost_atoms(tmp_path, monkeypatch):
     mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="frayedends")
     reference = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
     assert mol.n_orbitals == 3 and mol.n_electrons == 2
-    assert numpy.isclose(mol.integral_manager.constant_term, reference.integral_manager.constant_term)
-    assert numpy.isclose(mol.compute_energy("fci"), reference.compute_energy("fci"), atol=1.0e-5)
-    assert numpy.isclose(mol.project_orbitals().compute_energy("fci"), reference.compute_energy("fci"), atol=1.0e-5)
+    assert numpy.isclose(
+        mol.integral_manager.constant_term, reference.integral_manager.constant_term
+    )
+    assert numpy.isclose(
+        mol.compute_energy("fci"), reference.compute_energy("fci"), atol=1.0e-5
+    )
+    assert numpy.isclose(
+        mol.project_orbitals().compute_energy("fci"),
+        reference.compute_energy("fci"),
+        atol=1.0e-5,
+    )
     # charged: H3+ (odd number of electrons of the neutral atoms, madness fails without the charge)
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.75\nH 0.0 0.0 1.5"
-    mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="frayedends", charge=1)
-    reference = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf", charge=1)
-    assert numpy.isclose(mol.compute_energy("fci"), reference.compute_energy("fci"), atol=1.0e-5)
+    mol = sun.Molecule(
+        geometry=geometry, basis_set="sto-3g", backend="frayedends", charge=1
+    )
+    reference = sun.Molecule(
+        geometry=geometry, basis_set="sto-3g", backend="pyscf", charge=1
+    )
+    assert numpy.isclose(
+        mol.compute_energy("fci"), reference.compute_energy("fci"), atol=1.0e-5
+    )
 
 
-@pytest.mark.skipif(not has_frayedends or not has_pyscf, reason="frayedends or pyscf not installed")
+@pytest.mark.skipif(
+    not has_frayedends or not has_pyscf, reason="frayedends or pyscf not installed"
+)
 def test_frayed_run_spa(tmp_path, monkeypatch):
     # orbital optimization over pyscf: the result is again a frayedends molecule with its MRA functions
     from sunrise.molecules.qubit_base.frayed_solvers import spa_solve_graph
@@ -1058,9 +1187,17 @@ def test_frayed_run_spa(tmp_path, monkeypatch):
     edges = [(0, 1), (2, 3)]
     mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="frayedends")
     result = sun.SPAFP.run_spa(mol, edges=edges, silent=True)
-    assert type(result.molecule) is type(mol) and result.molecule.mra_orbitals is not None
-    assert numpy.isclose(spa_solve_graph(mol=result.molecule, graph=edges)[1], result.energy, atol=1.0e-6)
-    reference = sun.SPAFP.run_spa(sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf"), edges=edges, silent=True)
+    assert (
+        type(result.molecule) is type(mol) and result.molecule.mra_orbitals is not None
+    )
+    assert numpy.isclose(
+        spa_solve_graph(mol=result.molecule, graph=edges)[1], result.energy, atol=1.0e-6
+    )
+    reference = sun.SPAFP.run_spa(
+        sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf"),
+        edges=edges,
+        silent=True,
+    )
     assert numpy.isclose(result.energy, reference.energy, atol=1.0e-5)
 
 
@@ -1069,24 +1206,47 @@ def test_frayed_run_spa(tmp_path, monkeypatch):
 def test_frayed_refine_chkfile_hcb(tmp_path, monkeypatch):
     # the arguments of sun.optimize_orbitals: checkpoint and restart, hardcore boson formulation
     monkeypatch.chdir(tmp_path)
-    mol = sun.Molecule(geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.75", basis_set="6-31g", backend="frayedends").project_orbitals()
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.75",
+        basis_set="6-31g",
+        backend="frayedends",
+    ).project_orbitals()
     edges = [(0, 1)]
     U = mol.make_ansatz(name="HCB-SPA", edges=edges)
     open("spa_circuit.dill", "wb").close()  # an earlier run with a circuit
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")  # not converged in 2 iterations
         refined = mol.refine_orbitals(
-            solver="spa", solver_kwargs={"edges": edges}, maxiter=2, silent=True, save_chkfile="spa"
+            solver="spa",
+            solver_kwargs={"edges": edges},
+            maxiter=2,
+            silent=True,
+            save_chkfile="spa",
         )
         # hardcore boson formulation of the refinement, the same for a seniority zero state
-        hcb = mol.refine_orbitals(solver="spa", solver_kwargs={"edges": edges}, maxiter=2, silent=True, use_hcb=True)
-        restarted = mol.refine_orbitals(solver="spa", solver_kwargs={"edges": edges}, maxiter=1, silent=True, read_chkfile="spa.h5")
+        hcb = mol.refine_orbitals(
+            solver="spa",
+            solver_kwargs={"edges": edges},
+            maxiter=2,
+            silent=True,
+            use_hcb=True,
+        )
+        restarted = mol.refine_orbitals(
+            solver="spa",
+            solver_kwargs={"edges": edges},
+            maxiter=1,
+            silent=True,
+            read_chkfile="spa.h5",
+        )
     assert not os.path.exists("spa_circuit.dill")
     energy = refined.compute_energy("fci")
     assert numpy.isclose(hcb.compute_energy("fci"), energy, atol=1.0e-6)
     assert energy < mol.compute_energy("fci")
     # the restart refines the molecule of the checkpoint (the last one), not mol
-    assert restarted.compute_energy("fci") <= sun.load_molecule("spa.h5").compute_energy("fci") + 1.0e-6
+    assert (
+        restarted.compute_energy("fci")
+        <= sun.load_molecule("spa.h5").compute_energy("fci") + 1.0e-6
+    )
     with pytest.raises(SunriseFrayedEndsException, match="only for vqe and vqd"):
         mol.refine_orbitals(solver="fci", circuit=U)
 
@@ -1098,12 +1258,20 @@ def test_frayed_hcb_rdms():
     from sunrise.valence_bond.fastspa import spa_rdms, spa_rdms_bosonic
 
     edges = [(0, 2, 4), (1, 3)]
-    variables = {((0, 2), "D", None): 0.3, ((2, 4), "D", None): -0.7, ((1, 3), "D", None): 1.1}
-    for a, b in zip(hcb_rdms(*spa_rdms(edges, variables, 5)), spa_rdms_bosonic(edges, variables, 5)):
+    variables = {
+        ((0, 2), "D", None): 0.3,
+        ((2, 4), "D", None): -0.7,
+        ((1, 3), "D", None): 1.1,
+    }
+    for a, b in zip(
+        hcb_rdms(*spa_rdms(edges, variables, 5)), spa_rdms_bosonic(edges, variables, 5)
+    ):
         assert numpy.allclose(a, b)
 
 
-@pytest.mark.skipif(not has_frayedends or not has_pyscf, reason="frayedends or pyscf not installed")
+@pytest.mark.skipif(
+    not has_frayedends or not has_pyscf, reason="frayedends or pyscf not installed"
+)
 def test_frayed_solvers_without_madness(monkeypatch):
     # solvers, ansatz helpers and the worker call without running madness
     from unittest import mock
@@ -1114,21 +1282,37 @@ def test_frayed_solvers_without_madness(monkeypatch):
     from sunrise.molecules.qubit_base.frayed_solvers import fci_solver, spa, vqe
 
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"
-    c, h, g = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf").get_integrals()
-    kwargs = dict(geometry=geometry, basis_set="sto-3g", backend="frayedends", one_body_integrals=h, two_body_integrals=g, nuclear_repulsion=c)
+    c, h, g = sun.Molecule(
+        geometry=geometry, basis_set="sto-3g", backend="pyscf"
+    ).get_integrals()
+    kwargs = {
+        "geometry": geometry,
+        "basis_set": "sto-3g",
+        "backend": "frayedends",
+        "one_body_integrals": h,
+        "two_body_integrals": g,
+        "nuclear_repulsion": c,
+    }
     plain = sun.Molecule(**kwargs)
-    pairs = [OrbitalData(idx_total=i, pair=(i % 2, i % 2), occ=2.0 if i < 2 else 0.1) for i in range(4)]
+    pairs = [
+        OrbitalData(idx_total=i, pair=(i % 2, i % 2), occ=2.0 if i < 2 else 0.1)
+        for i in range(4)
+    ]
     mol = sun.Molecule(**kwargs, orbitals=pairs)
 
     # HCB circuits: hardcore boson hamiltonian, same state as the fermionic pair doubles
     e_hcb, rdm1_hcb, _, _, _ = vqe(plain, ansatz="HCB-UpCCD")
     e_fer, rdm1_fer, _, _, _ = vqe(plain, ansatz="UpCCD")
-    assert numpy.isclose(e_hcb, e_fer, atol=1.0e-6) and numpy.allclose(rdm1_hcb, rdm1_fer, atol=1.0e-4)
+    assert numpy.isclose(e_hcb, e_fer, atol=1.0e-6) and numpy.allclose(
+        rdm1_hcb, rdm1_fer, atol=1.0e-4
+    )
     # the singlet FCI
     assert numpy.isclose(fci_solver(plain)[0], plain.compute_energy("fci"))
     # silent is passed on (no "multiple values for silent"), circuit path of spa with a chain
     fermionic = sun.Molecule(**kwargs, nature="fermionic")
-    assert spa(fermionic, edges=[(0, 2, 3), (1,)], silent=True)[0] < fermionic.compute_energy("hf")
+    assert spa(fermionic, edges=[(0, 2, 3), (1,)], silent=True)[
+        0
+    ] < fermionic.compute_energy("hf")
     # PNO ansatz only with pairs, the qubit map pair by pair
     with pytest.raises(SunriseFrayedEndsException, match="needs PNOs"):
         plain.make_pno_upccgsd_ansatz()
@@ -1143,28 +1327,52 @@ def test_frayed_solvers_without_madness(monkeypatch):
         requests.append(request)
         raise RuntimeError("stop")
 
-    with mock.patch.object(interface, "run_frayed", stop), pytest.raises(RuntimeError, match="stop"):
+    with (
+        mock.patch.object(interface, "run_frayed", stop),
+        pytest.raises(RuntimeError, match="stop"),
+    ):
         fake.state_average_refinement(2, solver="FCI")
     assert requests[0]["solver"] == "fci" and requests[0]["n_roots"] == 2
     # restrict_to_active_space reaches the worker refinement, use_hcb is only for circuit solvers
-    with mock.patch.object(interface, "run_frayed", stop), pytest.raises(RuntimeError, match="stop"):
+    with (
+        mock.patch.object(interface, "run_frayed", stop),
+        pytest.raises(RuntimeError, match="stop"),
+    ):
         fake.state_average_refinement(2, restrict_to_active_space=False)
-    assert requests[1]["solver"] == "fci" and requests[1]["refinement"]["refine_core"] is True
+    assert (
+        requests[1]["solver"] == "fci"
+        and requests[1]["refinement"]["refine_core"] is True
+    )
     with pytest.raises(SunriseFrayedEndsException, match="only for circuit solvers"):
         fake.state_average_refinement(2, use_hcb=True)
     # circuits: state average VQD through refine_orbitals with the same arguments
     calls = []
     circuits = [mol.make_ansatz(name="UpCCD", label=k) for k in range(2)]
-    with mock.patch.object(type(fake), "refine_orbitals", lambda self, **kw: calls.append(kw) or self):
-        fake.state_average_refinement(2, circuit=circuits, use_hcb=True, save_chkfile="x")
-    assert calls[0]["use_hcb"] and calls[0]["save_chkfile"] == "x" and calls[0]["refinement_kwargs"]["refine_core"] is False
+    with mock.patch.object(
+        type(fake), "refine_orbitals", lambda self, **kw: calls.append(kw) or self
+    ):
+        fake.state_average_refinement(
+            2, circuit=circuits, use_hcb=True, save_chkfile="x"
+        )
+    assert (
+        calls[0]["use_hcb"]
+        and calls[0]["save_chkfile"] == "x"
+        and calls[0]["refinement_kwargs"]["refine_core"] is False
+    )
     with pytest.raises(SunriseFrayedEndsException, match="one circuit per root"):
         fake.state_average_refinement(3, circuit=circuits)
 
     # an interrupted worker leaves no temporary directory
     made = []
     real_mkdtemp = worker.tempfile.mkdtemp
-    monkeypatch.setattr(worker.tempfile, "mkdtemp", lambda **kw: made.append(real_mkdtemp(**kw)) or made[-1])
-    with mock.patch.object(worker.subprocess, "run", side_effect=KeyboardInterrupt), pytest.raises(KeyboardInterrupt):
+    monkeypatch.setattr(
+        worker.tempfile,
+        "mkdtemp",
+        lambda **kw: made.append(real_mkdtemp(**kw)) or made[-1],
+    )
+    with (
+        mock.patch.object(worker.subprocess, "run", side_effect=KeyboardInterrupt),
+        pytest.raises(KeyboardInterrupt),
+    ):
         worker.run_frayed({"task": "project"})
     assert made and not os.path.exists(made[0])

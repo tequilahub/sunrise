@@ -28,7 +28,12 @@ def run_frayed(request: dict) -> dict:
 
     try:
         proc = subprocess.run(
-            [sys.executable, "-m", "sunrise.molecules.qubit_base._frayed_worker", workdir],
+            [
+                sys.executable,
+                "-m",
+                "sunrise.molecules.qubit_base._frayed_worker",
+                workdir,
+            ],
             cwd=workdir,  # MADNESS writes its files into the cwd
             capture_output=True,
             text=True,
