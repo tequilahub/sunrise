@@ -6,9 +6,7 @@ from warnings import warn
 
 import numpy as np
 from tequila import (
-    BitNumbering,
     Objective,
-    QubitWaveFunction,
     TequilaWarning,
     Variable,
     simulate,
@@ -21,7 +19,7 @@ from sunrise.molecules.qubit_base import Molecule
 
 def tcc_circuit_simulator(
     U: FCircuit, variables: Variables, n_orb: int | None = None, **backend_kwargs
-) -> QubitWaveFunction:
+) -> FermionicWaveFunction:
     """Simulate an FCircuit with the TCC backend and return the final wavefunction.
 
     Parameters
@@ -39,8 +37,8 @@ def tcc_circuit_simulator(
 
     Returns
     -------
-    FermionicWaveFunction or QubitWaveFunction
-        Final state as a FermionicWaveFunction, an empty QubitWaveFunction without initial state.
+    FermionicWaveFunction
+        Final state, the CI vector of the sector. Empty without initial state.
     """
     from sunrise.expval.minimize import compile
 
@@ -50,7 +48,7 @@ def tcc_circuit_simulator(
         n_orb = int(np.ceil((U.max_qubit() + 1) / 2))
     if U.n_electrons is None:
         warn("FCircuit with no initial_state provided.", TequilaWarning)
-        return QubitWaveFunction(n_qubits=2 * n_orb, numbering=BitNumbering.LSB)
+        return FermionicWaveFunction(n_orb=n_orb, nelec=(0, 0))
     U = U.to_upthendown(norb=n_orb)
     BK = Braket(
         ket=U,

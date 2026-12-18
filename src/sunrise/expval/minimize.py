@@ -287,8 +287,8 @@ def simulate(
     -------
     float or QubitWaveFunction
         Result of the simulation. A list of objectives returns a list of results. The
-        wavefunction of an FCircuit is a ``FermionicWaveFunction`` with ``"ffsim"``,
-        ``"fqe"`` and ``"tcc"``.
+        wavefunction of an FCircuit is a ``FermionicWaveFunction`` with every fermionic
+        backend, and a ``QubitWaveFunction`` with a tequila backend.
 
     Raises
     ------

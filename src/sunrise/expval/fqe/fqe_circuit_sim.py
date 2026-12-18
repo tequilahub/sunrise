@@ -7,7 +7,6 @@ from warnings import warn
 import numpy as np
 from tequila import (
     Objective,
-    QubitWaveFunction,
     TequilaWarning,
     Variable,
     simulate,
@@ -25,7 +24,7 @@ except ImportError:
 
 def fqe_circuit_simulatorU(
     U: FCircuit, variables: Variables, n_orb: int | None = None, **backend_kwargs
-) -> QubitWaveFunction:
+) -> FermionicWaveFunction:
     """Simulate an FCircuit with FQE and return the final wavefunction.
 
     Parameters
@@ -42,8 +41,8 @@ def fqe_circuit_simulatorU(
 
     Returns
     -------
-    FermionicWaveFunction or QubitWaveFunction
-        Final state as a FermionicWaveFunction, an empty QubitWaveFunction without initial state.
+    FermionicWaveFunction
+        Final state, the CI vector of the sector. Empty without initial state.
     """
     from .. import Braket
     from ..minimize import compile
@@ -52,7 +51,7 @@ def fqe_circuit_simulatorU(
         n_orb = int(np.ceil((U.max_qubit() + 1) / 2))
     if U.n_electrons is None:
         warn("FCircuit with no initial_state provided.", TequilaWarning)
-        return QubitWaveFunction(n_qubits=2 * n_orb)
+        return FermionicWaveFunction(n_orb=n_orb, nelec=(0, 0))
 
     U = U.to_upthendown(norb=n_orb)
 

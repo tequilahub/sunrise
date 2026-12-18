@@ -1,6 +1,7 @@
 import importlib.util
 import random
 import sys
+import warnings
 from unittest import mock
 
 import numpy as np
@@ -632,13 +633,17 @@ def test_fermionic_wavefunction(backend):
     # the CI vector stands for the same state as the up-then-down QubitWaveFunction
     qwfn = tq.QubitWaveFunction.from_string("0.6|11001100> - 0.8|10101010>")
     fwfn = sun.FermionicWaveFunction(qwfn)  # n_orb and nelec are inferred
-    assert (fwfn.n_orb, fwfn.nelec) == (4, (2, 2))
+    dwfn = sun.FermionicWaveFunction(qwfn, dense=True)  # the CI vector of the sector
+    assert (fwfn.n_orb, fwfn.nelec) == (4, (2, 2)) and not fwfn.dense and dwfn.dense
+    assert len(dwfn._state) == 36 and fwfn.isclose(dwfn) and dwfn.isclose(fwfn)
     assert sun.FermionicWaveFunction.from_string(str(qwfn)).isclose(qwfn)
     assert fwfn.isclose(qwfn) and qwfn.isclose(fwfn)
     assert fwfn.to_qubit_wavefunction().isclose(qwfn)
     assert isclose(fwfn.inner(2.0 * fwfn), 2.0)
     with pytest.raises(tq.TequilaException):
-        fwfn[0b1] = 1.0  # one electron, outside the (2, 2) sector
+        fwfn[0b1] = 1.0  # one electron
+    with pytest.raises(tq.TequilaException):
+        dwfn[0b1] = 1.0
 
     mol = sun.Molecule(
         geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7",
@@ -647,7 +652,7 @@ def test_fermionic_wavefunction(backend):
     )
     U = mol.make_ansatz("UpCCGSD")
     variables = {v: 0.1 * i for i, v in enumerate(U.extract_variables())}
-    for initial_state in [qwfn, fwfn]:
+    for initial_state in [qwfn, fwfn, dwfn]:
         U.initial_state = initial_state
         wfn = sun.simulate(U, variables, backend=backend, n_orb=4)
         E = sun.simulate(
@@ -657,6 +662,38 @@ def test_fermionic_wavefunction(backend):
             expected_wfn, expected_E = wfn, E
     assert isclose(expected_wfn.inner(wfn), 1)
     assert isclose(np.real(E), np.real(expected_E))
+    if backend != "tequila":
+        assert isinstance(wfn, sun.FermionicWaveFunction)
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tequila"]
+)
+def test_fermionic_backends_return_fermionic_wavefunctions(backend):
+    # sampled counts and the empty state are fermionic wavefunctions too
+    U = sun.FCircuit(initial_state="1.0|11001100>") + sun.gates.UC(0, 2, "a")
+    counts = sun.simulate(U, {"a": 0.7}, backend=backend, n_orb=4, samples=200)
+    assert isinstance(counts, sun.FermionicWaveFunction)
+    assert isclose(sum(v for _, v in counts.raw_items()), 200)
+    with warnings.catch_warnings():
+        warnings.simplefilter(
+            "ignore"
+        )  # fqe and tcc warn about the missing initial state
+        empty = sun.simulate(sun.FCircuit(), {}, backend=backend, n_orb=4)
+    assert isinstance(empty, sun.FermionicWaveFunction) and empty.length() == 0
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+def test_spex_wavefunction_leaves_the_sector():
+    # spex is sparse and fixes only the electron number: a spin flip gives a state of another (n_alpha, n_beta)
+    U = sun.FCircuit(initial_state="1.0|1010>")
+    U += sun.gates.FermionicExcitation(indices=[(0, 3)], variables="a")
+    wfn = sun.simulate(U, {"a": 0.4}, backend="spex", n_orb=2)
+    assert isinstance(wfn, sun.FermionicWaveFunction) and not wfn.dense
+    assert isclose(abs(wfn[0b0101]), np.cos(0.2)) and isclose(
+        abs(wfn[0b1100]), np.sin(0.2)
+    )
+    assert isclose(wfn.norm(), 1)
 
 
 @pytest.mark.parametrize("angle", [-0.5, 7.0])

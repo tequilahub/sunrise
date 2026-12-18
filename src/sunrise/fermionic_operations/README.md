@@ -32,7 +32,7 @@ U += gates.PairFSwap(0, 3)  # swap orbitals 0 and 3, both spins
 
 **Fermionic wavefunctions**
 
-`FermionicWaveFunction` is a `QubitWaveFunction` that keeps only the amplitudes of one particle-number and spin sector, as a CI vector in the layout of PySCF and ffsim. Write it as a sum of determinants (spin orbitals up then down, qubit 0 first); the number of orbitals and electrons follow from it.
+`FermionicWaveFunction` is a `QubitWaveFunction` for a fixed number of electrons that never stores the $2^N$ qubit states. Write it as a sum of determinants (spin orbitals up then down, qubit 0 first); the number of orbitals and electrons follow from it.
 
 ```python
 wfn = sun.FermionicWaveFunction.from_string("0.6|11001100> - 0.8|10101010>")
@@ -40,9 +40,11 @@ wfn.n_orb, wfn.nelec  # (4, (2, 2))
 U = sun.FCircuit(initial_state=wfn) + gates.UC(0, 2, "x")
 ```
 
-It can also be built from a `QubitWaveFunction`, `FermionicWaveFunction(q)`, or from a CI vector, `FermionicWaveFunction(civec, n_orb=2, nelec=(1, 1))` (alpha-string address times the number of beta strings plus beta-string address, strings in increasing order).
-`ffsim`, `fqe` and `tcc` return their final state as one, and `compute_fci(get_wfn=True)` does too for up-then-down molecules; the CI vector is read without going through the $2^N$ qubit states.
-Setting an amplitude outside the sector raises, `to_qubit_wavefunction()` converts it to a plain sparse `QubitWaveFunction`.
+It is **sparse** by default, a dictionary of the determinants with an amplitude, which is what the `spex` backend takes and returns; only the electron number is fixed, so spin-flip gates are fine.
+The backends that work on dense vectors, `ffsim`, `fqe` and `tcc`, return the **CI vector** of one $(n_\alpha, n_\beta)$ sector (`wfn.dense` is True), and `compute_fci(get_wfn=True)` does too for up-then-down molecules.
+A CI vector is built with `FermionicWaveFunction(q, dense=True)` or from an array, `FermionicWaveFunction(civec, n_orb=2, nelec=(1, 1))` (alpha-string address times the number of beta strings plus beta-string address, strings in increasing order).
+Both can be used wherever a `QubitWaveFunction` is, and as the initial state of any backend. A CI vector can not leave its sector: setting an amplitude outside it raises.
+`to_qubit_wavefunction()` converts either to a plain sparse `QubitWaveFunction`.
 
 **Custom generators**
 

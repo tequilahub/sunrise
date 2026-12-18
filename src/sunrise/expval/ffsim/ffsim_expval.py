@@ -385,7 +385,7 @@ class FFS_EXPVAL:
 
     def __qwvf_to_civect(self, wvf: QubitWaveFunction) -> ndarray:
         return FermionicWaveFunction(
-            wvf, self.molecule.norb, self.molecule.nelec
+            wvf, self.molecule.norb, self.molecule.nelec, dense=True
         )._state
 
     def build_operator(
@@ -599,7 +599,7 @@ def ffsim_circuit_simulator(
     n_orb: int | None = None,
     samples: int | None = None,
     **backend_kwargs,
-) -> QubitWaveFunction:
+) -> FermionicWaveFunction:
     r"""Simulate an FCircuit with ffsim and return the final wavefunction.
 
     Parameters
@@ -618,8 +618,9 @@ def ffsim_circuit_simulator(
 
     Returns
     -------
-    FermionicWaveFunction or QubitWaveFunction
-        Final state as a FermionicWaveFunction, or the measured counts with ``samples``.
+    FermionicWaveFunction
+        Final state, the CI vector of the sector, or the (sparse) counts of the measured
+        determinants with ``samples``.
 
     Raises
     ------
@@ -633,14 +634,14 @@ def ffsim_circuit_simulator(
     # Capture the initial state before to_upthendown, which mutates its n_qubits.
     initial_state = U.initial_state
     if initial_state is None:
-        return QubitWaveFunction(n_qubits=n_qubits)
+        return FermionicWaveFunction(n_orb=n_orb, nelec=(0, 0))
     # the CI sector (n_alpha, n_beta) is read off the initial state
     if isinstance(initial_state, FermionicWaveFunction):
         nelec = initial_state.nelec
     else:
         key = next(iter(_qwvf_to_civect(initial_state, n_qubits)))
         nelec = ((key & ((1 << n_orb) - 1)).bit_count(), (key >> n_orb).bit_count())
-    state = FermionicWaveFunction(initial_state, n_orb, nelec)._state
+    state = FermionicWaveFunction(initial_state, n_orb, nelec, dense=True)._state
 
     U = U.to_upthendown(n_orb)
 
@@ -661,5 +662,7 @@ def ffsim_circuit_simulator(
             shots=samples,
             bitstring_type=ffsim.BitstringType.INT,
         )
-        return _civect_to_qwvf(dict(zip(*unique(shots, return_counts=True))), n_qubits)
+        return FermionicWaveFunction(
+            dict(zip(*unique(shots, return_counts=True))), n_orb, nelec
+        )
     return FermionicWaveFunction(state, n_orb, nelec)

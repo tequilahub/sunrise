@@ -44,7 +44,7 @@ result = sun.minimize(
 )  # or "spex", "tcc", "ffsim", "qulacs"
 wfn = sun.simulate(
     U, variables=result.variables, backend="spex"
-)  # final wavefunction (a FermionicWaveFunction CI vector with ffsim, fqe and tcc)
+)  # final wavefunction: a FermionicWaveFunction (sparse with spex, a CI vector with ffsim, fqe and tcc)
 
 S = sun.Braket(ket=U, bra=HF, operator="I", mol=mol)  # overlap <HF|U>
 op = FermionOperator(

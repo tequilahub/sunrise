@@ -441,7 +441,7 @@ class FCircuit:
         if self.initial_state is other.initial_state:
             return True
         # shortcut: dense (array) states are not compared, that costs O(2^n); compare them if that bug shows up
-        if self.initial_state.dense or other.initial_state.dense:
+        if self.initial_state._dense or other.initial_state._dense:
             return True
         if self.initial_state.n_qubits != other.initial_state.n_qubits:
             return False
