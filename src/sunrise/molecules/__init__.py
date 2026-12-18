@@ -79,8 +79,9 @@ def Molecule(
         Name of the molecule. Default is deduced from the geometry (and vice versa the geometry is read from ``name.xyz``).
     hamiltonian : openfermion.FermionOperator, optional
         Fermionic Hamiltonian in creation and annihilation operators of spin orbitals in OpenFermion's
-        interleaved ordering (``2 * i`` is orbital ``i`` with spin up, ``2 * i + 1`` with spin down), e.g. from
-        ``openfermion.get_fermion_operator(molecule.get_molecular_hamiltonian())``. It is converted to the spatial integrals and constant of the base
+        interleaved ordering (``2 * i`` is orbital ``i`` with spin up, ``2 * i + 1`` with spin down), e.g. a
+        sum of products of ``make_creation_op`` and ``make_annihilation_op`` of a fermionic molecule.
+        It is converted to the spatial integrals and constant of the base
         backend, used instead of ``one_body_integrals``, ``two_body_integrals`` and ``nuclear_repulsion``.
         Requires ``n_electrons`` without geometry.
     *args, **kwargs
@@ -127,7 +128,8 @@ def Molecule(
     >>> mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", backend="pyscf")
     >>> fmol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", nature="fermionic")
     >>> hubbard = sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4, ordering="chem")
-    >>> H = openfermion.get_fermion_operator(mol.make_molecular_hamiltonian())
+    >>> a, ad = fmol.make_annihilation_op, fmol.make_creation_op
+    >>> H = ad(0, h[0, 0]) * a(0) + ad(1, h[0, 0]) * a(1) + ad(0, g[0, 0, 0, 0]) * ad(1) * a(1) * a(0)
     >>> hmol = sun.Molecule(hamiltonian=H, n_electrons=2, nature="fermionic")
     """
     if hamiltonian is not None:

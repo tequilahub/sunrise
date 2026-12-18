@@ -1,4 +1,5 @@
 import glob
+import itertools
 import os
 import sys
 
@@ -294,12 +295,24 @@ def test_molecule_without_geometry(nature):
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
 def test_molecule_from_fermion_operator(nature):
-    # the Hamiltonian of a molecule as operator gives the same molecule as its geometry
+    # the Hamiltonian of a molecule, written with creation and annihilation operators,
+    # gives the same molecule as its geometry
     geometry = "H 0 0 0\nH 0 0 1.5\nH 0 0 3.0\nH 0 0 4.5"
     ref = sun.Molecule(geometry=geometry, basis_set="sto-3g", nature=nature)
-    H = openfermion.get_fermion_operator(
-        sun.Molecule(geometry=geometry, basis_set="sto-3g").make_molecular_hamiltonian()
-    )
+    fmol = sun.Molecule(geometry=geometry, basis_set="sto-3g", nature="fermionic")
+    c, h, g = fmol.get_integrals(ordering="openfermion")
+    a, ad = fmol.make_annihilation_op, fmol.make_creation_op
+    n = fmol.n_orbitals
+    H = c
+    for p, q, s in itertools.product(range(n), range(n), range(2)):
+        H += ad(2 * p + s, h[p, q]) * a(2 * q + s)
+    for p, q, r, t, s, u in itertools.product(*[range(n)] * 4, range(2), range(2)):
+        H += (
+            ad(2 * p + s, 0.5 * g.elems[p, q, r, t])
+            * ad(2 * q + u)
+            * a(2 * r + u)
+            * a(2 * t + s)
+        )
     mol = sun.Molecule(hamiltonian=H, n_electrons=4, nature=nature)
     assert numpy.isclose(mol.compute_energy("fci"), ref.compute_energy("fci"))
     energies = []
