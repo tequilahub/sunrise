@@ -1235,6 +1235,38 @@ def test_fci_guess_wfn(chemistry_backend):
     assert numpy.isclose(fci_energy, energy)
 
 
+def test_fci_without_8fold_symmetry():
+    # Richardson pairing model: a toy Hamiltonian for electron pairs, not a molecule.
+    # Orbital energies are 0..7 and every pair of orbitals exchanges an electron pair with
+    # the same strength -0.5. Only (pq|pq) is non-zero, so (pq|qp) != (pq|pq) and the
+    # integrals have no 8-fold symmetry, unlike those of any real molecule. PySCF's
+    # fci.direct_spin1 gave 0.889170 instead of 8.889170 here (it needs at least 7 levels).
+    n = 8
+    g = numpy.zeros((n,) * 4)
+    for p in range(n):
+        for q in range(n):
+            g[p, q, p, q] = -0.5
+    mol = sun.Molecule(
+        backend="base",
+        geometry="He 0.0 0.0 0.0",
+        basis_set="dummy",
+        nuclear_repulsion=0.0,
+        one_body_integrals=numpy.diag(numpy.arange(n, dtype=float)),
+        two_body_integrals=g,
+        ordering="chem",
+        n_orbitals=n,
+        n_electrons=n,
+    )
+    # exact diagonalization restricted to the sector with n electrons
+    H = openfermion.get_sparse_operator(
+        mol.make_hamiltonian().to_openfermion(), 2 * n
+    ).tocsr()
+    idx = numpy.flatnonzero([i.bit_count() == n for i in range(2 ** (2 * n))])
+    exact = scipy.sparse.linalg.eigsh(H[idx][:, idx], k=1, which="SA")[0][0]
+    assert numpy.isclose(exact, 8.889170, atol=1.0e-6)
+    assert numpy.isclose(mol.compute_energy("fci"), exact)
+
+
 @pytest.mark.parametrize("nature", ["fermionic", "hybrid"])
 @pytest.mark.parametrize(
     "geometry, kwargs",

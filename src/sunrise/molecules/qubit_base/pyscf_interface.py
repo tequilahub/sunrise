@@ -214,6 +214,9 @@ class PySCFMixin:
     def compute_fci(self, get_wfn=False, ci0=None, use_hcb=False, **kwargs):
         """Compute the FCI energy with PySCF (``fci.direct_spin1``).
 
+        Integrals with (pq|rs) != (qp|rs), e.g. of model Hamiltonians, are solved with the
+        slower ``fci.direct_nosym``, which needs only (pq|rs) = (rs|pq).
+
         Parameters
         ----------
         get_wfn : bool, optional
@@ -247,9 +250,24 @@ class PySCFMixin:
         if ci0 is not None:
             ci0 = self.create_ci_vector(ci0, use_hcb=use_hcb)
 
-        e, fcivecs = fci.direct_spin1.kernel(
-            h1, h2.elems, norb, nelec, max_cycle=2000, max_space=100, ci0=ci0, **kwargs
-        )
+        # direct_spin1 packs the integrals to 4-fold symmetry and gives wrong energies if
+        # (pq|rs) != (qp|rs), e.g. for pairing models with only (pq|pq); direct_nosym is slower
+        if numpy.allclose(h2.elems, h2.elems.transpose(1, 0, 2, 3)):
+            kernel = fci.direct_spin1.kernel
+        else:
+            kernel = fci.direct_nosym.FCI().kernel
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="direct_nosym.kernel")
+            e, fcivecs = kernel(
+                h1,
+                h2.elems,
+                norb,
+                nelec,
+                max_cycle=2000,
+                max_space=100,
+                ci0=ci0,
+                **kwargs,
+            )
 
         if get_wfn:
             if not ("nroots" in kwargs and kwargs["nroots"] > 1):
@@ -257,9 +275,11 @@ class PySCFMixin:
                 e = [e]
             wfns = []
             energies = [x + c for x in e]
+            alpha_strs = fci.cistring.make_strings(range(norb), nelec // 2)
             for fcivec in fcivecs:
+                # direct_nosym returns flat CI vectors
+                fcivec = fcivec.reshape(len(alpha_strs), len(alpha_strs))
                 if use_hcb:
-                    alpha_strs = fci.cistring.make_strings(range(norb), nelec // 2)
                     # sparse: a dense 2**n array runs out of memory for larger active spaces
                     wfn = QubitWaveFunction(norb, numbering=BitNumbering.LSB)
                     for i, alpha_str in enumerate(alpha_strs):
@@ -267,7 +287,6 @@ class PySCFMixin:
                         merged_str = int(alpha_str_b, 2)
                         wfn[merged_str] = fcivec[i, i]
                 else:
-                    alpha_strs = fci.cistring.make_strings(range(norb), nelec // 2)
                     beta_strs = alpha_strs.copy()
                     wfn = QubitWaveFunction(2 * norb, numbering=BitNumbering.LSB)
                     for i, alpha_str in enumerate(alpha_strs):
