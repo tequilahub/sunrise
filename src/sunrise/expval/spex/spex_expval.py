@@ -12,8 +12,10 @@ from hashlib import sha1
 from numbers import Number
 
 import spex_tequila as spex
-from numpy import ceil, exp, real
+from numpy import ceil, exp, pi, real, zeros
 from openfermion import FermionOperator, normal_ordered
+from scipy.sparse import csc_matrix
+from scipy.sparse.linalg import expm_multiply
 from tequila import QubitHamiltonian, QubitWaveFunction, TequilaException, Variable
 from tequila.hamiltonian import paulis
 from tequila.objective.objective import Objective, Variables
@@ -542,6 +544,53 @@ def _civect_to_qwvf(state_dict: dict, n_qubits: int) -> QubitWaveFunction:
     return wvf
 
 
+def _expm_generator(ops: list, theta: float, state: dict) -> dict:
+    r"""Apply :math:`e^{-i \theta G / 2}` to ``state``, for a generator whose terms do not commute.
+
+    ``ops`` are the compiled terms of :math:`G`. spex only exponentiates one term at a time, so
+    :math:`G` is built as a sparse matrix on the determinants :math:`G` connects to ``state``
+    (the electron number and :math:`S_z` sector, never the whole Fock space) and exponentiated
+    with ``scipy.sparse.linalg.expm_multiply``. A term :math:`g = (w A + \bar w A^\dagger) / |w|`
+    has :math:`g^3 = g`, so :math:`e^{-i \varphi g} = 1 - i \sin\varphi\, g + (\cos\varphi - 1) g^2`
+    and the exponentials at :math:`\varphi = \pm\pi/2` give :math:`g = (E_- - E_+) / 2i`.
+    """
+
+    def apply_G(psi):
+        out = {}
+        for diagonal, term in ops:
+            if term is None:
+                mask, weight = diagonal
+                terms = {k: weight * v for k, v in psi.items() if k & mask == mask}
+            else:
+                w = abs(term.weight)
+                plus = spex.apply_fermion_excitation(psi, term, pi / w)
+                minus = spex.apply_fermion_excitation(psi, term, -pi / w)
+                terms = {
+                    k: w * (minus.get(k, 0) - plus.get(k, 0)) / 2j
+                    for k in {*plus, *minus}
+                }
+            for k, v in terms.items():
+                out[k] = out.get(k, 0) + v
+        return out
+
+    columns, frontier = {}, list(state)
+    while frontier:
+        k = frontier.pop()
+        columns[k] = {i: v for i, v in apply_G({k: 1.0}).items() if abs(v) > _ZERO_TOL}
+        frontier += [i for i in columns[k] if i not in columns and i not in frontier]
+    index = {k: n for n, k in enumerate(columns)}
+    entries = [
+        (index[i], index[k], v) for k, c in columns.items() for i, v in c.items()
+    ]
+    rows, cols, data = zip(*entries) if entries else ((), (), ())
+    G = csc_matrix((data, (rows, cols)), shape=(len(index),) * 2, dtype=complex)
+    vec = zeros(len(index), dtype=complex)
+    for k, v in state.items():
+        vec[index[k]] = v
+    vec = expm_multiply(-0.5j * theta * G, vec)
+    return {k: complex(vec[n]) for k, n in index.items() if abs(vec[n]) > _ZERO_TOL}
+
+
 class _CompiledCircuit:
     """Gates of an (up-then-down) FCircuit translated once into spex terms.
 
@@ -554,7 +603,7 @@ class _CompiledCircuit:
     """
 
     def __init__(self, circuit: FCircuit | None):
-        # list of (parameter, [((phase mask, weight), None) or (None, FermionTerm)]) per gate
+        # list of (parameter, [((phase mask, weight), None) or (None, FermionTerm)], terms commute) per gate
         self.gates = []
         if circuit is None:
             return
@@ -584,7 +633,7 @@ class _CompiledCircuit:
                         ops.append(
                             (None, spex.FermionTerm(creation, annihilation, complex(w)))
                         )
-                self.gates.append((gate.variables, ops))
+                self.gates.append((gate.variables, ops, gate.commuting))
                 continue
             if not gate.indices:
                 continue
@@ -599,7 +648,7 @@ class _CompiledCircuit:
                 n_pairs = len(term_pairs)
                 weight = 1.0j * ((-1) ** (n_pairs * (n_pairs - 1) // 2))
                 ops.append((None, spex.FermionTerm(creation, annihilation, weight)))
-            self.gates.append((gate.variables, ops))
+            self.gates.append((gate.variables, ops, True))
 
     def __call__(self, state: dict, dvars: dict) -> dict:
         """Apply the compiled gates to ``state`` (``{bitstring: amplitude}``) with the angles in ``dvars``."""
@@ -607,13 +656,16 @@ class _CompiledCircuit:
 
         state = {} if state is None else state
         result = {int(k): complex(v) for k, v in state.items() if abs(v) > _ZERO_TOL}
-        for parameter, ops in self.gates:
+        for parameter, ops, commuting in self.gates:
             if isinstance(parameter, Variable):
                 theta = float(parameter.map_variables(dvars))
             elif isinstance(parameter, Objective):
                 theta = float(simulate(parameter, dvars))
             else:
                 theta = parameter
+            if not commuting:
+                result = _expm_generator(ops, theta, result)
+                continue
             for diagonal, term in ops:
                 if term is None:
                     mask, weight = diagonal

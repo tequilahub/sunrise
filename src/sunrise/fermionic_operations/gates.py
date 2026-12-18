@@ -332,6 +332,7 @@ def GenericFermionicOperation(
     reordered: bool = False,
     control=None,
     anti_control=None,
+    trotter_steps: int = 1,
 ) -> FCircuit:
     r"""Create a gate :math:`e^{-i \frac{\theta}{2} G}` from a custom fermionic generator :math:`G`.
 
@@ -342,9 +343,9 @@ def GenericFermionicOperation(
         are up, odd modes are down (mode ``2i`` is orbital ``i`` up). Without openfermion, give
         a list ``[[c, [p_1, .., p_k, q_1, .., q_k]], ...]`` for the sum of the terms
         :math:`c\, a^\dagger_{p_1} \cdots a^\dagger_{p_k} a_{q_1} \cdots a_{q_k}`. It must be Hermitian,
-        conserve the number of up and of down electrons, and its terms, each paired with its
-        Hermitian conjugate, must commute with each other, so that every backend applies the
-        gate exactly.
+        conserve the number of up and of down electrons. Its terms need not commute: the gate is
+        then still exact on the fermionic simulators, but cannot be compiled to qubits or
+        differentiated.
     variables : str or float or tq.Variable, optional
         Angle :math:`\theta`.
     reordered : bool, optional
@@ -355,6 +356,9 @@ def GenericFermionicOperation(
         see ``FCircuit.add_controls``.
     anti_control : int or list of int, optional
         Spin orbitals that must be empty.
+    trotter_steps : int, optional
+        Trotter steps used when the gate is compiled to qubits and the terms of ``generator``
+        do not commute. Default is 1. Ignored otherwise and by the fermionic simulators.
 
     Returns
     -------
@@ -367,8 +371,11 @@ def GenericFermionicOperation(
 
     Notes
     -----
-    The tcc backend does not run this gate. Gradients take the shift rule of the excitations
-    for each term with its conjugate, so they cost four evaluations per pair of terms.
+    The tcc backend does not run this gate. If the terms commute, gradients take the shift rule of
+    the excitations for each term with its conjugate, so they cost four evaluations per pair of
+    terms. If they do not, ``sun.grad`` differentiates the qubit circuit with tequila, and compiling to qubits
+    (``FCircuit.to_qcircuit``, the ``tequila`` backend) gives a Trotter product with
+    ``trotter_steps`` steps instead of the exact gate, which the fermionic simulators apply.
 
     Examples
     --------
@@ -384,5 +391,7 @@ def GenericFermionicOperation(
     >>> U = sun.gates.GenericFermionicOperation([[0.5, [2, 0]], [0.5, [0, 2]]], "a")
     """
     return FCircuit.wrap_gate(
-        GenericFermionicOperationImpl(generator, variables, reordered)
+        GenericFermionicOperationImpl(
+            generator, variables, reordered, trotter_steps=trotter_steps
+        )
     ).add_controls(control, True, anti_control)
