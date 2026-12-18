@@ -480,7 +480,17 @@ class PySCFMixin:
             hf = hf.density_fit()
             hf.with_df._cderi = pyscf.lib.pack_tril(L.vectors)
         else:
-            hf._eri = pyscf.ao2mo.restore(8, h2.elems, norb)
+            g = h2.elems
+            if not all(
+                numpy.allclose(g, g.transpose(perm))
+                for perm in [(1, 0, 2, 3), (0, 1, 3, 2), (2, 3, 0, 1)]
+            ):
+                warnings.warn(
+                    "the two-body integrals have no 8-fold symmetry, which PySCF's HF, MP2, CISD and "
+                    "CCSD assume: their energies are wrong. Only FCI supports such integrals.",
+                    TequilaWarning,
+                )
+            hf._eri = pyscf.ao2mo.restore(8, g, norb)
 
         if do_not_solve:
             hf.mo_coeff = mo_coeff

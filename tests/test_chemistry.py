@@ -1,6 +1,7 @@
 import glob
 import os
 import sys
+import warnings
 
 import numpy
 import openfermion
@@ -1265,6 +1266,36 @@ def test_fci_without_8fold_symmetry():
     exact = scipy.sparse.linalg.eigsh(H[idx][:, idx], k=1, which="SA")[0][0]
     assert numpy.isclose(exact, 8.889170, atol=1.0e-6)
     assert numpy.isclose(mol.compute_energy("fci"), exact)
+
+
+def test_hf_without_8fold_symmetry_warns():
+    # integrals of a pairing model: only (pq|pq) is non-zero, no 8-fold symmetry
+    n = 4
+    g = numpy.zeros((n,) * 4)
+    for p in range(n):
+        for q in range(n):
+            g[p, q, p, q] = -0.5
+    mol = sun.Molecule(
+        backend="base",
+        geometry="He 0.0 0.0 0.0",
+        basis_set="dummy",
+        nuclear_repulsion=0.0,
+        one_body_integrals=numpy.diag(numpy.arange(n, dtype=float)),
+        two_body_integrals=g,
+        ordering="chem",
+        n_orbitals=n,
+        n_electrons=n,
+    )
+    with pytest.warns(tq.TequilaWarning, match="8-fold symmetry"):
+        mol.compute_energy("hf")
+    # FCI supports them, and molecules (8-fold symmetric) do not warn
+    mol.compute_energy("fci")
+    h2 = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.75", basis_set="sto-3g", backend="pyscf"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", tq.TequilaWarning)
+        h2.compute_energy("hf")
 
 
 @pytest.mark.parametrize("nature", ["fermionic", "hybrid"])
