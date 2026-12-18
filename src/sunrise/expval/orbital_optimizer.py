@@ -341,7 +341,9 @@ def optimizer(
 
     mf = pyscf_molecule._get_hf()
     result = OptimizeOrbitalsResult()
-    mc = mcscf.CASSCF(mf, pyscf_molecule.n_orbitals, pyscf_molecule.n_electrons)
+    mc = mcscf.CASSCF(
+        mf, pyscf_molecule.n_orbitals, (pyscf_molecule.n_alpha, pyscf_molecule.n_beta)
+    )
     mc.callback = result
     if save_chkfile is not None:
         mc.chkfile = save_chkfile

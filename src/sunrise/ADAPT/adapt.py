@@ -584,17 +584,17 @@ class MolecularPool(AdaptPoolBase):
         list
         """
         indices = []
-        for p in range(self.molecule.n_electrons // 2):
-            for q in range(self.molecule.n_electrons // 2, self.molecule.n_orbitals):
-                if self.is_hybrid:
-                    if (
-                        self.molecule.select[p] == "F"
-                        and self.molecule.select[q] == "F"
-                    ):
-                        indices.append([(2 * p, 2 * q)])
-                        indices.append([(2 * p + 1, 2 * q + 1)])
-                else:
+        # occupied to virtual per spin: spin up fills n_alpha orbitals, spin down n_beta
+        n_alpha, n_beta = self.molecule.n_alpha, self.molecule.n_beta
+        for p in range(n_alpha):
+            for q in range(n_beta, self.molecule.n_orbitals):
+                if self.is_hybrid and not (
+                    self.molecule.select[p] == "F" and self.molecule.select[q] == "F"
+                ):
+                    continue
+                if q >= n_alpha:
                     indices.append([(2 * p, 2 * q)])
+                if p < n_beta:
                     indices.append([(2 * p + 1, 2 * q + 1)])
         if not generalized:
             return indices
@@ -633,8 +633,9 @@ class MolecularPool(AdaptPoolBase):
         list
         """
         indices = []
-        for p in range(self.molecule.n_electrons // 2):
-            for q in range(self.molecule.n_electrons // 2, self.molecule.n_orbitals):
+        # pairs from doubly occupied to empty orbitals
+        for p in range(self.molecule.n_beta):
+            for q in range(self.molecule.n_alpha, self.molecule.n_orbitals):
                 indices.append([(2 * p, 2 * q), (2 * p + 1, 2 * q + 1)])
 
         if not generalized:

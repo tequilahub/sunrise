@@ -57,6 +57,8 @@ def test_rebuild_keeps_singly_occupied(nature, tmp_path):
     ]:
         assert (other.n_alpha, other.n_beta) == (4, 3)
         assert other.compute_energy("hf") == pytest.approx(energy, abs=1e-8)
+    native = mol.use_native_orbitals()
+    assert (native.n_alpha, native.n_beta) == (4, 3)
 
 
 @pytest.mark.parametrize("nature", ["qubit", "hybrid"])

@@ -167,19 +167,32 @@ def generate_loewdin_molecule(
         )
     assert len(active) + len(core) == len(mol.integral_manager.orbitals)
     reference_orbitals = [i.idx_total for i in mol.integral_manager.reference_orbitals]
+    n_docc = len(reference_orbitals)
     if occupied:
         # core orbitals empty in Hartree-Fock take their electrons from the highest active ones
         reference_orbitals = sorted(set(reference_orbitals) | set(occupied))
-        extra = len(reference_orbitals) - mol.parameters.total_n_electrons // 2
+        extra = len(reference_orbitals) - n_docc
         drop = [i for i in reference_orbitals if i not in core][::-1][:extra]
         reference_orbitals = [i for i in reference_orbitals if i not in drop]
         assert len(drop) == extra, "more core orbitals than electron pairs"
     if "reference_orbitals" in kwargs:
         given = kwargs.pop("reference_orbitals")
-        assert len(given) == mol.parameters.total_n_electrons // 2, (
-            f"Number of  provided reference_orbitals incorrect. Expected {mol.parameters.total_n_electrons // 2}, received {len(given)}"
+        assert len(given) == n_docc, (
+            f"Number of  provided reference_orbitals incorrect. Expected {n_docc}, received {len(given)}"
         )
         reference_orbitals = given
+    # the singly occupied orbitals keep their indices, unless they are now doubly occupied or core
+    singly_occupied = [
+        o.idx_total for o in mol.integral_manager.singly_occupied_orbitals
+    ]
+    free = [
+        i
+        for i in range(len(mol.integral_manager.orbitals))
+        if i not in core and i not in reference_orbitals
+    ]
+    singly_occupied = ([i for i in singly_occupied if i in free] + free)[
+        : len(singly_occupied)
+    ]
     to_active = [i for i in range(len(mol.integral_manager.orbitals)) if i not in core]
     to_active = {active[i]: to_active[i] for i in range(len(active))}
     # with unfreeze the active space changes even without core, so it is rebuilt here
@@ -211,6 +224,7 @@ def generate_loewdin_molecule(
             constant_term=mol.integral_manager.constant_term,
             active_orbitals=[*to_active.values()],
             reference_orbitals=reference_orbitals,
+            singly_occupied_orbitals=singly_occupied,
             frozen_orbitals=core,
             orbital_coefficients=coeff,
             overlap_integrals=s,
