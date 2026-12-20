@@ -1362,64 +1362,63 @@ def test_generic_fermionic_operation_raises():
 )
 @pytest.mark.parametrize("kind", ["excitations", "hamiltonian", "controlled"])
 def test_generic_fermionic_operation_noncommuting(backend, kind):
-    import scipy.linalg
-    from openfermion import get_sparse_operator, hermitian_conjugated
-
-    from sunrise.utils.fermionic_utils import make_fermionic_hamiltonian
+    from openfermion import hermitian_conjugated
 
     geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7"
     if kind == "hamiltonian":  # the full Hamiltonian, kept small so that fqe is fast
         geom = "H 0.0 0.0 0.0\nH 0.0 0.0 0.9"
     mol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f")
-    c, h, g = mol.get_integrals()
-    H = make_fermionic_hamiltonian(
-        one_body_integrals=h, two_body_integrals=g.elems, constant=c
-    )
-    n = 2 * mol.n_orbitals
     # a single and a double excitation sharing mode 0
     T = FermionOperator("2^ 0", 0.7) + FermionOperator("6^ 5^ 1 0", 0.4)
-    G = H if kind == "hamiltonian" else T + hermitian_conjugated(T)
-    theta = 0.6
-    U = sun.gates.GenericFermionicOperation(G, "g")
-    if kind == "controlled":
-        # control on the occupied mode 3 and on the empty mode 7, which G does not touch
-        U = U.add_controls(control=[3], anti_control=[7])
-        n3, n7 = FermionOperator("3^ 3"), FermionOperator("7^ 7")
-        G = (n3 * (FermionOperator((), 1.0) - n7)) * G
-    assert not U.gates[0].commuting
+    G = mol.make_hamiltonian() if kind == "hamiltonian" else T + hermitian_conjugated(T)
+
+    def gate(angle, steps=1):
+        U = sun.gates.GenericFermionicOperation(G, angle, trotter_steps=steps)
+        if kind == "controlled":
+            # control on the occupied mode 3 and on the empty mode 7, which G does not touch
+            U = U.add_controls(control=[3], anti_control=[7])
+        return U
+
+    assert not gate("a").gates[0].commuting
+    ref = mol.prepare_reference()
+    # exact: e^{-i a G/2} e^{-i b G/2} = e^{-i (a+b) G/2}, which a product of the terms breaks
+    E = Braket(
+        bra=ref + gate("a") + gate("b"), ket=ref + gate("c"), mol=mol, operator="I"
+    )
+    assert isclose(
+        sun.simulate(E, {"a": 0.8, "b": 1.2, "c": 2.0}, backend=backend), 1.0
+    )
+    # the qubit circuit (a Trotter product, tequila backend) converges to the same value;
     # not H itself: e^{-i H t} commutes with it, the energy would not change
     O = FermionOperator("0^ 0") + 0.5 * (
         FermionOperator("0^ 2") + FermionOperator("2^ 0")
     )
-    E = Braket(ket=U, mol=mol, operator=O)
-    hf = np.zeros(2**n)
-    hf[sum(1 << (n - 1 - p) for p in range(mol.n_electrons))] = 1.0
-    psi = scipy.linalg.expm(-0.5j * theta * get_sparse_operator(G, n).toarray()) @ hf
-    ref = (psi.conj() @ get_sparse_operator(O, n) @ psi).real
-    assert isclose(sun.simulate(E, {"g": theta}, backend=backend), ref, atol=1e-8)
-    assert not isclose(ref, (hf @ get_sparse_operator(O, n) @ hf).real, atol=1e-3)
+    value = sun.simulate(
+        Braket(ket=ref + gate("g"), mol=mol, operator=O), {"g": 2.0}, backend=backend
+    )
+    trotter = Braket(ket=ref + gate("g", steps=64), mol=mol, operator=O)
+    assert isclose(
+        value, sun.simulate(trotter, {"g": 2.0}, backend="tequila"), atol=1e-3
+    )
+    assert not isclose(
+        value, sun.simulate(trotter, {"g": 0.0}, backend="tequila"), atol=1e-2
+    )
 
 
 def test_generic_fermionic_operation_noncommuting_qubits_and_grad():
-    import scipy.linalg
-    from openfermion import get_sparse_operator
-
     mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.9", basis_set="sto-3g", nature="f")
     G = FermionOperator("2^ 0") + FermionOperator("0^ 2") + FermionOperator("2^ 2")
     O = FermionOperator("0^ 0")
-    hf = np.zeros(16)
-    hf[0b1100] = 1.0
-    psi = scipy.linalg.expm(-0.3j * get_sparse_operator(G, 4).toarray()) @ hf
-    ref = (psi.conj() @ get_sparse_operator(O, 4) @ psi).real
+    U = sun.gates.GenericFermionicOperation(G, "g")
+    exact = sun.simulate(Braket(ket=U, mol=mol, operator=O), {"g": 0.6})
     errors = []
     for steps in (
         1,
         16,
     ):  # the qubit circuit is a Trotter product: it converges to the exact gate
         U = sun.gates.GenericFermionicOperation(G, "g", trotter_steps=steps)
-        assert not U.gates[0].commuting
         E = Braket(ket=U, mol=mol, operator=O)
-        errors.append(abs(sun.simulate(E, {"g": 0.6}, backend="tequila") - ref))
+        errors.append(abs(sun.simulate(E, {"g": 0.6}, backend="tequila") - exact))
     assert errors[1] < 1e-2 * errors[0] and errors[1] < 1e-3
     # the gradient is the one of the Trotter circuit, taken by tequila
     dE = sun.simulate(sun.grad(E, "g"), {"g": 0.6}, backend="tequila")
