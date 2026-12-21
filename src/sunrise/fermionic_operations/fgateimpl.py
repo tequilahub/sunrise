@@ -672,6 +672,9 @@ class GenericFermionicOperationImpl(FGateImpl):
     drawn : FGateImpl or bool, optional
         The uncontrolled gate whose shapes the drawing shows, False to draw nothing (the other
         factors of that gate), None (default) to draw the generator.
+    trotter_steps : int, optional
+        Trotter steps of the qubit circuit if the terms do not commute. Default is 1. The
+        fermionic simulators ignore it.
 
     Raises
     ------
@@ -680,11 +683,18 @@ class GenericFermionicOperationImpl(FGateImpl):
 
     Notes
     -----
-    :math:`G` must be Hermitian, conserve the number of up and of down electrons, and its terms,
-    each paired with its Hermitian conjugate, must commute with each other. The gate is then the
-    product of the exponentials of the terms, which is how the backends apply it. tcc does not
-    run the gate. Gradients take the shift rule of the excitations for each term with its
-    conjugate, :math:`c T + c^* T^\dagger`, whose eigenvalues are :math:`0, \pm |c|`.
+    :math:`G` must be Hermitian and conserve the number of up and of down electrons. If its terms,
+    each paired with its Hermitian conjugate, commute with each other (``commuting`` is True),
+    the gate is the product of the exponentials of the terms, which is how spex and FQE apply
+    it, and gradients take the shift rule of the excitations for each term with its conjugate,
+    :math:`c T + c^* T^\dagger`, whose eigenvalues are :math:`0, \pm |c|`.
+
+    Otherwise (for example a full Hamiltonian) the gate is :math:`e^{-i \frac{\theta}{2} G}` exactly
+    on the fermionic simulators: ffsim exponentiates :math:`G`, spex exponentiates it on the
+    determinants it connects to the state, FQE in the fixed :math:`N, S_z` sector. There is no
+    shift rule for such a gate: ``sun.grad`` differentiates the qubit circuit with tequila
+    instead, and ``FCircuit.to_qcircuit`` compiles it to a Trotter product with
+    ``trotter_steps`` steps, which is only approximate. tcc does not run the gate.
     """
 
     def __init__(
@@ -698,9 +708,11 @@ class GenericFermionicOperationImpl(FGateImpl):
         reordered: bool = False,
         control: tuple = (),
         drawn=None,
+        trotter_steps: int = 1,
     ):
         self.control = tuple(control)
         self.drawn = drawn
+        self.trotter_steps = trotter_steps
         if not isinstance(generator, FermionOperator):
             # the first half of the modes are created, the second half annihilated
             generator = sum(
@@ -798,7 +810,7 @@ class GenericFermionicOperationImpl(FGateImpl):
         return "\n".join(lines)
 
     def verify(self):
-        """Check that the generator is Hermitian, conserves the spin and its terms commute."""
+        """Check that the generator is Hermitian and conserves the spin, and set ``commuting``."""
         G = self._generator
         if not is_hermitian(G):
             raise TequilaException(f"Generator must be Hermitian, received {G}")
@@ -817,12 +829,11 @@ class GenericFermionicOperationImpl(FGateImpl):
                     )
         pairs = [FermionOperator(t, w) for t, w in G.terms.items()]
         pairs = [P + hermitian_conjugated(P) for P in pairs]
-        for k, P in enumerate(pairs):
-            for Q in pairs[k + 1 :]:
-                if normal_ordered(P * Q - Q * P).terms:
-                    raise TequilaException(
-                        f"Terms {P} and {Q} of the generator do not commute"
-                    )
+        self.commuting = not any(
+            normal_ordered(P * Q - Q * P).terms
+            for k, P in enumerate(pairs)
+            for Q in pairs[k + 1 :]
+        )
 
     def _map_modes(self, f):
         """Relabel the modes of the generator and of the controls with ``f`` and return the gate."""
