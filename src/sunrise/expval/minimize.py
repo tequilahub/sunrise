@@ -140,7 +140,6 @@ def minimize(
         isinstance(fbackend, str)
         and fbackend.lower() == "tequila"
         and isinstance(objective, Objective)
-        # tequila's gradient of a transition element (bra != ket) is wrong for these circuits, it keeps the fermionic one
         and all(
             arg.is_diagonal for arg in objective.args if isinstance(arg, FermBraketImpl)
         )
