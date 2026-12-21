@@ -98,7 +98,9 @@ class FFS_EXPVAL:
             n_alpha = int((molecule.n_electrons + spin) // 2)
             n_beta = int((molecule.n_electrons - spin) // 2)
             point_group = None
-            if hasattr(molecule, "point_group"):
+            if molecule.parameters.geometry is not None and hasattr(
+                molecule, "point_group"
+            ):
                 point_group = molecule.point_group
 
             self.molecule = ffsim.MolecularData(
@@ -107,7 +109,10 @@ class FFS_EXPVAL:
                 two_body_integrals=g,
                 norb=molecule.n_orbitals,
                 nelec=(n_alpha, n_beta),
-                atom=molecule.parameters.get_geometry(ghost="pyscf"),
+                # molecules from integrals (e.g. the placeholder without mol) have no atoms, no point group
+                atom=molecule.parameters.get_geometry(ghost="pyscf")
+                if molecule.parameters.geometry is not None
+                else None,
                 basis=molecule.parameters.basis_set,
                 spin=spin,
                 symmetry=point_group,

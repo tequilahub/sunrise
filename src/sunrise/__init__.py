@@ -38,7 +38,12 @@ from sunrise.expval import (
     show_supported_modules,
     pick_backend,
 )
-from sunrise.fermionic_operations import gates, load_circuit
+from sunrise.fermionic_operations import gates, load_circuit, operators
+from sunrise.fermionic_operations.operators import (
+    annihilation_op,
+    creation_op,
+    number_op,
+)
 from sunrise.fermionic_operations.circuit import FCircuit
 from sunrise.fermionic_operations.wavefunction import FermionicWaveFunction
 from sunrise.expval.minimize import grad, minimize, simulate
@@ -94,7 +99,9 @@ __all__ = [
     "RealBraKet",
     "Variables",
     "adapt",
+    "annihilation_op",
     "chemistry",
+    "creation_op",
     "draw",
     "excited_states",
     "gates",
@@ -113,7 +120,9 @@ __all__ = [
     "measurement",
     "minimize",
     "molecules",
+    "number_op",
     "open_molecule",
+    "operators",
     "optimize_orbitals",
     "orbital_transformations",
     "pick_backend",

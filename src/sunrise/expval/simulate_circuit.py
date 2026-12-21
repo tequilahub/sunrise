@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 
-from numpy import array, ceil, zeros
+from numpy import array, ceil
 from numpy.random import multinomial
 from tequila import SUPPORTED_BACKENDS, QCircuit, QubitWaveFunction, TequilaException
 from tequila import simulate as tq_simulate
@@ -13,7 +13,6 @@ from tequila.objective.objective import Variables
 
 from sunrise.expval import pick_backend
 from sunrise.fermionic_operations import FCircuit, FermionicWaveFunction
-from sunrise.molecules.qubit_base import Molecule
 
 SUPPORTED_FERMIONIC_CIRCUIT_SIMULATOR = ["fqe", "tcc", "spex", "ffsim"]
 INSTALLED_FERMIONIC_CIRCUIT_SIMULATOR = {}
@@ -179,16 +178,7 @@ def simulate_fcircuit(
 
 def _generate_dummy_mol(n_orb: int):
     """Return a molecule with zero integrals, only used to map FCircuits to qubits."""
-    h = zeros(shape=(n_orb, n_orb))
-    g = zeros(shape=(n_orb, n_orb, n_orb, n_orb))
-    geo = "".join([f"H 0. 0. {i}\n" for i in range(n_orb)])
-    return Molecule(
-        transformation="reordered-jordan-wigner",
-        geometry=geo,
-        basis_set="custom",
-        n_electrons=n_orb,
-        nuclear_repulsion=0,
-        one_body_integrals=h,
-        two_body_integrals=g,
-        units="a",
-    )
+    from sunrise.molecules import placeholder_molecule
+
+    # half filling as reference; an odd n_orb gives an odd count, which only the placeholder allows
+    return placeholder_molecule(n_orb, n_orb)
