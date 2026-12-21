@@ -214,8 +214,11 @@ def test_transformations(chemistry_backend, trafo_args):
 @pytest.mark.dependencies
 def test_dependencies():
     for key in qc.SUPPORTED_QCHEMISTRY_BACKENDS:
-        # nwchem is a program with its own workflow
-        assert key in qc.INSTALLED_QCHEMISTRY_BACKENDS or key == "nwchem"
+        # nwchem and frayedends (needs MADNESS built from source) have their own workflows
+        assert key in qc.INSTALLED_QCHEMISTRY_BACKENDS or key in (
+            "nwchem",
+            "frayedends",
+        )
 
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")

@@ -9,6 +9,10 @@ import tequila as tq
 
 import sunrise as sun
 from sunrise.molecules.qubit_base import INSTALLED_QCHEMISTRY_BACKENDS
+
+# frayedends (needs MADNESS built from source) is tested in its own workflow, without it this module cannot be imported
+pytest.importorskip("frayedends", reason="frayedends is not installed")
+
 from sunrise.molecules.qubit_base.frayedends_interface import (
     SunriseFrayedEndsException,
     SunriseFrayedEndWarning,

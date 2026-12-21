@@ -55,5 +55,5 @@ jobs:
         export MRA_CHEMDATA_DIR=$(realpath madness_source/src/madness/chem)
         cd tests
         pytest test_chemistry_madness.py
-        pytest test_chemistry.py -k madness
+        pytest test_chemistry.py -k "madness or frayed"
         pytest test_chemistry_f12.py -k madness
