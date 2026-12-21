@@ -663,6 +663,8 @@ def ffsim_circuit_simulator(
             bitstring_type=ffsim.BitstringType.INT,
         )
         return FermionicWaveFunction(
-            dict(zip(*unique(shots, return_counts=True))), n_orb, nelec
+            {int(k): complex(c) for k, c in zip(*unique(shots, return_counts=True))},
+            n_orb,
+            nelec,
         )
     return FermionicWaveFunction(state, n_orb, nelec)

@@ -12,16 +12,11 @@ from tequila.utils.bitstrings import reverse_int_bits
 class FermionicWaveFunction(QubitWaveFunction):
     r"""Wavefunction of ``n_orb`` spatial orbitals and a fixed number of electrons.
 
-    The easiest way to write one is as a sum of determinants, like on paper; the number of
-    orbitals and electrons follow from it (see ``from_string``). Each ``|...>`` lists the
-    occupation of the spin orbitals in up-then-down order, qubit 0 first: the alpha
-    orbitals ``0 .. n_orb-1``, then the beta orbitals.
+    A ``QubitWaveFunction`` on ``2 * n_orb`` qubits that never stores the :math:`2^N` qubit
+    states. The spin orbitals are in up-then-down order: alpha ``0 .. n_orb-1``, then beta.
+    A determinant is keyed by its LSB integer, so alpha is in the low ``n_orb`` bits.
 
-    It is a ``QubitWaveFunction`` on ``2 * n_orb`` qubits (LSB numbering: the alpha orbitals are
-    the low ``n_orb`` bits of a key, the beta orbitals the high ones) that never stores the
-    :math:`2^N` qubit states. Everything that works for a ``QubitWaveFunction`` (``inner``,
-    ``norm``, ``normalize``, ``isclose``, indexing, arithmetic) works here. There are two
-    storages, like the sparse and dense ``QubitWaveFunction``:
+    It is stored in one of two ways:
 
     - **Sparse** (default): a dictionary of the determinants with a non-zero amplitude, as the
       ``"spex"`` backend uses and returns. Only the number of electrons is enforced, the
@@ -35,7 +30,8 @@ class FermionicWaveFunction(QubitWaveFunction):
     state : QubitWaveFunction or dict or numpy.ndarray, optional
         A wavefunction in up-then-down ordering, from which ``n_orb`` and ``nelec`` are read
         (``nelec`` from its first determinant); or a dictionary {LSB integer of the determinant:
-        amplitude}; or the CI vector of the sector. Default is the zero state.
+        amplitude}, used as the sparse state as it is, without checks or a copy; or the CI vector
+        of the sector. Default is the zero state.
     n_orb : int, optional
         Number of spatial orbitals. Needed unless ``state`` is a ``QubitWaveFunction``.
     nelec : tuple of int, optional
@@ -111,7 +107,8 @@ class FermionicWaveFunction(QubitWaveFunction):
             n_orb = state.n_orb if n_orb is None else n_orb
             nelec = state.nelec if nelec is None else nelec
         elif isinstance(state, QubitWaveFunction):
-            n_orb = state.n_qubits // 2 if n_orb is None else n_orb
+            # ceil: an odd count has an unused last spin orbital, as in the backends
+            n_orb = -(-state.n_qubits // 2) if n_orb is None else n_orb
             if nelec is None:
                 # the sector of the first determinant, alpha in the low n_orb bits
                 key = next(state.keys(), None)
@@ -157,6 +154,9 @@ class FermionicWaveFunction(QubitWaveFunction):
                     if state.numbering != BitNumbering.LSB:
                         k = reverse_int_bits(k, state.n_qubits)
                     self[k] = v
+        elif isinstance(state, dict) and not dense:
+            # trusted, e.g. the result of spex: checking every key would cost a second pass
+            self._state = state
         elif isinstance(state, dict):
             for k, v in state.items():
                 if v != 0:

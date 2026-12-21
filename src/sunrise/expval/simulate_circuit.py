@@ -136,7 +136,7 @@ def simulate_fcircuit(
             probabilities = abs(array(amplitudes)) ** 2
             counts = multinomial(samples, probabilities / probabilities.sum())
             return FermionicWaveFunction(
-                {k: c for k, c in zip(keys, counts) if c}, wfn.n_orb, wfn.nelec
+                {k: complex(c) for k, c in zip(keys, counts) if c}, wfn.n_orb, wfn.nelec
             )
         else:
             raise TequilaException(f"Backend {backend} not installed.")
