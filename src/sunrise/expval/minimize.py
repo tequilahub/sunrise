@@ -140,6 +140,7 @@ def minimize(
         isinstance(fbackend, str)
         and fbackend.lower() == "tequila"
         and isinstance(objective, Objective)
+        # TODO: remove this check once tequilahub/tequila#489 is in tequila
         and all(
             arg.is_diagonal for arg in objective.args if isinstance(arg, FermBraketImpl)
         )
