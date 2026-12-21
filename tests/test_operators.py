@@ -147,3 +147,6 @@ def test_qubits_without_molecule():
     fermionic = sun.simulate(sun.ExpectationValue(U=U, H=H), variables)
     qubits = tq.ExpectationValue(U=U.to_qcircuit(), H=operators.jordan_wigner(H))
     assert numpy.isclose(tq.simulate(qubits, variables), fermionic)
+    # an odd number of orbitals: the half-filled reference of the qubit mapping is odd too
+    assert numpy.isclose(sun.simulate(U, variables, backend="tequila").norm(), 1.0)
+    assert U.to_matrix(variables).shape == (64, 64)
