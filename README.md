@@ -65,7 +65,7 @@ Noisy and device simulations are optional too: they need a tequila qubit simulat
 |---|---|
 | [Psi4](https://psicode.org/) | `conda install -c conda-forge psi4` |
 | [NWChem](https://nwchemgit.github.io/) | `conda install -c conda-forge "nwchem=*=*mpi_ts*"` (a program, found if `nwchem` is in the `PATH`, see [molecules](src/sunrise/molecules)) |
-| [MADNESS](https://github.com/m-a-d-n-e-s-s/madness) | through [`frayedends`](https://github.com/FabianLangkabel/FrayedEnds), for basis-set-free PNO orbitals and basis-set refinement see [frayedends github](https://github.com/FabianLangkabel/FrayedEnds) |
+| [MADNESS](https://github.com/m-a-d-n-e-s-s/madness) | through [`frayedends`](https://github.com/FabianLangkabel/FrayedEnds), for basis-set-free PNO orbitals and basis-set-free orbital refinement see [frayedends github](https://github.com/FabianLangkabel/FrayedEnds) |
 
 Choose one with `sun.Molecule(..., backend="psi4")`; with the integrals given instead, the `base` backend needs none of them.
 
