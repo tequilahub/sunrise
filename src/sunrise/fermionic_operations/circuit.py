@@ -9,7 +9,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 
-from numpy import argwhere, eye, isclose, kron, ndarray, pi
+from numpy import eye, isclose, kron, ndarray, pi
 from openfermion import FermionOperator, normal_ordered
 from tequila import (
     BitNumbering,
@@ -162,12 +162,7 @@ class FCircuit:
         """int or None : number of electrons in the initial state, None if there is no initial state."""
         if self.initial_state is None:
             return None
-        elif isinstance(self.initial_state._state, dict):
-            return bin(next(iter(self.initial_state._state.keys())))[2:].count("1")
-        else:
-            return bin(argwhere(self.initial_state._state > 1.0e-6)[0][0])[2:].count(
-                "1"
-            )
+        return next(self.initial_state.keys()).integer.bit_count()
 
     @n_qubits.setter
     def n_qubits(self, other):
@@ -451,10 +446,7 @@ class FCircuit:
         if self.initial_state is other.initial_state:
             return True
         # shortcut: dense (array) states are not compared, that costs O(2^n); compare them if that bug shows up
-        if not (
-            isinstance(self.initial_state._state, dict)
-            and isinstance(other.initial_state._state, dict)
-        ):
+        if self.initial_state._dense or other.initial_state._dense:
             return True
         if self.initial_state.n_qubits != other.initial_state.n_qubits:
             return False
