@@ -8,7 +8,7 @@ Sunrise is a package for all-around fermionic state preparation and simulation o
 Its circuits are made of fermionic gates (orbital rotations, pair excitations, generic excitations): they hold no qubits, only the physical information, which makes them efficient to store and manipulate.
 They can be simulated with fermionic backends or compiled to qubit circuits for any tequila simulator.
 
-- **Molecules** of three natures: qubit (tequila circuits), fermionic and hybrid (some orbitals as hard-core bosons), with integrals from PySCF, Psi4, NWChem or MADNESS.
+- **Molecules** of three natures: qubit (tequila circuits), fermionic and hybrid (some orbitals as hard-core bosons), with integrals from PySCF, Psi4, NWChew. 
 - **Fermionic circuits** and ansätze such as SPA, UpCCGSD and UCCSD.
 - **Expectation values** and minimization with fermionic backends (spex, FQE, TenCirChem, ffsim) or tequila.
 - **Orbitals**: orbital optimization, localized bond orbitals (CLPO, HAO, also from UHF references with `spin_average=True`), maximally entangled atomic orbitals (MEAO) and automatic SPA edges.
@@ -58,7 +58,17 @@ pip install -e .
 Noisy and device simulations are optional too: they need a tequila qubit simulator with noise, e.g.
 `pip install qiskit-aer`, see [expval](src/sunrise/expval).
 
-Also optional: [NWChem](src/sunrise/molecules) as chemistry backend and [MEAO](src/sunrise/orbital_transformations) orbitals.
+## Chemistry backends
+[PySCF](https://pyscf.org/) is installed with sunrise and used by default. The other backends are optional:
+
+| Backend | Install |
+|---|---|
+| [Psi4](https://psicode.org/) | `conda install -c conda-forge psi4` |
+| [NWChem](https://nwchemgit.github.io/) | `conda install -c conda-forge "nwchem=*=*mpi_ts*"` (a program, found if `nwchem` is in the `PATH`, see [molecules](src/sunrise/molecules)) |
+| [MADNESS](https://github.com/m-a-d-n-e-s-s/madness) | through [`frayedends`](https://github.com/FabianLangkabel/FrayedEnds), for basis-set-free PNO orbitals and basis-set refinement see [frayedends github](https://github.com/FabianLangkabel/FrayedEnds) |
+
+Choose one with `sun.Molecule(..., backend="psi4")`; with the integrals given instead, the `base` backend needs none of them.
+
 
 # Quick start
 ```python
