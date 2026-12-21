@@ -136,7 +136,6 @@ def minimize(
     if "backend" not in kwargs:
         kwargs["backend"] = None
     if (
-        # pick_backend also gives "tequila" for the names of tequila qubit simulators ("qulacs", ...)
         isinstance(fbackend, str)
         and fbackend.lower() == "tequila"
         and isinstance(objective, Objective)
