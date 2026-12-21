@@ -15,11 +15,11 @@ from numbers import Number
 import numpy as np
 import tencirchem as tcc
 import tensorcircuit as tc
-from numpy import allclose, ceil, eye, pi, prod, zeros
+from numpy import allclose, ceil, eye, prod, zeros
 from openfermion import FermionOperator
 from openfermion.transforms.opconversions.term_reordering import reorder
 from openfermion.utils.indexing import up_then_down
-from tencirchem.static.ci_utils import get_ci_strings
+from tencirchem.static.ci_utils import get_ci_strings, get_init_civector
 from tencirchem.static.hamiltonian import get_h_fcifunc_from_integral
 from tequila import (
     Objective,
@@ -79,7 +79,7 @@ class TCCBraket:
     Raises
     ------
     TequilaException
-        If the bra or ket has a gate that is not an excitation: ``Phase`` (also in ``FSwap`` and
+        If the bra or ket has a gate that is not an excitation: ``Phase`` (also in ``FSwap``, ``PairFSwap`` and
         ``Givens``) or ``GenericFermionicOperation``.
 
     Attributes
@@ -122,9 +122,6 @@ class TCCBraket:
             bra = bra.to_upthendown(molecule.n_orbitals)
         if ket is not None:
             ket = ket.to_upthendown(molecule.n_orbitals)
-        run_hf = (bra is None or bra.initial_state is None) and (
-            ket is None or ket.initial_state is None
-        )
         mo_coeff = molecule.integral_manager.orbital_coefficients
         if not allclose(mo_coeff, eye(len(mo_coeff))) and not _is_pyscf_molecule(
             molecule
@@ -150,7 +147,7 @@ class TCCBraket:
                 mo_coeff=mo_coeff,
                 init_method="zeros",
                 engine=engine,
-                run_hf=run_hf,
+                run_hf=False,
                 run_mp2=False,
                 run_ccsd=False,
                 run_fci=False,
@@ -163,7 +160,7 @@ class TCCBraket:
             molecule = MoleculeToPyscf(molecule)
             self.BK: EXPVAL = EXPVAL(
                 mol=molecule,
-                run_hf=run_hf,
+                run_hf=False,
                 run_mp2=False,
                 run_ccsd=False,
                 run_fci=False,
@@ -174,6 +171,8 @@ class TCCBraket:
                 mo_coeff=mo_coeff,
                 **backend_kwargs,
             )
+        # a side without initial state starts from Hartree-Fock
+        self.init_state = get_init_civector(self.BK.civector_size)
         if ket is not None:
             self.ket = ket
         if bra is not None:
@@ -277,7 +276,7 @@ class TCCBraket:
         if isinstance(bra, FCircuit):
             for gate in bra.gates:
                 # tcc reads an (i, i) "excitation" as its gradient phase exp(i*theta*P0), not as n_i
-                if gate.indices is None or gate.name in ("Ph", "FSwap"):
+                if gate.indices is None or gate.name in ("Ph", "FSwap", "PairFSwap"):
                     raise TequilaException(
                         f"tcc only supports excitation gates, use another backend for {gate.name}"
                     )
@@ -310,7 +309,7 @@ class TCCBraket:
         if isinstance(ket, FCircuit):
             for gate in ket.gates:
                 # tcc reads an (i, i) "excitation" as its gradient phase exp(i*theta*P0), not as n_i
-                if gate.indices is None or gate.name in ("Ph", "FSwap"):
+                if gate.indices is None or gate.name in ("Ph", "FSwap", "PairFSwap"):
                     raise TequilaException(
                         f"tcc only supports excitation gates, use another backend for {gate.name}"
                     )
@@ -358,7 +357,7 @@ class TCCBraket:
     def variables_bra(self, variables_bra):
         for idx, i in enumerate(variables_bra):
             if isinstance(assign_variable(i), (Number, FixedVariable)):
-                variables_bra[idx] = assign_variable(-0.5 * (i % (2 * pi)))
+                variables_bra[idx] = assign_variable(-0.5 * i)
         self.BK.params_bra = variables_bra
 
     @property
@@ -386,7 +385,7 @@ class TCCBraket:
     def variables_ket(self, variables_ket):
         for idx, i in enumerate(variables_ket):
             if isinstance(assign_variable(i), (Number, FixedVariable)):
-                variables_ket[idx] = assign_variable(-0.5 * (i % (2 * pi)))
+                variables_ket[idx] = assign_variable(-0.5 * i)
         self.BK.params_ket = variables_ket
 
     @property
@@ -411,7 +410,7 @@ class TCCBraket:
     def variables(self, variables):
         for idx, i in enumerate(variables):
             if isinstance(assign_variable(i), (Number, FixedVariable)):
-                variables[idx] = assign_variable(-0.5 * (i % (2 * pi)))
+                variables[idx] = assign_variable(-0.5 * i)
         self.BK.params = variables
 
     @property
@@ -598,6 +597,7 @@ class TCCBraket:
             operator = paulis.from_string(operator)
         if isinstance(operator, str):
             if operator.upper() == "I":
+                self.BK.e_core = 0  # otherwise added to the overlap
                 return lambda ket: ket
             from_string(operator)
             return None

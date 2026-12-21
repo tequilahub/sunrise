@@ -88,7 +88,7 @@ class PySCFMixin:
 
     def __init__(self, parameters: ParametersQC, *args, **kwargs):
         """See the class docstring."""
-        orbitals = None
+        orbitals = kwargs.pop("orbitals", None)
         if "one_body_integrals" not in kwargs:
             geometry = parameters.get_geometry(ghost="pyscf")
             pyscf_geomstring = ""
@@ -161,9 +161,12 @@ class PySCFMixin:
 
             mf.kernel()
 
-            self.irreps = pyscf.symm.label_orb_symm(
-                mol, mol.irrep_name, mol.symm_orb, mf.mo_coeff
-            ).tolist()
+            if mol.symmetry:
+                self.irreps = pyscf.symm.label_orb_symm(
+                    mol, mol.irrep_name, mol.symm_orb, mf.mo_coeff
+                ).tolist()
+            else:
+                self.irreps = ["A"] * mf.mo_coeff.shape[1]
 
             orbital_energies = mf.mo_energy
 
@@ -211,6 +214,9 @@ class PySCFMixin:
     def compute_fci(self, get_wfn=False, ci0=None, use_hcb=False, **kwargs):
         """Compute the FCI energy with PySCF (``fci.direct_spin1``).
 
+        Integrals with (pq|rs) != (qp|rs), e.g. of model Hamiltonians, are solved with the
+        slower ``fci.direct_nosym``, which needs only (pq|rs) = (rs|pq).
+
         Parameters
         ----------
         get_wfn : bool, optional
@@ -244,9 +250,24 @@ class PySCFMixin:
         if ci0 is not None:
             ci0 = self.create_ci_vector(ci0, use_hcb=use_hcb)
 
-        e, fcivecs = fci.direct_spin1.kernel(
-            h1, h2.elems, norb, nelec, max_cycle=2000, max_space=100, ci0=ci0, **kwargs
-        )
+        # direct_spin1 packs the integrals to 4-fold symmetry and gives wrong energies if
+        # (pq|rs) != (qp|rs), e.g. for pairing models with only (pq|pq); direct_nosym is slower
+        if numpy.allclose(h2.elems, h2.elems.transpose(1, 0, 2, 3)):
+            kernel = fci.direct_spin1.kernel
+        else:
+            kernel = fci.direct_nosym.FCI().kernel
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", message="direct_nosym.kernel")
+            e, fcivecs = kernel(
+                h1,
+                h2.elems,
+                norb,
+                nelec,
+                max_cycle=2000,
+                max_space=100,
+                ci0=ci0,
+                **kwargs,
+            )
 
         if get_wfn:
             if not ("nroots" in kwargs and kwargs["nroots"] > 1):
@@ -254,9 +275,11 @@ class PySCFMixin:
                 e = [e]
             wfns = []
             energies = [x + c for x in e]
+            alpha_strs = fci.cistring.make_strings(range(norb), nelec // 2)
             for fcivec in fcivecs:
+                # direct_nosym returns flat CI vectors
+                fcivec = fcivec.reshape(len(alpha_strs), len(alpha_strs))
                 if use_hcb:
-                    alpha_strs = fci.cistring.make_strings(range(norb), nelec // 2)
                     # sparse: a dense 2**n array runs out of memory for larger active spaces
                     wfn = QubitWaveFunction(norb, numbering=BitNumbering.LSB)
                     for i, alpha_str in enumerate(alpha_strs):
@@ -264,7 +287,6 @@ class PySCFMixin:
                         merged_str = int(alpha_str_b, 2)
                         wfn[merged_str] = fcivec[i, i]
                 else:
-                    alpha_strs = fci.cistring.make_strings(range(norb), nelec // 2)
                     beta_strs = alpha_strs.copy()
                     wfn = QubitWaveFunction(2 * norb, numbering=BitNumbering.LSB)
                     for i, alpha_str in enumerate(alpha_strs):
@@ -458,7 +480,17 @@ class PySCFMixin:
             hf = hf.density_fit()
             hf.with_df._cderi = pyscf.lib.pack_tril(L.vectors)
         else:
-            hf._eri = pyscf.ao2mo.restore(8, h2.elems, norb)
+            g = h2.elems
+            if not all(
+                numpy.allclose(g, g.transpose(perm))
+                for perm in [(1, 0, 2, 3), (0, 1, 3, 2), (2, 3, 0, 1)]
+            ):
+                warnings.warn(
+                    "the two-body integrals have no 8-fold symmetry, which PySCF's HF, MP2, CISD and "
+                    "CCSD assume: their energies are wrong. Only FCI supports such integrals.",
+                    TequilaWarning,
+                )
+            hf._eri = pyscf.ao2mo.restore(8, g, norb)
 
         if do_not_solve:
             hf.mo_coeff = mo_coeff

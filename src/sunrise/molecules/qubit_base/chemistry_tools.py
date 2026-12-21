@@ -448,9 +448,13 @@ class ParametersQC:
     ----------
     basis_set : str
         Basis set name, e.g. "sto-3g", "6-31g", "cc-pvdz" or "def2-svp".
-    geometry : str
-        Either the path to an ``.xyz`` file or the geometry as string, one atom per line,
-        e.g. ``"H 0.0 0.0 0.0\\nH 0.0 0.0 0.75"``.
+    geometry : str, optional
+        Either the path to an ``.xyz`` or ``.zmat`` file or the geometry as string, one atom per line,
+        e.g. ``"H 0.0 0.0 0.0\\nH 0.0 0.0 0.75"``. A Z-matrix is accepted as well, e.g.
+        ``"O\\nH 1 0.96\\nH 1 0.96 2 104.5"`` (lengths in ``units``, angles in degrees), also
+        from a ``.zmat`` file holding only these rows.
+        Without ``geometry`` and ``name`` the molecule has no atoms (a model given by its
+        integrals).
     units : str, optional
         Units of the geometry, "angstrom" or "bohr". Default is angstrom.
     description : str, optional
@@ -463,11 +467,6 @@ class ParametersQC:
         Name of the molecule, used for file names.
     frozen_core : bool, optional
         Whether to freeze the core orbitals. Default is True.
-
-    Raises
-    ------
-    TequilaException
-        If neither ``name`` nor ``geometry`` is given.
 
     Examples
     --------
@@ -578,10 +577,12 @@ class ParametersQC:
         return [x[0] for x in self.get_geometry(ghost=ghost)]
 
     def __post_init__(self, *args, **kwargs):
+        # openfermion needs a string
+        if self.description is None:
+            self.description = ""
         if self.name is None and self.geometry is None:
-            raise TequilaException(
-                "no geometry or name given to molecule\nprovide geometry=filename.xyz or geometry=`h 0.0 0.0 0.0\\n...`\nor name=whatever with file whatever.xyz being present"
-            )
+            # no atoms, e.g. a lattice model given by its integrals
+            return
         # determine units, default Angstrom
         if self.units is None:
             warnings.warn(
@@ -603,11 +604,8 @@ class ParametersQC:
                 self.units = "angstrom"
         # auto naming
         if self.name is None:
-            if ".xyz" in self.geometry:
-                self.name = self.geometry.split(".xyz")[0]
-                if self.description is None:
-                    _coord, description = self.read_xyz_from_file()
-                    self.description = description
+            if ".xyz" in self.geometry or ".zmat" in self.geometry:
+                self.name = self.geometry.rsplit(".", 1)[0]
             else:
                 atoms = self.get_atoms()
                 atom_names = sorted(
@@ -625,7 +623,9 @@ class ParametersQC:
         if self.geometry is None:
             self.geometry = self.name + ".xyz"
 
-        if ".xyz" in self.geometry and not os.path.isfile(self.geometry):
+        if (".xyz" in self.geometry or ".zmat" in self.geometry) and not os.path.isfile(
+            self.geometry
+        ):
             raise TequilaException(
                 f"could not find file for molecular coordinates {self.geometry}"
             )
@@ -640,7 +640,10 @@ class ParametersQC:
         """dict : the parameters in the format of openfermion's ``MolecularData``."""
         return {
             "basis": self.basis_set,
-            "geometry": self.get_geometry(desired_units="angstrom", ghost="of"),
+            # openfermion only needs atoms for its electron count, the integrals are set separately
+            "geometry": ""
+            if self.geometry is None
+            else self.get_geometry(desired_units="angstrom", ghost="of"),
             "description": self.description,
             "charge": self.charge,
             "multiplicity": self.multiplicity,
@@ -654,13 +657,13 @@ class ParametersQC:
         OpenFermion needs capitalized element names. Ghost atoms can be given with any of the
         (case insensitive) prefixes ``ghost:``, ``ghost-``, ``ghost_``, ``ghost``, ``x:``, ``x-``,
         ``x_``, ``gh(`` or ``@`` (e.g. "ghost:H", "@H", "Gh(H)"). They are always returned in one
-        format per backend: ``ghost:H`` for pyscf, ``@H`` for psi4 and ``H`` for openfermion.
+        format per backend: ``ghost:H`` for pyscf, ``@H`` for psi4, ``bqH`` for nwchem and ``H`` for openfermion.
 
         Parameters
         ----------
         string : str
             Element name, possibly with a ghost prefix.
-        ghost : str {"of", "openfermion", "pyscf", "psi4"}, optional
+        ghost : str {"of", "openfermion", "pyscf", "psi4", "nwchem"}, optional
             Backend whose ghost atom syntax is used. For openfermion only the atom name is kept.
 
         Returns
@@ -709,9 +712,11 @@ class ParametersQC:
                 return f"ghost:{atom_name}"
             elif ghost_backend == "psi4":
                 return f"@{atom_name}"
+            elif ghost_backend == "nwchem":
+                return f"bq{atom_name}"
             else:
                 raise NotImplementedError(
-                    f"ghost format '{ghost}' not implemented (yet). Supported: ['openfermion', 'pyscf', 'psi4']"
+                    f"ghost format '{ghost}' not implemented (yet). Supported: ['openfermion', 'pyscf', 'psi4', 'nwchem']"
                 )
 
         assert len(string) > 0
@@ -731,6 +736,8 @@ class ParametersQC:
         ----------
         geometry : str
             Molecular structure, one atom per line, e.g. ``"h 0.0 0.0 0.0\n h 0.0 0.0 1.0"``.
+            A Z-matrix (rows of 1, 3, 5 and then 7 words, angles in degrees) is converted to
+            Cartesian coordinates with ``pyscf.gto.mole.from_zmatrix``.
         initial_units : str
             Units of the input geometry.
         desired_units : str
@@ -746,7 +753,20 @@ class ParametersQC:
         c_bohrtoang = physical_constants["Bohr radius"][0] * 10**10
         result = []
         # Remove blank lines
-        lines = [l for l in geometry.split("\n") if l]
+        lines = [l for l in geometry.split("\n") if l.strip()]
+
+        # a Z-matrix has 1, 3, 5 and then 7 words per row, an xyz line has 4
+        rows = [l.split() for l in lines]
+        if len(rows) > 1 and all(
+            len(words) == min(2 * i + 1, 7) for i, words in enumerate(rows)
+        ):
+            from pyscf.gto.mole import from_zmatrix
+
+            # placeholder symbols, pyscf does not know every ghost format
+            cartesian = from_zmatrix("\n".join(" ".join(["H"] + w[1:]) for w in rows))
+            lines = [
+                f"{w[0]} {x} {y} {z}" for w, (_, (x, y, z)) in zip(rows, cartesian)
+            ]
 
         for line in lines:
             words = line.split()
@@ -816,8 +836,9 @@ class ParametersQC:
     def get_geometry(self, desired_units="angstrom", ghost="of"):
         """Return the geometry as list of atoms with coordinates.
 
-        The geometry is read from the file if ``geometry`` is the name of an ``.xyz`` file,
-        otherwise it is parsed from the string.
+        The geometry is read from the file if ``geometry`` is the name of an ``.xyz`` or
+        ``.zmat`` file, otherwise it is parsed from the string. A Z-matrix is converted to
+        Cartesian coordinates.
 
         Parameters
         ----------
@@ -835,7 +856,7 @@ class ParametersQC:
         Raises
         ------
         TequilaException
-            If ``geometry`` is None.
+            If there is no geometry (a molecule created from integrals only).
 
         Examples
         --------
@@ -853,25 +874,25 @@ class ParametersQC:
             )
             desired_units = "angstrom"
 
+        if self.geometry is None:
+            raise TequilaException(
+                "this molecule has no geometry (it was created from integrals), geometry-dependent features "
+                "(atoms, nuclear charges, core orbitals, plots, PySCF/Psi4 conversions) are not available"
+            )
+        geomstring = self.geometry
         if self.geometry.split(".")[-1] == "xyz":
             geomstring, comment = self.read_xyz_from_file(self.geometry)
             if self.description == "":
                 self.description = comment
-            return self.convert_to_list(
-                geomstring,
-                initial_units=self.units,
-                desired_units=desired_units,
-                ghost=ghost,
-            )
-        elif self.geometry is not None:
-            return self.convert_to_list(
-                self.geometry,
-                initial_units=self.units,
-                desired_units=desired_units,
-                ghost=ghost,
-            )
-        else:
-            raise TequilaException("Parameters.qc.geometry is None")
+        elif self.geometry.split(".")[-1] == "zmat":
+            with open(self.geometry, "r") as file:
+                geomstring = file.read()
+        return self.convert_to_list(
+            geomstring,
+            initial_units=self.units,
+            desired_units=desired_units,
+            ghost=ghost,
+        )
 
     @staticmethod
     def read_xyz_from_file(filename):
@@ -898,7 +919,7 @@ class ParametersQC:
                 coord += content[2 + i]
             return coord, comment
 
-    def get_xyz(self, desired_units="angstrom", ghost="of") -> str:
+    def get_xyz(self, desired_units="angstrom", ghost="pyscf") -> str:
         """Return the content of an ``.xyz`` file with coordinates in ``desired_units``.
 
         Parameters
@@ -906,7 +927,8 @@ class ParametersQC:
         desired_units : str, optional
             "angstrom" (default) or "bohr".
         ghost : str, optional
-            Ghost atom format, see ``format_element_name``. Default is "of".
+            Ghost atom format, see ``format_element_name``. Default is "pyscf" (``ghost:H``),
+            which is read back as ghost atom; "of" drops the ghost marker.
         """
         geom = self.get_geometry(desired_units=desired_units, ghost=ghost)
         f = ""
@@ -915,6 +937,69 @@ class ParametersQC:
         for at in geom:
             f += f"{at[0]} {at[1][0]} {at[1][1]} {at[1][2]}\n"
         return f
+
+    def get_zmatrix(self, desired_units="angstrom", ghost="pyscf") -> str:
+        """Return the geometry as a Z-matrix.
+
+        Each atom is bonded to the nearest atom before it; the angle and the dihedral refer
+        to the next nearest ones, skipping a dihedral reference in line with the other two.
+
+        Parameters
+        ----------
+        desired_units : str, optional
+            Units of the bond lengths, "angstrom" (default) or "bohr".
+        ghost : str, optional
+            Ghost atom format, see ``format_element_name``. Default is "pyscf" (``ghost:H``),
+            which is read back as ghost atom; "of" drops the ghost marker.
+
+        Returns
+        -------
+        str
+            One atom per line, e.g. ``"O\\nH 1 0.96\\nH 1 0.96 2 104.5"``; angles in degrees.
+
+        See Also
+        --------
+        get_xyz : The geometry in Cartesian coordinates.
+
+        Examples
+        --------
+        >>> mol = sun.Molecule(geometry="O 0 0 0\\nH 0 0 0.96\\nH 0.93 0 -0.24", basis_set="sto-3g")
+        >>> mol.parameters.get_zmatrix()
+        """
+        geometry = self.get_geometry(desired_units=desired_units, ghost=ghost)
+        r = numpy.array([c for _, c in geometry], dtype=float)
+
+        def angle(i, j, k):
+            u, v = r[i] - r[j], r[k] - r[j]
+            cos = u @ v / numpy.linalg.norm(u) / numpy.linalg.norm(v)
+            return numpy.degrees(numpy.arccos(numpy.clip(cos, -1.0, 1.0)))
+
+        rows = []
+        for i, (name, _) in enumerate(geometry):
+            earlier = sorted(range(i), key=lambda j: numpy.linalg.norm(r[i] - r[j]))
+            row = [name]
+            if i > 0:
+                a = earlier[0]
+                row += [a + 1, numpy.linalg.norm(r[i] - r[a])]
+            if i > 1:
+                b = earlier[1]
+                row += [b + 1, angle(i, a, b)]
+            if i > 2:
+                # with a, b and c in line the dihedral is undefined
+                c = next(
+                    (c for c in earlier[2:] if 1e-3 < angle(a, b, c) < 180 - 1e-3),
+                    earlier[2],
+                )
+                # dihedral of i-a-b-c, the sign convention of pyscf's from_zmatrix
+                axis = (r[b] - r[a]) / numpy.linalg.norm(r[b] - r[a])
+                v = r[i] - r[a] - (r[i] - r[a]) @ axis * axis
+                w = r[c] - r[b] - (r[c] - r[b]) @ axis * axis
+                dihedral = numpy.degrees(numpy.arctan2(numpy.cross(axis, v) @ w, v @ w))
+                row += [c + 1, dihedral]
+            rows.append(
+                " ".join(f"{x:.10g}" if isinstance(x, float) else str(x) for x in row)
+            )
+        return "\n".join(rows)
 
 
 @dataclass
@@ -1472,6 +1557,7 @@ class NBodyTensor:
 
         to = self.Ordering(scheme=to)
 
+        tensor_type = type(self.elems)
         if self.ordering == to:
             return self
         elif self.ordering.is_chem():
@@ -1490,6 +1576,8 @@ class NBodyTensor:
             elif to.is_of():
                 self.elems = numpy.einsum("pqsr -> pqrs", self.elems, optimize="greedy")
 
+        # einsum returns a plain array, keep e.g. tq.QTensor
+        self.elems = self.elems.view(tensor_type)
         self.ordering = to
         return self
 
@@ -1732,7 +1820,7 @@ class IntegralManager:
     orbitals : list of OrbitalData, optional
         Orbital properties. Default is one entry per orbital with only the indices set.
     basis_convention : str, optional
-        AO ordering of the orbital coefficients: "pyscf", "psi4", "frayedends", "custom" or
+        AO ordering of the orbital coefficients: "pyscf", "psi4", "nwchem", "frayedends", "custom" or
         None (unknown).
 
     Raises
@@ -1749,7 +1837,7 @@ class IntegralManager:
     _basis_name: str = "unknown"
     _orbital_type: str = "unknown"  # e.g. "hf", "pno", "native"
     # the program whose AO ordering the rows of the orbital coefficients follow, set by the backend
-    # ("pyscf", "psi4", "frayedends"), "custom" for an own AO basis, None if unknown or without AOs
+    # ("pyscf", "psi4", "nwchem", "frayedends"), "custom" for an own AO basis, None if unknown or without AOs
     _basis_convention: str | None = None
     _orbital_coefficients: numpy.ndarray | None = None
     _active_space: ActiveSpaceData | None = None
@@ -1775,9 +1863,16 @@ class IntegralManager:
         self._constant_term = constant_term
         self._basis_name = basis_name
         self._orbital_type = orbital_type
-        if basis_convention not in ("pyscf", "psi4", "frayedends", "custom", None):
+        if basis_convention not in (
+            "pyscf",
+            "psi4",
+            "nwchem",
+            "frayedends",
+            "custom",
+            None,
+        ):
             raise TequilaException(
-                f"unknown basis_convention {basis_convention}, use pyscf, psi4, frayedends, custom or None"
+                f"unknown basis_convention {basis_convention}, use pyscf, psi4, nwchem, frayedends, custom or None"
             )
         self._basis_convention = basis_convention
 

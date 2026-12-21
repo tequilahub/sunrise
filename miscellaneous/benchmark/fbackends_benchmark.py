@@ -15,7 +15,7 @@ first size that takes longer than LIMIT or fails. Run it on an otherwise idle ma
 many physical cores as backends, and never mix machines in one figure.
 
     python miscellaneous/benchmark/fbackends_benchmark.py spa-oo          # run, writes fbackends_benchmark_spa-oo.json and .png
-    python miscellaneous/benchmark/fbackends_benchmark.py spa-oo ffsim    # run only ffsim, the other backends stay in the json
+    python miscellaneous/benchmark/fbackends_benchmark.py spa-oo spex     # run only spex, the other backends stay in the json
 A run keeps the points of its json that reached the minimum and computes only the missing ones; for a
 fair comparison start from an empty json, so that every point comes from the same code and machine.
     python miscellaneous/benchmark/fbackends_benchmark.py upccgsd --plot  # only the figure, from the json

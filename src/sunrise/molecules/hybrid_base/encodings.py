@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import warnings
 from copy import deepcopy
+from itertools import combinations
 
 import numpy
 import openfermion
@@ -145,7 +146,11 @@ class JordanWigner(EB):
         Parameters
         ----------
         fermion_operator : openfermion.FermionOperator or list
-            Operator, or list of ``(((spin_orbital, 1 or 0), ...), coefficient)`` terms.
+            Operator, or list of ``(((spin_orbital, 1 or 0), ...), coefficient)`` terms. For bosonic
+            orbitals on one qubit the particle-conserving terms of a FermionOperator are restricted to
+            the states where they are empty or doubly occupied (terms breaking a pair vanish). In
+            all other terms and in lists, the alpha operators act on the pair and the beta ones are
+            ignored.
 
         Returns
         -------
@@ -179,6 +184,29 @@ class JordanWigner(EB):
         for pair in lista:
             index = pair[0]
             temp = pair[1]
+            bos = {i // 2 for i, _ in index if self.select[i // 2] == "B"}
+            if (
+                bos
+                and not self.two_qubit
+                and type(fermion_operator) is openfermion.FermionOperator
+                and sum(2 * dag - 1 for _, dag in index) == 0  # not for map_state
+            ):
+                # bring the operators of each orbital together, alpha before beta
+                temp *= (-1) ** sum(a[0] > b[0] for a, b in combinations(index, 2))
+                index = sorted(index, key=lambda x: x[0])
+                for i in bos:
+                    alpha, beta = (
+                        sum(2 * dag - 1 for k, dag in index if k == so)
+                        for so in (2 * i, 2 * i + 1)
+                    )
+                    if alpha != beta:  # breaks the pair
+                        temp = 0
+                    elif alpha == 0:  # n_beta = n_alpha = occupation of the pair
+                        index = [(2 * i if k // 2 == i else k, dag) for k, dag in index]
+                    elif alpha < 0:  # the pair is destroyed by a_beta a_alpha
+                        temp *= -1
+                if temp == 0:
+                    continue
             fer = []
             for term in index:
                 if (not self.two_qubit) and (

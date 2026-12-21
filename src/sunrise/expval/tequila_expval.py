@@ -7,6 +7,10 @@ from tequila import BraKet, ExpectationValue, Objective
 from tequila.hamiltonian.paulis import I, from_string
 
 from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
+from sunrise.utils.fermionic_utils import (
+    hcb_restricted_integrals,
+    make_fermionic_hamiltonian,
+)
 
 from .fermionic_braket import FermBraketImpl
 
@@ -51,7 +55,12 @@ def TequilaBraket(braket: FermBraketImpl, *args, **kwargs) -> Objective:
         if operator == "H":
             operator = mol.make_hamiltonian()
         elif operator == "HCB":
-            operator = mol.make_hardcore_boson_hamiltonian()
+            # tequila's HCB Hamiltonian has one qubit per pair: use the restricted integrals, as the fermionic backends do
+            c, h, g = mol.get_integrals(ordering="chem")
+            h, g.elems = hcb_restricted_integrals(h, g.elems)
+            operator = mol.transformation(
+                make_fermionic_hamiltonian(h, g.reorder("of").elems, c)
+            )
         elif operator == "I":
             operator = I([braket.qubits])
         else:

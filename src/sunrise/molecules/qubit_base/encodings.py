@@ -353,7 +353,8 @@ class BravyiKitaevTree(EncodingBase):
 
         The encoding maps the Jordan-Wigner bits linearly, :math:`x \mapsto A x \pmod 2`, so
         :math:`A` is undone with CNOTs (Gaussian elimination over GF(2)). This also gives
-        ``hcb_to_me``.
+        ``hcb_to_me``. ``TaperedBravyiKitaev.me_to_jw`` uses it too, with the rows of its two
+        tapered qubits appended.
         """
         n = 2 * self.n_orbitals
         jw = JordanWigner(
@@ -365,7 +366,11 @@ class BravyiKitaevTree(EncodingBase):
         for k in range(n):
             state = [0] * n
             state[k] = 1
-            A[:, list(jw.map_state(state)).index(1)] = self.map_state(state)
+            bits = list(self.map_state(state))
+            # TaperedBravyiKitaev drops the qubits of the up and of the total parity: they go last
+            A[:, list(jw.map_state(state)).index(1)] = (
+                bits + [1 - k % 2, 1][: n - len(bits)]
+            )
         U = QCircuit()
         for c in range(n):
             if not A[c, c]:
@@ -493,7 +498,20 @@ class BravyiKitaevFast(EncodingBase):
         return U
 
     def me_to_jw(self) -> QCircuit:
-        raise TequilaException(f"{type(self).__name__}::me_to_jw: unimplemented")
+        """Raise: there is no circuit from this encoding to Jordan-Wigner.
+
+        The encoding has one qubit per edge, not per spin orbital, and a fermionic basis state is
+        an entangled code state, not a qubit basis state (see ``prepare_state``). So there is no
+        basis change to Jordan-Wigner, and no ``jw_to_me``, ``me_to_bk`` or ``hcb_to_me`` either.
+
+        Raises
+        ------
+        TequilaException
+            Always.
+        """
+        raise TequilaException(
+            f"{type(self).__name__}::me_to_jw: no circuit, the encoding has one qubit per edge and its basis states are entangled code states"
+        )
 
 
 class TaperedBravyiKitaev(EncodingBase):
@@ -581,7 +599,34 @@ class TaperedBravyiKitaev(EncodingBase):
         return key
 
     def me_to_jw(self) -> QCircuit:
-        raise TequilaException(f"{type(self).__name__}::me_to_jw: unimplemented")
+        r"""Return the circuit from this encoding to Jordan-Wigner.
+
+        The circuit acts on ``2 * n_orbitals`` qubits: the encoding on the first
+        ``2 * n_orbitals - 2``, the two tapered qubits after them in :math:`|0\rangle`. X gates set
+        them to the up and the total electron parity of ``active_fermions`` (as openfermion tapers
+        them), the CNOTs of ``BravyiKitaevTree.me_to_jw`` map to Jordan-Wigner, and CZ gates undo the
+        fermionic sign of openfermion's reordering to up then down spin orbitals.
+
+        Returns
+        -------
+        QCircuit
+
+        Notes
+        -----
+        Only for ``active_orbitals = 2 * n_orbitals``, like ``map_state``.
+        """
+        n = 2 * self.n_orbitals
+        U = QCircuit()
+        if (self.active_fermions + 1) // 2 % 2:
+            U += X(target=n - 2)
+        if self.active_fermions % 2:
+            U += X(target=n - 1)
+        U += BravyiKitaevTree.me_to_jw(self)
+        # the reordering passes down(i) over up(j) for i < j
+        for i in range(self.n_orbitals):
+            for j in range(i + 1, self.n_orbitals):
+                U += Z(target=self.up(j), control=self.down(i))
+        return U
 
 
 class TaperedBinary(EncodingBase):

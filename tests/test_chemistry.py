@@ -1,5 +1,7 @@
 import glob
 import os
+import sys
+import warnings
 
 import numpy
 import openfermion
@@ -19,6 +21,7 @@ from sunrise.molecules.qubit_base.chemistry_tools import CholeskyTensor
 
 HAS_PYSCF = "pyscf" in qc.INSTALLED_QCHEMISTRY_BACKENDS
 HAS_PSI4 = "psi4" in qc.INSTALLED_QCHEMISTRY_BACKENDS
+HAS_NWCHEM = "nwchem" in qc.INSTALLED_QCHEMISTRY_BACKENDS
 HAS_MADNESS = (
     "madness" in qc.INSTALLED_QCHEMISTRY_BACKENDS
     and qc.QuantumChemistryMadness.find_executable() is not None
@@ -40,12 +43,12 @@ def teardown_function(function):
     [os.remove(x) for x in glob.glob("*.dat")]
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="you don't have psi4 or pyscf"
-)
-def test_UR_and_UC():
+def test_UR_and_UC(chemistry_backend):
     mol = sun.Molecule(
-        geometry="h 0.0 0.0 0.0\nH 0.0 0.0 1.5", units="angstrom", basis_set="sto-3g"
+        backend=chemistry_backend,
+        geometry="h 0.0 0.0 0.0\nH 0.0 0.0 1.5",
+        units="angstrom",
+        basis_set="sto-3g",
     )
     mol = mol.use_native_orbitals()
     H = mol.make_hamiltonian()
@@ -93,11 +96,8 @@ def test_base(trafo):
         assert len(eigvals) == 16
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="you don't have psi4 or pyscf"
-)
 @pytest.mark.parametrize("trafo", trafos)
-def test_prepare_reference(trafo):
+def test_prepare_reference(chemistry_backend, trafo):
     if trafo == "BravyiKitaevFast":
         pytest.skip(
             "BravyiKitaevFast needs one qubit per edge between two spin orbitals, N(N-1)/2: 45 for LiH"
@@ -105,7 +105,11 @@ def test_prepare_reference(trafo):
     geometry = "Li 0.0 0.0 0.0\nH 0.0 0.0 1.5"
     basis_set = "sto-3g"
     mol = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set=basis_set, transformation=trafo
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set=basis_set,
+        transformation=trafo,
     )
     H = mol.make_hamiltonian()
     U = mol.prepare_reference()
@@ -114,7 +118,11 @@ def test_prepare_reference(trafo):
     hf_energy = mol.compute_energy("hf")
     assert numpy.isclose(energy, hf_energy, atol=1.0e-4)
     mol = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set=basis_set, transformation=trafo
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set=basis_set,
+        transformation=trafo,
     )
     H = mol.make_hamiltonian()
     U = mol.prepare_reference()
@@ -123,18 +131,28 @@ def test_prepare_reference(trafo):
     assert numpy.isclose(energy, energy2, atol=1.0e-4)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="you don't have psi4 or pyscf"
-)
-def test_orbital_types():
+def test_orbital_types(chemistry_backend):
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 2.0\nH 0.0 0.0 4.0\nH 0.0 0.0 6.0"
 
-    mol1 = sun.Molecule(geometry=geometry, units="angstrom", basis_set="sto-3g")
+    mol1 = sun.Molecule(
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+    )
     mol2 = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set="sto-3g", orbital_type="hf"
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+        orbital_type="hf",
     )
     mol3 = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set="sto-3g", orbital_type="native"
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+        orbital_type="native",
     )
 
     energy = mol1.compute_energy("fci")
@@ -147,16 +165,28 @@ def test_orbital_types():
     # test initialization
     geometry = "Be 0.0 0.0 0.0\nH 0.0 0.0 2.0\nH 0.0 0.0 1.5"
 
-    mol1 = sun.Molecule(geometry=geometry, units="angstrom", basis_set="sto-3g")
+    mol1 = sun.Molecule(
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+    )
     mol2 = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set="sto-3g", orbital_type="hf"
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+        orbital_type="hf",
     )
     mol3 = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set="sto-3g", orbital_type="native"
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+        orbital_type="native",
     )
 
 
-@pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
 @pytest.mark.parametrize(
     "trafo_args",
     [
@@ -171,10 +201,14 @@ def test_orbital_types():
         },
     ],
 )
-def test_transformations(trafo_args):
+def test_transformations(chemistry_backend, trafo_args):
     geomstring = "H 0.0 0.0 0.0\nH 0.0 0.0 0.7"
     molecule = sun.Molecule(
-        geometry=geomstring, units="angstrom", basis_set="sto-3g", **trafo_args
+        backend=chemistry_backend,
+        geometry=geomstring,
+        units="angstrom",
+        basis_set="sto-3g",
+        **trafo_args,
     )
     gs = numpy.linalg.eigvalsh(molecule.make_hamiltonian().to_matrix())[0]
     assert numpy.isclose(gs, -1.1361894540879054)
@@ -183,15 +217,122 @@ def test_transformations(trafo_args):
 @pytest.mark.dependencies
 def test_dependencies():
     for key in qc.SUPPORTED_QCHEMISTRY_BACKENDS:
-        assert key in qc.INSTALLED_QCHEMISTRY_BACKENDS
+        # nwchem is a program with its own workflow
+        assert key in qc.INSTALLED_QCHEMISTRY_BACKENDS or key == "nwchem"
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF,
-    reason="no quantum chemistry backends installed",
-)
-def test_interface():
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_default_backend(nature):
+    # pyscf, also if psi4 and nwchem are installed
+    mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.7", basis_set="sto-3g", nature=nature)
+    assert isinstance(mol, sun.molecules.NATURE_BACKENDS[nature]["pyscf"])
+
+
+@pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_default_backend_nwchem(nature, monkeypatch):
+    # chosen if it is the only one
+    backends = sun.molecules.NATURE_BACKENDS[nature]
+    for k in ("pyscf", "psi4"):
+        monkeypatch.delitem(backends, k, raising=False)
+    mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.7", basis_set="sto-3g", nature=nature)
+    assert isinstance(mol, backends["nwchem"])
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_molecule_without_geometry(nature):
+    # 4-site open Hubbard chain at half filling, given only by its integrals
+    t, U, L = 1.0, 4.0, 4
+    h = numpy.diag(numpy.full(L - 1, -t), 1) + numpy.diag(numpy.full(L - 1, -t), -1)
+    g = numpy.zeros((L,) * 4)
+    for i in range(L):
+        g[i, i, i, i] = U
+    kwargs = {
+        "one_body_integrals": h,
+        "two_body_integrals": g,
+        "nuclear_repulsion": 0.0,
+        "n_electrons": 4,
+        "ordering": "chem",
+        "nature": nature,
+    }
+    mol = sun.Molecule(**kwargs)
+    dummy = sun.Molecule(geometry="He 0 0 0", **kwargs)
+    hubbard = openfermion.fermi_hubbard(1, L, t, U, periodic=False)
+    exact = openfermion.jw_get_ground_state_at_particle_number(
+        openfermion.get_sparse_operator(hubbard), 4
+    )[0]
+    assert mol.n_electrons == 4
+    assert numpy.isclose(mol.compute_energy("fci"), exact)
+    assert numpy.isclose(dummy.compute_energy("fci"), exact)
+    if nature == "qubit":
+        H = openfermion.get_sparse_operator(mol.make_hamiltonian().to_openfermion())
+        assert numpy.isclose(
+            openfermion.jw_get_ground_state_at_particle_number(H, 4)[0], exact
+        )
+    if nature == "fermionic":
+        # the fermionic circuit energy equals the one of the qubit circuit at the same angles
+        braket = sun.Braket(molecule=mol, ket=mol.make_ansatz("UpCCGSD"))
+        variables = {k: 0.1 * (i + 1) for i, k in enumerate(braket.extract_variables())}
+        qmol = sun.Molecule(
+            **{**kwargs, "nature": "qubit"}, transformation="reordered-jordan-wigner"
+        )
+        qubit_energy = tq.ExpectationValue(
+            H=qmol.make_hamiltonian(), U=qmol.make_ansatz("UpCCGSD")
+        )
+        assert numpy.isclose(
+            sun.simulate(braket, variables=variables),
+            tq.simulate(qubit_energy, variables=variables),
+        )
+    with pytest.raises(tq.TequilaException, match="no geometry"):
+        sun.MoleculeToPyscf(mol)
+    del kwargs["n_electrons"]
+    with pytest.raises(tq.TequilaException, match="n_electrons is required"):
+        sun.Molecule(**kwargs)
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_molecule_geometry_and_integrals(nature):
+    geometry = "Li 0 0 0\nH 0 0 1.6"
+    ref = sun.Molecule(geometry=geometry, basis_set="sto-3g", frozen_core=False)
+    c, h, g = ref.get_integrals()
+    # the atoms do not freeze a core in given integrals
+    mol = sun.Molecule(
+        geometry=geometry,
+        basis_set="sto-3g",
+        one_body_integrals=h,
+        two_body_integrals=g,
+        nuclear_repulsion=c,
+        nature=nature,
+    )
+    assert mol.n_electrons == 4
+    assert mol.n_orbitals == 6
+    assert numpy.isclose(mol.compute_energy("fci"), ref.compute_energy("fci"))
+    # more orbitals than the basis of the geometry
+    with pytest.raises(tq.TequilaException, match="do not match"):
+        sun.Molecule(
+            geometry="H 0 0 0\nH 0 0 0.7",
+            basis_set="sto-3g",
+            one_body_integrals=h,
+            two_body_integrals=g,
+            nature=nature,
+        )
+    # more electrons from the atoms than fit into the orbitals
+    with pytest.raises(tq.TequilaException, match="do not fit"):
+        sun.Molecule(
+            geometry="Ne 0 0 0",
+            one_body_integrals=h[:2, :2],
+            two_body_integrals=g.elems[:2, :2, :2, :2],
+            ordering=g.ordering,
+            nature=nature,
+        )
+
+
+def test_interface(chemistry_backend):
     sun.Molecule(
+        backend=chemistry_backend,
         basis_set="sto-3g",
         geometry="data/h2.xyz",
         units="angstrom",
@@ -199,22 +340,14 @@ def test_interface():
     )
 
 
-@pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
-def test_h2_hamiltonian_psi4():
-    do_test_h2_hamiltonian(qc_interface=qc.QuantumChemistryPsi4)
-
-
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
-def test_h2_hamiltonian_pyscf():
-    do_test_h2_hamiltonian(qc_interface=qc.QuantumChemistryPySCF)
-
-
-def do_test_h2_hamiltonian(qc_interface):
-    parameters = sunrise.molecules.qubit_base.chemistry_tools.ParametersQC(
-        geometry="data/h2.xyz", units="angstrom", basis_set="sto-3g"
+def test_h2_hamiltonian(chemistry_backend):
+    mol = sun.Molecule(
+        geometry="data/h2.xyz",
+        units="angstrom",
+        basis_set="sto-3g",
+        backend=chemistry_backend,
     )
-    H = qc_interface(parameters=parameters).make_hamiltonian().to_matrix()
-    vals = numpy.linalg.eigvalsh(H)
+    vals = numpy.linalg.eigvalsh(mol.make_hamiltonian().to_matrix())
     assert numpy.isclose(vals[0], -1.1368354639104123, atol=1.0e-4)
     assert numpy.isclose(vals[1], -0.52718972, atol=1.0e-4)
     assert numpy.isclose(vals[2], -0.52718972, atol=1.0e-4)
@@ -275,36 +408,23 @@ def do_test_ucc(qc_interface, parameters, result, trafo, backend="qulacs"):
     assert numpy.isclose(energy, result, atol=1.0e-3)
 
 
-@pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
-def test_mp2_psi4():
-    # the number might be wrong ... its definetely not what psi4 produces
+def test_mp2_amplitudes(chemistry_backend):
+    # the number might be wrong ... its definetely not what the backends produce
     # however, no reason to expect projected MP2 is the same as UCC with MP2 amplitudes
-    parameters_qc = sunrise.molecules.qubit_base.chemistry_tools.ParametersQC(
-        geometry="data/h2.xyz", units="angstrom", basis_set="sto-3g"
+    mol = sun.Molecule(
+        geometry="data/h2.xyz",
+        units="angstrom",
+        basis_set="sto-3g",
+        backend=chemistry_backend,
     )
-    do_test_mp2(
-        qc_interface=qc.QuantumChemistryPsi4,
-        parameters=parameters_qc,
-        result=-1.1344497203826904,
-    )
-
-
-def do_test_mp2(qc_interface, parameters, result):
-    # check examples for comments
-    psi4_interface = qc_interface(parameters=parameters)
-    psi4_interface.make_hamiltonian()
-
-    amplitudes = psi4_interface.compute_mp2_amplitudes()
+    amplitudes = mol.compute_mp2_amplitudes()
     variables = amplitudes.make_parameter_dictionary()
-
-    U = psi4_interface.make_uccsd_ansatz(
+    U = mol.make_uccsd_ansatz(
         trotter_steps=1, initial_amplitudes=amplitudes, include_reference_ansatz=True
     )
-    H = psi4_interface.make_hamiltonian()
-    O = ExpectationValue(U=U, H=H)
-
+    O = ExpectationValue(U=U, H=mol.make_hamiltonian())
     energy = simulate(objective=O, variables=variables)
-    assert numpy.isclose(energy, result)
+    assert numpy.isclose(energy, -1.1344497203826904)
 
 
 @pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
@@ -348,29 +468,54 @@ def do_test_amplitudes(method, qc_interface, parameters, result):
     assert numpy.isclose(energy, result)
 
 
-@pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
-@pytest.mark.parametrize(
-    "method", ["mp2", "mp3", "mp4", "cc2", "cc3", "ccsd", "ccsd(t)", "cisd", "cisdt"]
-)
-def test_energies_psi4(method):
-    # mp3 needs C1 symmetry
-    parameters_qc = sunrise.molecules.qubit_base.chemistry_tools.ParametersQC(
-        geometry="data/h2.xyz", units="angstrom", basis_set="6-31g"
-    )
-    if method in ["mp3", "mp4"]:
-        psi4_interface = qc.QuantumChemistryPsi4(
-            parameters=parameters_qc, point_group="c1"
-        )
-    else:
-        psi4_interface = qc.QuantumChemistryPsi4(parameters=parameters_qc)
+# LiH/STO-3G
+REFERENCE_ENERGIES = {
+    "hf": -7.861864774,
+    "mp2": -7.874768868,
+    "mp3": -7.879340293,
+    "mp4": -7.881065450,
+    "cisd": -7.882310988,
+    "cisdt": -7.882321352,
+    "ccsd": -7.882313822,
+    "ccsd(t)": -7.882322258,
+    "fci": -7.882324381,
+}
 
-    result = psi4_interface.compute_energy(method=method)
-    assert result is not None
+
+@pytest.mark.parametrize("method", REFERENCE_ENERGIES)
+def test_energies(chemistry_backend, method):
+    if chemistry_backend == "pyscf" and method in ("mp3", "mp4", "cisdt"):
+        pytest.skip(f"the pyscf interface has no {method}")
+    mol = sun.Molecule(
+        geometry="Li 0.0 0.0 0.0\nH 0.0 0.0 1.6",
+        units="angstrom",
+        basis_set="sto-3g",
+        backend=chemistry_backend,
+        frozen_core=False,
+        point_group="c1",  # psi4 needs it for mp3 and mp4
+    )
+    # psi4 uses density fitting in the hf calculation
+    atol = 1.0e-4 if chemistry_backend == "psi4" else 1.0e-6
+    assert numpy.isclose(
+        mol.compute_energy(method), REFERENCE_ENERGIES[method], rtol=0.0, atol=atol
+    )
+
+
+@pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
+@pytest.mark.parametrize("method", ["cc2", "cc3"])
+def test_energies_psi4(method):
+    # only psi4 has these methods
+    mol = sun.Molecule(
+        geometry="data/h2.xyz", units="angstrom", basis_set="6-31g", backend="psi4"
+    )
+    assert mol.compute_energy(method=method) is not None
 
 
 @pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
 def test_restart_psi4():
-    h2 = sun.Molecule(geometry="data/h2.xyz", units="angstrom", basis_set="6-31g")
+    h2 = sun.Molecule(
+        backend="psi4", geometry="data/h2.xyz", units="angstrom", basis_set="6-31g"
+    )
     wfn = h2.logs["hf"].wfn
     h2x = sun.Molecule(
         geometry="data/h2x.xyz", units="angstrom", basis_set="6-31g", guess_wfn=wfn
@@ -410,6 +555,7 @@ def test_restart_psi4():
 )
 def test_psi4_active_spaces(active):
     mol = sun.Molecule(
+        backend="psi4",
         geometry="data/h2o.xyz",
         units="angstrom",
         basis_set="sto-3g",
@@ -450,14 +596,16 @@ def test_rdms_psi4():
     assert numpy.allclose(rdm2, rdm2_ref, atol=1e-8)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize("trafo", trafos)
-def test_rdms_encodings(trafo):
+def test_rdms_encodings(chemistry_backend, trafo):
     # the rdms of the same state do not depend on the encoding
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6"
-    jw = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
+    jw = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend=chemistry_backend)
     mol = sun.Molecule(
-        geometry=geometry, basis_set="sto-3g", backend="pyscf", transformation=trafo
+        geometry=geometry,
+        basis_set="sto-3g",
+        backend=chemistry_backend,
+        transformation=trafo,
     )
     U = {m: m.make_ansatz("UpCCGSD") for m in [jw, mol]}
     variables = {v: 0.1 * (k + 1) for k, v in enumerate(U[jw].extract_variables())}
@@ -467,14 +615,15 @@ def test_rdms_encodings(trafo):
     assert numpy.allclose(jw.rdm2, mol.rdm2, atol=1.0e-6)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
-)
 @pytest.mark.parametrize("geometry", ["H 0.0 0.0 0.0\nH 0.0 0.0 0.7"])
 @pytest.mark.parametrize("trafo", trafos)
-def test_upccgsd(geometry, trafo):
+def test_upccgsd(chemistry_backend, geometry, trafo):
     molecule = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set="sto-3g", transformation=trafo
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+        transformation=trafo,
     )
     if not molecule.supports_ucc():
         pytest.skip(f"{trafo} has no UCC support")
@@ -485,9 +634,8 @@ def test_upccgsd(geometry, trafo):
     assert numpy.isclose(fci, energy2, atol=1.0e-3)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize("trafo", ["TaperedBinary", "ReorderedTaperedBinary"])
-def test_upccd_tapered_binary(trafo):
+def test_upccd_tapered_binary(chemistry_backend, trafo):
     # the HCB qubit of the tapered orbital is implicit, so the HCB doubles into it depend on the occupation
     # of the other orbitals; UpCCD with and without HCB optimization, and HCB-UpCCD with the HCB Hamiltonian,
     # have to give the same energies as in Jordan-Wigner
@@ -499,7 +647,7 @@ def test_upccd_tapered_binary(trafo):
             geometry=geometry,
             basis_set="sto-3g",
             transformation=transformation,
-            backend="pyscf",
+            backend=chemistry_backend,
         ).use_native_orbitals()
         for name, hcb_optimization, H in [
             ("UpCCD", True, mol.make_hamiltonian()),
@@ -516,9 +664,8 @@ def test_upccd_tapered_binary(trafo):
     assert numpy.allclose(energies[:3], energies[3:], atol=1.0e-8)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize("trafo", ["TaperedBinary", "ReorderedTaperedBinary"])
-def test_upccgsd_singles_tapered_binary(trafo):
+def test_upccgsd_singles_tapered_binary(chemistry_backend, trafo):
     # with one explicit orbital per spin the P0 projector of the singles vanishes in the tapered
     # encodings, so the gradients have to come from a shift rule without P0 and match Jordan-Wigner
     gradients = []
@@ -528,7 +675,7 @@ def test_upccgsd_singles_tapered_binary(trafo):
             geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.7",
             basis_set="sto-3g",
             transformation=transformation,
-            backend="pyscf",
+            backend=chemistry_backend,
         )
         U = mol.make_upccgsd_ansatz(name="UpCCGSD")
         if variables is None:
@@ -540,12 +687,12 @@ def test_upccgsd_singles_tapered_binary(trafo):
         assert numpy.isclose(gradients[0][k], gradients[1][k], atol=1.0e-8)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4 or pyscf not found"
-)
-def test_upccgsd_singles():
+def test_upccgsd_singles(chemistry_backend):
     molecule = sun.Molecule(
-        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.7", units="angstrom", basis_set="6-31G"
+        backend=chemistry_backend,
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.7",
+        units="angstrom",
+        basis_set="6-31G",
     )
     H = molecule.make_hamiltonian()
     energy1 = numpy.linalg.eigvalsh(H.to_matrix())[0]
@@ -585,12 +732,12 @@ def do_test_upccgsd(molecule, *args, **kwargs):
 @pytest.mark.parametrize(
     "backend", tq.simulators.simulator_api.INSTALLED_SIMULATORS.keys()
 )
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
-)
-def test_hamiltonian_reduction(backend):
+def test_hamiltonian_reduction(chemistry_backend, backend):
     mol = sun.Molecule(
-        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.7", units="angstrom", basis_set="6-31G"
+        backend=chemistry_backend,
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.7",
+        units="angstrom",
+        basis_set="6-31G",
     )
     hf = mol.compute_energy("hf")
     U = mol.prepare_reference()
@@ -609,9 +756,6 @@ def test_hamiltonian_reduction(backend):
         assert numpy.isclose(E, hf, atol=1.0e-4)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
-)
 @pytest.mark.parametrize("assume_real", [True, False])
 @pytest.mark.parametrize(
     "trafo",
@@ -623,8 +767,9 @@ def test_hamiltonian_reduction(backend):
         "REORDEREDTAPEREDBINARY",
     ],
 )
-def test_fermionic_gates(assume_real, trafo):
+def test_fermionic_gates(chemistry_backend, assume_real, trafo):
     mol = sun.Molecule(
+        backend=chemistry_backend,
         geometry="H 0.0 0.0 0.7\nLi 0.0 0.0 0.0",
         units="angstrom",
         basis_set="sto-3g",
@@ -672,17 +817,15 @@ def test_fermionic_gates(assume_real, trafo):
     assert numpy.isclose(test2, test2x, atol=1.0e-6)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
-)
 @pytest.mark.parametrize("trafo", trafos)
-def test_hcb(trafo):
+def test_hcb(chemistry_backend, trafo):
     if trafo == "BravyiKitaevFast":
         pytest.skip(
             "BravyiKitaevFast needs one qubit per edge between two spin orbitals, N(N-1)/2: 66 for BeH2"
         )
     geomstring = "Be 0.0 0.0 0.0\n H 0.0 0.0 1.6\n H 0.0 0.0 -1.6"
     mol1 = sun.Molecule(
+        backend=chemistry_backend,
         geometry=geomstring,
         units="angstrom",
         active_orbitals=[1, 2, 3, 4, 5, 6],
@@ -697,6 +840,7 @@ def test_hcb(trafo):
     assert numpy.isclose(energy1, -15.527740838656282, atol=1.0e-3)
 
     mol2 = sun.Molecule(
+        backend=chemistry_backend,
         geometry=geomstring,
         units="angstrom",
         active_orbitals=[1, 2, 3, 4, 5, 6],
@@ -714,8 +858,6 @@ def test_hcb(trafo):
 
 
 # cross testing
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-@pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
 @pytest.mark.parametrize("method", ["hf", "mp2", "ccsd", "ccsd(t)", "fci"])
 @pytest.mark.parametrize(
     "geometry",
@@ -726,17 +868,21 @@ def test_hcb(trafo):
     ],
 )
 @pytest.mark.parametrize("basis_set", ["sto-3g"])
-def test_pyscf_methods(method, geometry, basis_set):
+def test_crosscheck_methods(chemistry_backend, method, geometry, basis_set):
     mol = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set=basis_set, backend="psi4"
+        geometry=geometry,
+        units="angstrom",
+        basis_set=basis_set,
+        backend=chemistry_backend,
     )
-
     e1 = mol.compute_energy(method=method)
-    mol = sun.MoleculeFromSunrise(mol=mol, backend="pyscf")
 
+    # pyscf with the integrals of the backend
+    mol = sun.MoleculeFromSunrise(mol=mol, backend="pyscf")
     e2 = mol.compute_energy(method)
     assert numpy.isclose(e1, e2, atol=1.0e-4)
 
+    # and with its own
     mol = sun.Molecule(
         geometry=geometry, units="angstrom", basis_set=basis_set, backend="pyscf"
     )
@@ -745,28 +891,31 @@ def test_pyscf_methods(method, geometry, basis_set):
 
 
 # madness does not use a basis set
-@pytest.mark.parametrize(
-    "backend, basis_set",
-    [
-        pytest.param(
-            "pyscf",
-            "sto-3g",
-            marks=pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found"),
-        ),
-        pytest.param(
-            "psi4",
-            "sto-3g",
-            marks=pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found"),
-        ),
-        pytest.param(
-            "madness",
-            None,
-            marks=pytest.mark.skipif(
-                condition=not HAS_MADNESS, reason="madness not found"
-            ),
-        ),
-    ],
-)
+BACKENDS_AND_BASIS_SETS = [
+    pytest.param(
+        "pyscf",
+        "sto-3g",
+        marks=pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found"),
+    ),
+    pytest.param(
+        "psi4",
+        "sto-3g",
+        marks=pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found"),
+    ),
+    pytest.param(
+        "nwchem",
+        "sto-3g",
+        marks=pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found"),
+    ),
+    pytest.param(
+        "madness",
+        None,
+        marks=pytest.mark.skipif(condition=not HAS_MADNESS, reason="madness not found"),
+    ),
+]
+
+
+@pytest.mark.parametrize("backend, basis_set", BACKENDS_AND_BASIS_SETS)
 def test_fermionic_backends(backend, basis_set, tmp_path, monkeypatch):
     # madness writes its files into the working directory
     monkeypatch.chdir(tmp_path)
@@ -805,28 +954,7 @@ def test_fermionic_backends(backend, basis_set, tmp_path, monkeypatch):
     assert numpy.isclose(result.energy, qmol.compute_energy("fci"), atol=1.0e-5)
 
 
-@pytest.mark.parametrize(
-    "backend, basis_set",
-    [
-        pytest.param(
-            "pyscf",
-            "sto-3g",
-            marks=pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found"),
-        ),
-        pytest.param(
-            "psi4",
-            "sto-3g",
-            marks=pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found"),
-        ),
-        pytest.param(
-            "madness",
-            None,
-            marks=pytest.mark.skipif(
-                condition=not HAS_MADNESS, reason="madness not found"
-            ),
-        ),
-    ],
-)
+@pytest.mark.parametrize("backend, basis_set", BACKENDS_AND_BASIS_SETS)
 def test_hybrid_backends(backend, basis_set, tmp_path, monkeypatch):
     monkeypatch.chdir(tmp_path)
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.75"
@@ -852,6 +980,50 @@ def test_hybrid_backends(backend, basis_set, tmp_path, monkeypatch):
     assert numpy.isclose(result.energy, qmol.compute_energy("fci"), atol=1.0e-5)
 
 
+@pytest.mark.parametrize("backend, basis_set", BACKENDS_AND_BASIS_SETS)
+def test_zmatrix_geometry(backend, basis_set, tmp_path, monkeypatch):
+    monkeypatch.chdir(tmp_path)
+    # the same H4 twisted by a 90 degree dihedral, as Z-matrix and as xyz
+    zmatrix = "H\nH 1 0.75\nH 2 1.5 1 90\nH 3 0.75 2 90 1 90"
+    xyz = "H 0 0 0\nH 0 0 0.75\nH 1.5 0 0.75\nH 1.5 0.75 0.75"
+    zmol, mol = (
+        sun.Molecule(
+            geometry=geometry, basis_set=basis_set, units="angstrom", backend=backend
+        )
+        for geometry in (zmatrix, xyz)
+    )
+    coordinates = [
+        numpy.array([c for _, c in m.parameters.get_geometry()]) for m in (zmol, mol)
+    ]
+    distances = [
+        numpy.linalg.norm(c[:, None] - c[None, :], axis=-1) for c in coordinates
+    ]
+    assert numpy.allclose(*distances)
+    assert zmol.parameters.get_atoms() == mol.parameters.get_atoms()
+    assert numpy.isclose(zmol.compute_energy("fci"), mol.compute_energy("fci"))
+
+    # back to a Z-matrix and again to coordinates: the same molecule, not its mirror image
+    back = numpy.array(
+        [
+            c
+            for _, c in sun.Molecule(
+                geometry=mol.get_zmatrix(),
+                basis_set=basis_set,
+                units="angstrom",
+                backend=backend,
+            ).parameters.get_geometry()
+        ]
+    )
+    original = coordinates[1]
+    assert numpy.allclose(
+        numpy.linalg.norm(back[:, None] - back[None, :], axis=-1), distances[1]
+    )
+    assert numpy.isclose(
+        numpy.linalg.det(back[1:] - back[0]),
+        numpy.linalg.det(original[1:] - original[0]),
+    )
+
+
 def _ground_state_energy(mol):
     # lowest eigenvalue of the hamiltonian, whatever the nature returns
     H = mol.make_hamiltonian()
@@ -861,70 +1033,163 @@ def _ground_state_energy(mol):
     return scipy.sparse.linalg.eigsh(H, k=1, which="SA")[0][0]
 
 
-@pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
-@pytest.mark.parametrize("nature", ["fermionic", "hybrid"])
+@pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
 @pytest.mark.parametrize(
-    "geometry, kwargs",
+    "geometry, basis_set, kwargs",
     [
-        ("Li 0.0 0.0 0.0\nH 0.0 0.0 1.6", {"frozen_core": False}),
-        ("Li 0.0 0.0 0.0\nH 0.0 0.0 1.6", {"frozen_core": True}),
-        ("Li 0.0 0.0 0.0\nH 0.0 0.0 1.6", {"active_orbitals": [0, 1, 2, 5]}),
-        ("H 0.0 0.0 0.0\nH 0.0 0.0 0.75\nghost:H 0.0 0.0 2.0", {}),
+        ("Li 0.0 0.0 0.0\nH 0.0 0.0 1.6", "6-31g", {"frozen_core": True}),
+        (
+            "O 0.0 0.0 0.0\nH 0.0 0.0 0.96",
+            "sto-3g",
+            {"charge": -1, "active_orbitals": [2, 3, 4, 5]},
+        ),
+        ("H 0.0 0.0 0.0\nH 0.0 0.0 0.75\nghost:H 0.0 0.0 2.0", "sto-3g", {}),
     ],
 )
-def test_psi4_natures(nature, geometry, kwargs, tmp_path, monkeypatch):
-    # the three natures share the psi4 interface (Psi4Mixin), so they have to agree with the qubit molecule
-    monkeypatch.chdir(tmp_path)
-    qmol = sun.Molecule(
-        geometry=geometry,
-        basis_set="sto-3g",
-        units="angstrom",
-        backend="psi4",
-        transformation="JordanWigner",
-        **kwargs,
+def test_nwchem_integrals(geometry, basis_set, kwargs):
+    from sunrise.molecules.qubit_base.pyscf_order import _find_order
+
+    kwargs = {"geometry": geometry, "basis_set": basis_set, **kwargs}
+    mol = sun.Molecule(backend="nwchem", **kwargs)
+    ref = sun.Molecule(backend="pyscf", **kwargs)
+
+    # NWChem orders the atomic orbitals differently, bring the pyscf ones into its order
+    m, m_ref = mol.integral_manager, ref.integral_manager
+    order = _find_order(
+        (m.overlap_integrals, m.one_body_integrals),
+        (m_ref.overlap_integrals, m_ref.one_body_integrals),
+        ref.pyscf_molecule,
+        "nwchem",
     )
-    if nature == "hybrid":
-        # all fermionic, same hamiltonian as the qubit molecule
-        kwargs = {**kwargs, "select": "F" * qmol.n_orbitals}
+    assert numpy.allclose(
+        m.two_body_integrals.elems,
+        m_ref.two_body_integrals.elems[numpy.ix_(*[order] * 4)],
+        atol=1.0e-5,
+    )
+    assert numpy.allclose(
+        [o.energy for o in mol.integral_manager.orbitals],
+        [o.energy for o in ref.integral_manager.orbitals],
+        atol=1.0e-5,
+    )
+
+    # frozen orbitals and charge are passed to NWChem, not computed by the base class
+    for method in ["hf", "mp2", "ccsd(t)"]:
+        assert numpy.isclose(
+            mol.compute_energy(method), ref.compute_energy(method), atol=1.0e-5
+        ), method
+        assert method in mol.logs
+
+
+@pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
+def test_nwchem_fallback():
+    # NWChem can only freeze the lowest and highest HF orbitals, the base class computes the other cases
+    kwargs = {"geometry": "Li 0.0 0.0 0.0\nH 0.0 0.0 1.6", "basis_set": "sto-3g"}
+    # (CCSD does not converge with native orbitals)
+    for method, orbitals in (
+        ("ccsd", {"active_orbitals": [0, 1, 2, 5]}),
+        ("hf", {"orbital_type": "native"}),
+    ):
+        mol = sun.Molecule(backend="nwchem", **kwargs, **orbitals)
+        ref = sun.Molecule(backend="pyscf", **kwargs, **orbitals)
+        with pytest.warns(tq.TequilaWarning, match="computed from its integrals"):
+            energy = mol.compute_energy(method)
+        assert numpy.isclose(energy, ref.compute_energy(method), atol=1.0e-5)
+
+
+@pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
+def test_nwchem_environment_not_activated(monkeypatch):
+    # Jupyter kernels and IDEs run the python of an environment without adding it to the PATH
+    monkeypatch.setenv("PATH", "/usr/bin:/bin")
+    if not os.path.exists(os.path.join(sys.prefix, "bin", "nwchem")):
+        pytest.skip("nwchem is not in the environment of python")
     mol = sun.Molecule(
-        geometry=geometry,
-        basis_set="sto-3g",
-        units="angstrom",
-        backend="psi4",
-        nature=nature,
-        **kwargs,
+        geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", backend="nwchem"
+    )
+    assert numpy.isclose(mol.compute_energy("mp2"), -1.129, atol=1.0e-2)
+
+
+@pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
+@pytest.mark.parametrize("basis_set", ["6-31g", "cc-pvdz"])
+def test_janpa_nwchem(basis_set, tmp_path, monkeypatch):
+    # JANPA reads the MOLDEN file of NWChem
+    geometry = "O 0.0 0.0 0.0\nH 0.757 0.586 0.0\nH -0.757 0.586 0.0"
+    kwargs = {"geometry": geometry, "basis_set": basis_set}
+    ref = sun.Molecule(backend="pyscf", **kwargs)
+    ref_clpo, ref_edges = ref.use_CLPO_orbitals_and_edges()
+    ref_hao, ref_hao_edges = ref.use_HAO_orbitals_and_edges()
+
+    mol = sun.Molecule(backend="nwchem", **kwargs)
+    for m in (mol, save_and_load(mol, tmp_path, monkeypatch)):
+        clpo, edges = m.use_CLPO_orbitals_and_edges()
+        hao, hao_edges = m.use_HAO_orbitals_and_edges()
+        assert edges == ref_edges
+        assert hao_edges == ref_hao_edges
+        # noise mixes orbitals of equal occupancy: compare the occupations, not the coefficients
+        for x, x_ref in ((clpo, ref_clpo), (hao, ref_hao)):
+            assert numpy.allclose(
+                x.integral_manager.overlap_integrals,
+                mol.integral_manager.overlap_integrals,
+            )
+            occupations = []
+            for y, hf in ((x, mol), (x_ref, ref)):
+                s = hf.integral_manager.overlap_integrals
+                c = y.integral_manager.orbital_coefficients
+                assert numpy.allclose(c.T @ s @ c, numpy.eye(len(s)), atol=1.0e-5)
+                occupied = hf.integral_manager.orbital_coefficients[:, :5]
+                occupations.append(((occupied.T @ s @ c) ** 2).sum(axis=0))
+            assert numpy.allclose(*occupations, atol=1.0e-5)
+
+
+@pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
+def test_janpa_nwchem_mp2(tmp_path):
+    from janpa.io.molden import MoldenFile
+    from pyscf import mp, scf
+
+    from sunrise.orbital_transformations.CLPO.nwchem_janpa_interface import (
+        _mp2_occupations,
     )
 
-    assert mol.n_orbitals == qmol.n_orbitals
-    assert mol.n_electrons == qmol.n_electrons
-    assert len(mol.parameters.get_geometry_string(ghost="psi4").splitlines()) == len(
-        qmol.parameters.get_geometry_string(ghost="psi4").splitlines()
+    mol = sun.Molecule(
+        geometry="Li 0 0 0\nH 0 0 1.6", basis_set="6-31g", backend="nwchem"
     )
-    c, h, g = mol.get_integrals()
-    qc_, qh, qg = qmol.get_integrals()
-    assert numpy.isclose(c, qc_)
-    assert numpy.allclose(h, qh)
-    assert numpy.allclose(g.elems, qg.elems)
+    (tmp_path / "mol.molden").write_text(mol.molden)
+    occupations = _mp2_occupations(mol, MoldenFile.load(tmp_path / "mol.molden"))
+    rdm1 = mp.MP2(scf.RHF(sun.MoleculeToPyscf(mol)).run()).run().make_rdm1()
+    assert numpy.allclose(occupations, numpy.diag(rdm1), atol=1.0e-5)
+    _, edges = mol.use_CLPO_orbitals_and_edges(use_mp2=True)
+    assert edges == mol.use_CLPO_orbitals_and_edges()[1]
 
-    for method in ["hf", "mp2", "ccsd", "cisd", "fci"]:
-        assert numpy.isclose(mol.compute_energy(method), qmol.compute_energy(method)), (
-            method
+
+@pytest.mark.parametrize("basis_set", ["6-31g", "cc-pvdz"])
+def test_plot_mo(chemistry_backend, basis_set, tmp_path, monkeypatch):
+    # every backend orders the atomic orbitals differently, the plots are the same
+    monkeypatch.chdir(tmp_path)
+
+    def cubes(backend):
+        # frame of psi4, so that it does not turn the molecule
+        mol = sun.Molecule(
+            geometry="O 0 0 0.1\nH 0 0.76 -0.5\nH 0 -0.76 -0.5",
+            basis_set=basis_set,
+            backend=backend,
+            frozen_core=False,
         )
+        sun.plot_MO(mol, filename=backend, orbital=[1, 2, 3, 4])
+        for i in (1, 2, 3, 4):
+            with open(f"{i}_{backend}_MO.cube") as f:
+                # 6 header lines and 3 atoms
+                cube = numpy.array(" ".join(f.readlines()[9:]).split(), dtype=float)
+            yield cube / numpy.linalg.norm(cube)
 
-    if "ghost" not in geometry:
-        # the orbitals with ghost atoms are not canonical, the amplitudes can not be computed
-        amplitudes = mol.compute_amplitudes("mp2")
-        qamplitudes = qmol.compute_amplitudes("mp2")
-        assert numpy.allclose(amplitudes.tIjAb, qamplitudes.tIjAb)
+    for a, b in zip(cubes(chemistry_backend), cubes("pyscf")):
+        assert numpy.isclose(abs(a @ b), 1.0, atol=1.0e-4)
 
-    psi4_options = {"detci__ex_level": 2, "detci__opdm": True, "detci__tpdm": True}
-    mol.compute_rdms(U=None, psi4_method="detci", psi4_options=psi4_options)
-    qmol.compute_rdms(U=None, psi4_method="detci", psi4_options=psi4_options)
-    assert numpy.allclose(mol.rdm1, qmol.rdm1)
-    assert numpy.allclose(mol.rdm2, qmol.rdm2)
 
-    # the hamiltonian of each nature is built from the same (active space) integrals
-    assert numpy.isclose(_ground_state_energy(mol), qmol.compute_energy("fci"))
+@pytest.mark.skipif(condition=not HAS_NWCHEM, reason="nwchem not found")
+def test_nwchem_errors():
+    with pytest.raises(tq.TequilaException, match="NWChem failed"):
+        sun.Molecule(
+            geometry="H 0 0 0\nH 0 0 0.75", basis_set="nonsense", backend="nwchem"
+        )
 
 
 @pytest.mark.skipif(condition=not HAS_MADNESS, reason="madness not found")
@@ -961,7 +1226,6 @@ def test_madness_pno(tmp_path, monkeypatch):
     assert numpy.isclose(result.energy, spa, atol=1.0e-5)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize(
     "geometry",
     [
@@ -970,9 +1234,12 @@ def test_madness_pno(tmp_path, monkeypatch):
         "Be 0.0 0.0 0.0",
     ],
 )
-def test_wfn_fci(geometry):
+def test_wfn_fci(chemistry_backend, geometry):
     mol = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set="sto-3g", backend="pyscf"
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+        backend=chemistry_backend,
     )
     H = mol.make_hamiltonian()
     v, vv = numpy.linalg.eigh(H.to_matrix())
@@ -988,11 +1255,13 @@ def test_wfn_fci(geometry):
     assert numpy.isclose(fci_energy, energy)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-def test_fci_guess_wfn():
+def test_fci_guess_wfn(chemistry_backend):
     geometry = """H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"""
     mol = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set="sto-3g", backend="pyscf"
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+        backend=chemistry_backend,
     ).use_native_orbitals()
 
     H = mol.make_hamiltonian()
@@ -1011,7 +1280,82 @@ def test_fci_guess_wfn():
     assert numpy.isclose(fci_energy, energy)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+def test_fci_without_8fold_symmetry():
+    # Richardson pairing model: a toy Hamiltonian for electron pairs, not a molecule.
+    # Orbital energies are 0..7 and every pair of orbitals exchanges an electron pair with
+    # the same strength -0.5. Only (pq|pq) is non-zero, so (pq|qp) != (pq|pq) and the
+    # integrals have no 8-fold symmetry, unlike those of any real molecule. PySCF's
+    # fci.direct_spin1 gave 0.889170 instead of 8.889170 here (it is only wrong when the CI
+    # space has more than its pspace_size of 400 determinants, i.e. from 7 levels on).
+    n = 8
+    g = numpy.zeros((n,) * 4)
+    for p in range(n):
+        for q in range(n):
+            g[p, q, p, q] = -0.5
+    mol = sun.Molecule(
+        backend="base",
+        geometry="He 0.0 0.0 0.0",
+        basis_set="dummy",
+        nuclear_repulsion=0.0,
+        one_body_integrals=numpy.diag(numpy.arange(n, dtype=float)),
+        two_body_integrals=g,
+        ordering="chem",
+        n_orbitals=n,
+        n_electrons=n,
+    )
+    # exact diagonalization restricted to the sector with n electrons
+    H = openfermion.get_sparse_operator(
+        mol.make_hamiltonian().to_openfermion(), 2 * n
+    ).tocsr()
+    idx = numpy.flatnonzero([i.bit_count() == n for i in range(2 ** (2 * n))])
+    values, vectors = scipy.sparse.linalg.eigsh(H[idx][:, idx], k=2, which="SA")
+    exact = values.min()
+    assert numpy.isclose(exact, 8.889170, atol=1.0e-6)
+    assert numpy.isclose(mol.compute_energy("fci"), exact)
+
+    # wavefunction (the CI vectors of direct_nosym are flat) and excited states
+    energy, wfn = mol.compute_energy("fci", get_wfn=True)
+    assert numpy.isclose(energy, exact)
+    ground_state = numpy.zeros(2 ** (2 * n), dtype=complex)
+    ground_state[idx] = vectors[:, values.argmin()]
+    ground_state = tq.QubitWaveFunction.from_array(
+        ground_state, numbering=tq.BitNumbering.MSB
+    )
+    assert numpy.isclose(abs(wfn.inner(ground_state)) ** 2, 1.0)
+    energies = mol.compute_energy("fci", nroots=2)
+    assert numpy.allclose(sorted(energies), sorted(values))
+
+
+def test_hf_without_8fold_symmetry_warns():
+    # integrals of a pairing model: only (pq|pq) is non-zero, no 8-fold symmetry
+    n = 4
+    g = numpy.zeros((n,) * 4)
+    for p in range(n):
+        for q in range(n):
+            g[p, q, p, q] = -0.5
+    mol = sun.Molecule(
+        backend="base",
+        geometry="He 0.0 0.0 0.0",
+        basis_set="dummy",
+        nuclear_repulsion=0.0,
+        one_body_integrals=numpy.diag(numpy.arange(n, dtype=float)),
+        two_body_integrals=g,
+        ordering="chem",
+        n_orbitals=n,
+        n_electrons=n,
+    )
+    with pytest.warns(tq.TequilaWarning, match="8-fold symmetry"):
+        mol.compute_energy("hf")
+    # FCI supports them, and molecules (8-fold symmetric) do not warn
+    mol.compute_energy("fci")
+    h2 = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.75", basis_set="sto-3g", backend="pyscf"
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", tq.TequilaWarning)
+        h2.compute_energy("hf")
+
+
 @pytest.mark.parametrize("nature", ["fermionic", "hybrid"])
 @pytest.mark.parametrize(
     "geometry, kwargs",
@@ -1022,37 +1366,29 @@ def test_fci_guess_wfn():
         ("H 0.0 0.0 0.0\nH 0.0 0.0 0.75\nghost:H 0.0 0.0 2.0", {}),
     ],
 )
-def test_pyscf_natures(nature, geometry, kwargs):
-    # the three natures share the pyscf interface (PySCFMixin), so they have to agree with the qubit molecule
+def test_natures(chemistry_backend, nature, geometry, kwargs, tmp_path, monkeypatch):
+    # the three natures share the interface of the backend (e.g. PySCFMixin), so they have to agree with the
+    # qubit molecule, and all backends have to agree with pyscf
     # the fermionic wavefunctions are ordered up then down, the hybrid ones as JordanWigner
+    monkeypatch.chdir(tmp_path)
     transformation = (
         "ReorderedJordanWigner" if nature == "fermionic" else "JordanWigner"
     )
     given = {k: list(v) if isinstance(v, list) else v for k, v in kwargs.items()}
+    common = {"geometry": geometry, "basis_set": "sto-3g", "units": "angstrom"}
     qmol = sun.Molecule(
-        geometry=geometry,
-        basis_set="sto-3g",
-        units="angstrom",
-        backend="pyscf",
-        transformation=transformation,
-        **kwargs,
+        backend=chemistry_backend, transformation=transformation, **common, **kwargs
     )
+    ref = sun.Molecule(backend="pyscf", **common, **kwargs)
     # the frozen orbitals are not removed from the list given by the user
     assert kwargs == given
     if nature == "hybrid":
         # all fermionic, same hamiltonian as the qubit molecule
         kwargs = {**kwargs, "select": "F" * qmol.n_orbitals}
-    mol = sun.Molecule(
-        geometry=geometry,
-        basis_set="sto-3g",
-        units="angstrom",
-        backend="pyscf",
-        nature=nature,
-        **kwargs,
-    )
+    mol = sun.Molecule(backend=chemistry_backend, nature=nature, **common, **kwargs)
 
-    assert mol.n_orbitals == qmol.n_orbitals
-    assert mol.n_electrons == qmol.n_electrons
+    assert mol.n_orbitals == qmol.n_orbitals == ref.n_orbitals
+    assert mol.n_electrons == qmol.n_electrons == ref.n_electrons
     assert len(mol.parameters.get_geometry()) == len(qmol.parameters.get_geometry())
     assert [o.irrep for o in mol.integral_manager.orbitals] == [
         o.irrep for o in qmol.integral_manager.orbitals
@@ -1063,36 +1399,57 @@ def test_pyscf_natures(nature, geometry, kwargs):
     assert numpy.allclose(h, qh)
     assert numpy.allclose(g.elems, qg.elems)
 
-    for method in ["hf", "mp2", "cisd", "ccsd", "ccsd(t)", "fci"]:
-        assert numpy.isclose(mol.compute_energy(method), qmol.compute_energy(method)), (
-            method
-        )
-    with pytest.raises(ValueError):
-        mol.compute_energy("not-a-method")
-
-    energy, wfn = mol.compute_fci(get_wfn=True)
-    qenergy, qwfn = qmol.compute_fci(get_wfn=True)
-    assert numpy.isclose(energy, qenergy)
-    assert numpy.isclose(abs(wfn.inner(qwfn)) ** 2, 1.0)
-    assert numpy.allclose(mol.create_ci_vector(wfn), qmol.create_ci_vector(qwfn))
-    # the fci wavefunction as guess is already the solution
-    assert numpy.isclose(mol.compute_fci(ci0=wfn), qenergy)
+    # psi4 uses density fitting in the hf calculation
+    atol = 1.0e-4 if chemistry_backend == "psi4" else 1.0e-5
+    for method in ["hf", "mp2", "cisd", "ccsd", "fci"]:
+        energy = mol.compute_energy(method)
+        assert numpy.isclose(energy, qmol.compute_energy(method)), method
+        # psi4 ignores active spaces it can not represent
+        if chemistry_backend != "psi4" or "active_orbitals" not in kwargs:
+            assert numpy.isclose(
+                energy, ref.compute_energy(method), rtol=0.0, atol=atol
+            ), method
 
     # the hamiltonian of each nature is built from the same (active space) integrals
-    H = mol.make_hamiltonian()
-    if isinstance(H, tq.QubitHamiltonian):
-        H = H.to_openfermion()
-    ground_state_energy, _ = openfermion.get_ground_state(
-        openfermion.get_sparse_operator(H)
-    )
-    assert numpy.isclose(ground_state_energy, qenergy)
+    fci = ref.compute_energy("fci")
+    assert numpy.isclose(_ground_state_energy(mol), fci, atol=1.0e-6)
+
+    if chemistry_backend == "psi4":
+        if "ghost" not in geometry:
+            # the orbitals with ghost atoms are not canonical, the amplitudes can not be computed
+            amplitudes = mol.compute_amplitudes("mp2")
+            qamplitudes = qmol.compute_amplitudes("mp2")
+            assert numpy.allclose(amplitudes.tIjAb, qamplitudes.tIjAb)
+
+        psi4_options = {"detci__ex_level": 2, "detci__opdm": True, "detci__tpdm": True}
+        mol.compute_rdms(U=None, psi4_method="detci", psi4_options=psi4_options)
+        qmol.compute_rdms(U=None, psi4_method="detci", psi4_options=psi4_options)
+        assert numpy.allclose(mol.rdm1, qmol.rdm1)
+        assert numpy.allclose(mol.rdm2, qmol.rdm2)
+    else:
+        with pytest.raises(ValueError):
+            mol.compute_energy("not-a-method")
+        energy, wfn = mol.compute_fci(get_wfn=True)
+        qenergy, qwfn = qmol.compute_fci(get_wfn=True)
+        assert numpy.isclose(energy, qenergy)
+        assert numpy.isclose(abs(wfn.inner(qwfn)) ** 2, 1.0)
+        if chemistry_backend == "pyscf":
+            assert numpy.allclose(
+                mol.create_ci_vector(wfn), qmol.create_ci_vector(qwfn)
+            )
+        # the fci wavefunction as guess is already the solution
+        assert numpy.isclose(mol.compute_fci(ci0=wfn), qenergy)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-def test_fci_nroots():
+def test_fci_nroots(chemistry_backend):
+    if chemistry_backend == "psi4":
+        pytest.skip("the FCI of psi4 returns only the energy")
     geometry = """H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"""
     mol = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set="sto-3g", backend="pyscf"
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+        backend=chemistry_backend,
     )
 
     nroots = 7
@@ -1120,14 +1477,13 @@ def test_fci_nroots():
     assert numpy.allclose(fci_energies[:3], energies[:3])
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-def test_fci_hcb():
+def test_fci_hcb(chemistry_backend):
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.0\nH 0.0 0.0 2.0\nH 0.0 0.0 3.0\nH 0.0 0.0 4.0\nH 0.0 0.0 5.0"
     mol = sun.Molecule(
         geometry=geometry,
         units="angstrom",
         basis_set="sto-3g",
-        backend="pyscf",
+        backend=chemistry_backend,
         transformation="reordered-jordan-wigner",
     ).use_native_orbitals()
 
@@ -1174,12 +1530,14 @@ def test_fci_hcb():
     assert numpy.isclose(fidelity, fidelity_hcb)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-def test_orbital_optimization():
+def test_orbital_optimization(chemistry_backend):
     from sunrise import optimize_orbitals
 
     mol = sun.Molecule(
-        geometry="Li 0.0 0.0 0.0\nH 0.0 0.0 3.0", units="angstrom", basis_set="STO-3G"
+        backend=chemistry_backend,
+        geometry="Li 0.0 0.0 0.0\nH 0.0 0.0 3.0",
+        units="angstrom",
+        basis_set="STO-3G",
     )
 
     circuit = mol.make_upccgsd_ansatz(name="UpCCGD")
@@ -1192,9 +1550,9 @@ def test_orbital_optimization():
     assert numpy.isclose(-7.79860454, result.energy, atol=1.0e-3)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-def test_orbital_transformation():
+def test_orbital_transformation(chemistry_backend):
     mol0 = sun.Molecule(
+        backend=chemistry_backend,
         geometry="Li 0.0 0.0 0.0\nH 0.0 0.0 0.75",
         units="angstrom",
         basis_set="STO-3G",
@@ -1244,11 +1602,9 @@ def test_orbital_transformation():
     "system", ["H 0.0 0.0 0.0\nHe 0.0 0.0 1.3\nH 0.0 0.0 2.6", "Be 0. 0. 0."]
 )
 @pytest.mark.parametrize("core", [[], [0], [0, 1]])
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
-)
-def test_native_active_space(system, core):
+def test_native_active_space(chemistry_backend, system, core):
     mol = sun.Molecule(
+        backend=chemistry_backend,
         geometry=system,
         units="angstrom",
         basis_set="sto-3g",
@@ -1257,21 +1613,31 @@ def test_native_active_space(system, core):
     )
     eival, _eivect = numpy.linalg.eigh(mol.make_hamiltonian().to_matrix())
     mol = sun.Molecule(
-        geometry=system, units="angstrom", basis_set="sto-3g", frozen_core=False
+        backend=chemistry_backend,
+        geometry=system,
+        units="angstrom",
+        basis_set="sto-3g",
+        frozen_core=False,
     ).use_native_orbitals(core=core)
     eival1, _eivect1 = numpy.linalg.eigh(mol.make_hamiltonian().to_matrix())
     assert numpy.allclose(eival, eival1)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
-)
-def test_native_active_space_frozen_core():
+def test_native_active_space_frozen_core(chemistry_backend):
     # frozen, core and active are indices in the active space: no frozen_core=False molecule needed
     geometry = "H 0.0 0.0 0.0\nBe 0.0 0.0 1.3\nH 0.0 0.0 2.6"
-    fc = sun.Molecule(geometry=geometry, units="angstrom", basis_set="sto-3g")
+    fc = sun.Molecule(
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+    )
     full = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set="sto-3g", frozen_core=False
+        backend=chemistry_backend,
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+        frozen_core=False,
     )
     im = fc.integral_manager
     act_tot = [o.idx_total for o in im.orbitals if o.idx is not None]
@@ -1337,12 +1703,13 @@ def test_native_active_space_frozen_core():
         ]
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-@pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
-def test_crosscheck_mp2():
+def test_crosscheck_mp2(chemistry_backend):
     # Be has issues with degeneracies and ordering (t1-t2 is not necessarily 0)
     mol1 = sun.Molecule(
-        geometry="he 0.0 0.0 0.0", units="angstrom", basis_set="6-31G", backend="psi4"
+        geometry="he 0.0 0.0 0.0",
+        units="angstrom",
+        basis_set="6-31G",
+        backend=chemistry_backend,
     )
     mol2 = sun.Molecule(
         geometry="he 0.0 0.0 0.0", units="angstrom", basis_set="6-31G", backend="pyscf"
@@ -1353,11 +1720,12 @@ def test_crosscheck_mp2():
     assert numpy.isclose(numpy.linalg.norm(t2_1.tIjAb - t2_2.tIjAb), 0.0, atol=1.0e-4)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-@pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
-def test_crosscheck_cis():
+def test_crosscheck_cis(chemistry_backend):
     mol1 = sun.Molecule(
-        geometry="he 0.0 0.0 0.0", units="angstrom", basis_set="6-31G", backend="psi4"
+        geometry="he 0.0 0.0 0.0",
+        units="angstrom",
+        basis_set="6-31G",
+        backend=chemistry_backend,
     )
     mol2 = sun.Molecule(
         geometry="he 0.0 0.0 0.0", units="angstrom", basis_set="6-31G", backend="pyscf"
@@ -1371,12 +1739,13 @@ def test_crosscheck_cis():
         assert numpy.isclose(numpy.linalg.norm(x - y), 0.0, atol=1.0e-4)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-@pytest.mark.skipif(condition=not HAS_PSI4, reason="psi4 not found")
-def test_crosscheck_cis_mp2_large():
+def test_crosscheck_cis_mp2_large(chemistry_backend):
     # only energies (degeneracies: orbitals change places)
     mol1 = sun.Molecule(
-        geometry="be 0.0 0.0 0.0", units="angstrom", basis_set="6-31G", backend="psi4"
+        geometry="be 0.0 0.0 0.0",
+        units="angstrom",
+        basis_set="6-31G",
+        backend=chemistry_backend,
     )
     mol2 = sun.Molecule(
         geometry="be 0.0 0.0 0.0", units="angstrom", basis_set="6-31G", backend="pyscf"
@@ -1392,17 +1761,11 @@ def test_crosscheck_cis_mp2_large():
     assert numpy.isclose(e_1, e_2, atol=1.0e-4)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
-)
-def test_spa_ansatz_be():
-    print("\n\n")
-    print(HAS_PSI4)
-    print(HAS_PYSCF)
-    print(not HAS_PSI4 and not HAS_PYSCF)
+def test_spa_ansatz_be(chemistry_backend):
     edges = [(0,), (1, 2, 3, 4)]
     # doing without frozen-core to test explicitly if single-orbital pairs work
     mol = sun.Molecule(
+        backend=chemistry_backend,
         geometry="be 0.0 0.0 0.0",
         units="angstrom",
         basis_set="sto-3g",
@@ -1416,6 +1779,7 @@ def test_spa_ansatz_be():
     energy = result.energy
 
     mol = sun.Molecule(
+        backend=chemistry_backend,
         geometry="be 0.0 0.0 0.0",
         units="angstrom",
         basis_set="sto-3g",
@@ -1434,7 +1798,6 @@ def test_spa_ansatz_be():
         print("a")
 
 
-# @pytest.mark.skipif(condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found")
 @pytest.mark.parametrize("name", ["SPA", "HCB-SPA"])
 @pytest.mark.parametrize("optimize", [True, False])
 @pytest.mark.parametrize(
@@ -1446,11 +1809,9 @@ def test_spa_ansatz_be():
     ],
 )
 @pytest.mark.parametrize("transformation", trafos)
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
-)
-def test_spa_consistency(geometry, name, optimize, transformation):
+def test_spa_consistency(chemistry_backend, geometry, name, optimize, transformation):
     mol = sun.Molecule(
+        backend=chemistry_backend,
         geometry=geometry,
         units="angstrom",
         basis_set="sto-3g",
@@ -1490,18 +1851,17 @@ def test_spa_consistency(geometry, name, optimize, transformation):
     assert numpy.isclose(F, 1.0)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize(
     "transformation", ["BravyiKitaevTree", "ReorderedBravyiKitaevTree"]
 )
-def test_bravyi_kitaev_tree_me_to_jw(transformation):
+def test_bravyi_kitaev_tree_me_to_jw(chemistry_backend, transformation):
     # me_to_jw turns the Hamiltonian into the Jordan-Wigner one (6 spin orbitals, not a power of 2)
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0"
     mol, jw = [
         sun.Molecule(
             geometry=geometry,
             basis_set="sto-3g",
-            backend="pyscf",
+            backend=chemistry_backend,
             charge=1,
             transformation=t,
         )
@@ -1517,12 +1877,36 @@ def test_bravyi_kitaev_tree_me_to_jw(transformation):
     assert numpy.allclose(U @ H @ U.conj().T, H_jw)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="psi4/pyscf not found"
-)
-def test_variable_consistency():
+def test_tapered_bravyi_kitaev_me_to_jw(chemistry_backend):
+    # me_to_jw turns the Hamiltonian, with the tapered qubits in |00>, into the Jordan-Wigner one
+    # in the sector of the up and total electron parity of the molecule
+    geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"
+    mol, jw = [
+        sun.Molecule(
+            geometry=geometry,
+            basis_set="sto-3g",
+            backend=chemistry_backend,
+            transformation=t,
+        )
+        for t in ["TaperedBravyiKitaev", "JordanWigner"]
+    ]
+    n = 2 * mol.n_orbitals
+    U = mol.transformation.me_to_jw()
+    U.n_qubits = n
+    U = U.to_matrix()
+    H = numpy.kron(mol.make_hamiltonian().to_matrix(), numpy.diag([1, 0, 0, 0]))
+    bits = (numpy.arange(2**n)[:, None] >> numpy.arange(n)[::-1]) & 1  # qubit 0 first
+    sector = (bits[:, 0::2].sum(1) % 2 == 0) & (
+        bits.sum(1) % 2 == 0
+    )  # 2 up, 4 electrons
+    H_jw = jw.make_hamiltonian().to_matrix() * numpy.outer(sector, sector)
+    assert numpy.allclose(U @ H @ U.conj().T, H_jw)
+
+
+def test_variable_consistency(chemistry_backend):
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.0\nH 0.0 0.0 2.0\nH 0.0 0.0 3.0"
     mol = sun.Molecule(
+        backend=chemistry_backend,
         geometry=geometry,
         units="angstrom",
         basis_set="sto-3g",
@@ -1541,6 +1925,7 @@ def test_variable_consistency():
     E2 = tq.simulate(E, variables=variables)
 
     mol = sun.Molecule(
+        backend=chemistry_backend,
         geometry=geometry,
         units="angstrom",
         basis_set="sto-3g",
@@ -1563,9 +1948,6 @@ def test_variable_consistency():
     assert numpy.isclose(E2, E4, atol=1.0e-4)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="you don't have psi4 or pyscf"
-)
 @pytest.mark.parametrize(
     "geometry",
     [
@@ -1575,8 +1957,9 @@ def test_variable_consistency():
     ],
 )
 @pytest.mark.parametrize("optimize", [True, False])
-def test_hcb_rdms(geometry, optimize):
+def test_hcb_rdms(chemistry_backend, geometry, optimize):
     mol1 = sun.Molecule(
+        backend=chemistry_backend,
         geometry=geometry,
         units="angstrom",
         basis_set="sto-3g",
@@ -1625,14 +2008,16 @@ def test_hcb_rdms(geometry, optimize):
     assert numpy.isclose(energy1, energy3, atol=1.0e-4)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
 @pytest.mark.parametrize(
     "geometry",
     ["Li 0.0 0.0 0.0\nH 0.0 0.0 3.0", "Be 0.0 0.0 0.0\nH 0.0 0.0 3.0\nH 0.0 0.0 -3.0"],
 )
-def test_orbital_optimization_hcb(geometry):
+def test_orbital_optimization_hcb(chemistry_backend, geometry):
     mol = sun.Molecule(
-        geometry=geometry, units="angstrom", basis_set="sto-3g", backend="pyscf"
+        geometry=geometry,
+        units="angstrom",
+        basis_set="sto-3g",
+        backend=chemistry_backend,
     )
 
     if mol.n_electrons == 4:
@@ -1672,7 +2057,8 @@ def test_orbital_optimization_hcb(geometry):
 
     assert numpy.isclose(opt1.energy, opt2.energy, atol=1.0e-5)
     assert time1 < time2
-    assert (numpy.isclose(opt1.mo_coeff, opt2.mo_coeff, atol=1.0e-5)).all()
+    # the energy hardly depends on some orbital rotations, they converge less tightly
+    assert (numpy.isclose(opt1.mo_coeff, opt2.mo_coeff, atol=1.0e-3)).all()
 
 
 @pytest.mark.parametrize("transformation", trafos)
@@ -1760,15 +2146,16 @@ def test_givens_decomposition(size):
     assert numpy.allclose(unitary, reconstructed_matrix)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="you don't have psi4 or pyscf"
-)
-def test_ghost_atom_far():
+def test_ghost_atom_far(chemistry_backend):
     mol = sun.Molecule(
-        geometry="H 0.0 0.0 0.0\nLi 0.0 0.0 1.", units="angstrom", basis_set="6-31G"
+        backend=chemistry_backend,
+        geometry="H 0.0 0.0 0.0\nLi 0.0 0.0 1.",
+        units="angstrom",
+        basis_set="6-31G",
     )
     fci0 = mol.compute_energy("fci")
     mol = sun.Molecule(
+        backend=chemistry_backend,
         geometry="H 0.0 0.0 0.0\nLi 0.0 0.0 1.\n ghost:H 0. 0. 20.",
         units="angstrom",
         basis_set="6-31G",
@@ -1778,15 +2165,16 @@ def test_ghost_atom_far():
     assert numpy.isclose(fci0, fci1, atol=1.0e-4)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 and not HAS_PYSCF, reason="you don't have psi4 or pyscf"
-)
-def test_ghost_atom():
+def test_ghost_atom(chemistry_backend, tmp_path):
     mol = sun.Molecule(
-        geometry="H 0.0 0.0 0.0\nLi 0.0 0.0 1.", units="angstrom", basis_set="6-31G"
+        backend=chemistry_backend,
+        geometry="H 0.0 0.0 0.0\nLi 0.0 0.0 1.",
+        units="angstrom",
+        basis_set="6-31G",
     )
     fci0 = mol.compute_energy("fci")
     mol = sun.Molecule(
+        backend=chemistry_backend,
         geometry="H 0.0 0.0 0.0\nLi 0.0 0.0 1.\n ghost:Li 0. 0.5 .5",
         units="angstrom",
         basis_set="6-31G",
@@ -1795,10 +2183,20 @@ def test_ghost_atom():
     mol.make_molecule().get_molecular_hamiltonian()  # ensure that openfermion doesn't break with the ghost atom
     assert fci0 > fci1
 
+    # the written geometries are read back with the ghost atom
+    (tmp_path / "lih.xyz").write_text(mol.get_xyz())
+    for geometry in (str(tmp_path / "lih.xyz"), mol.get_zmatrix()):
+        parameters = sunrise.molecules.qubit_base.chemistry_tools.ParametersQC(
+            geometry=geometry, units="angstrom", basis_set="6-31G"
+        )
+        assert parameters.get_atoms(ghost="pyscf") == mol.parameters.get_atoms(
+            ghost="pyscf"
+        )
+        assert parameters.total_n_electrons == mol.parameters.total_n_electrons
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
-def test_ghost_atom_compute_fci_pyscf():
-    # every ghost input (also the psi4 style ones) has to become a ghost in pyscf
+
+def test_ghost_atom_formats(chemistry_backend):
+    # every ghost input has to become a ghost in every backend
     energies = []
     for ghost in [
         "ghost:Li",
@@ -1814,10 +2212,10 @@ def test_ghost_atom_compute_fci_pyscf():
         mol = sun.Molecule(
             geometry=f"H 0.0 0.0 0.0\nH 0.0 0.0 0.75\n{ghost} 0.0 0.0 2.0",
             basis_set="sto-3g",
-            backend="pyscf",
+            backend=chemistry_backend,
         )
         assert mol.n_electrons == 2
-        energies.append(mol.compute_fci())
+        energies.append(mol.compute_energy("fci"))
     assert numpy.allclose(energies, energies[0])
 
 
@@ -1845,13 +2243,12 @@ def test_clpo_pyscf_ao_order():
     assert numpy.allclose(clpo.T @ s @ clpo, numpy.eye(pfmol.nao), atol=1.0e-8)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
-def test_hao_molecule_edges_pyscf():
+def test_hao_molecule_edges(chemistry_backend):
     # the bonds of BeH2 are (Be hybrid, H), the HAOs are the two hybrids followed by the two H s orbitals
     mol = sun.Molecule(
         geometry="Be 0 0 0\nH 0 0 1.326\nH 0 0 -1.326",
         basis_set="sto-3g",
-        backend="pyscf",
+        backend=chemistry_backend,
         active_orbitals=[1, 2, 5, 6],
     )
     hao, edges = sun.CLPO.generate_HAO_molecule_edges(mol)
@@ -1860,8 +2257,15 @@ def test_hao_molecule_edges_pyscf():
     # same orbitals up to order and sign: the two Be hybrids are equivalent, and two HF runs
     # (multithreaded BLAS) can swap them, so each orbital must match one of the other set
     c, c_ref = (m.integral_manager.orbital_coefficients for m in (hao, ref))
-    overlap = abs(c.T @ mol.integral_manager.overlap_integrals @ c_ref)
-    assert numpy.allclose(overlap.max(axis=1), 1.0, atol=1.0e-4)
+    # (psi4 molecules get another AO order than mol)
+    overlap = abs(c.T @ hao.integral_manager.overlap_integrals @ c_ref)
+    # the two equivalent hybrids can also come out rotated into each other: orbitals that match
+    # no single orbital of the other set must span the same space as the unmatched ones there
+    mixed, mixed_ref = (overlap.max(axis=a) < 1.0 - 1.0e-4 for a in (1, 0))
+    assert mixed.sum() == mixed_ref.sum() <= 2
+    assert numpy.allclose(
+        (overlap[numpy.ix_(mixed, mixed_ref)] ** 2).sum(axis=1), 1.0, atol=1.0e-4
+    )
     _, edges = mol.use_HAO_orbitals_and_edges()
     assert edges == [(0, 2), (1, 3)]
 
@@ -1919,21 +2323,40 @@ def test_clpo_uhf_spin_average_pyscf():
     assert all(len(e) == 1 for e in edges)
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 or not HAS_PYSCF, reason="you don't have psi4 and pyscf"
-)
-def test_clpo_psi4():
-    # psi4 orders and orients its AOs differently than pyscf, the CLPOs must be the same orbitals anyway
+@pytest.mark.parametrize("basis_set", ["6-31g", "cc-pvdz"])
+def test_clpo(chemistry_backend, basis_set):
+    # the programs order and orient their AOs differently, the CLPOs must be the same orbitals anyway
     geometry = "O 0.0 0.0 0.0\nH 0.757 0.586 0.0\nH -0.757 0.586 0.0"
     h = []
-    for backend in ["pyscf", "psi4"]:
-        mol = sun.Molecule(geometry=geometry, basis_set="cc-pvdz", backend=backend)
+    for backend in ["pyscf", chemistry_backend]:
+        mol = sun.Molecule(geometry=geometry, basis_set=basis_set, backend=backend)
         mol, edges = mol.use_CLPO_orbitals_and_edges()
         ## The orbitals and edges are adapted to each backed, so they cant be directly
         ## Compared further than via the energy they minimize
         _, energy = sun.SPAFP.spa_solve_graph(mol, edges)
         h.append(energy)
     assert numpy.allclose(h[0], h[1], atol=1.0e-5)
+
+
+@pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
+def test_clpo_psi4_custom_wfn_and_mp2():
+    # both crashed on psi4 molecules: a wfn kwarg was read with getattr on the kwargs dict, and use_mp2 used an
+    # undefined psi4 molecule. Passing the molecule's own SCF wfn must give the default CLPOs
+    geometry = "O 0.0 0.0 0.0\nH 0.757 0.586 0.0\nH -0.757 0.586 0.0"
+    mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="psi4")
+    default, edges = mol.use_CLPO_orbitals_and_edges()
+    custom, custom_edges = mol.use_CLPO_orbitals_and_edges(wfn=mol.ref_wfn)
+    assert custom_edges == edges
+    assert numpy.allclose(
+        custom.integral_manager.orbital_coefficients,
+        default.integral_manager.orbital_coefficients,
+        atol=1.0e-8,
+    )
+    mp2, mp2_edges = mol.use_CLPO_orbitals_and_edges(use_mp2=True)
+    c = mp2.integral_manager.orbital_coefficients
+    s = mp2.integral_manager.overlap_integrals
+    assert numpy.allclose(c.T @ s @ c, numpy.eye(c.shape[1]), atol=1.0e-8)
+    assert len(mp2_edges) == len(edges)
 
 
 @pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
@@ -1968,8 +2391,7 @@ def test_clpo_uhf_spin_average_psi4():
     assert numpy.allclose(out["uhf"][1], out["rhf"][1], atol=1.0e-6)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
-def test_meao_orbitals():
+def test_meao_orbitals(chemistry_backend):
     # the MEAOs only rotate the active orbitals, and the symmetry operations map them onto each other
     pytest.importorskip("MEAO.meao")
     from sunrise.symmetry_adaptation import FockSpaceState, IrrepAssigner
@@ -1977,7 +2399,7 @@ def test_meao_orbitals():
     mol = sun.Molecule(
         geometry="O 0.0 0.0 0.117790\nH 0.0 0.755453 -0.471161\nH 0.0 -0.755453 -0.471161",
         basis_set="sto-3g",
-        backend="pyscf",
+        backend=chemistry_backend,
         frozen_core=True,
     )
     meao_mol = mol.use_MEAO_orbitals()
@@ -1991,14 +2413,13 @@ def test_meao_orbitals():
     assert "A1" in {state.irrep for state in states}
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
-def test_meao_orbitals_complement():
+def test_meao_orbitals_complement(chemistry_backend):
     # beyond the minimal basis the MEAOs are completed by their orthonormal complement
     pytest.importorskip("MEAO.meao")
     mol = sun.Molecule(
         geometry="O 0.0 0.0 0.117790\nH 0.0 0.755453 -0.471161\nH 0.0 -0.755453 -0.471161",
         basis_set="6-31g",
-        backend="pyscf",
+        backend=chemistry_backend,
     )
     mol.use_MEAO_orbitals(inplace=True)
     c = mol.integral_manager.orbital_coefficients
@@ -2007,10 +2428,11 @@ def test_meao_orbitals_complement():
     assert numpy.allclose(c.T @ s @ c, numpy.eye(13), atol=1.0e-8)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
-def test_use_orbitals():
+def test_use_orbitals(chemistry_backend):
     mol = sun.Molecule(
-        geometry="H 0 0 0\nH 0 0 0.7\nH 0 0 1.4\nH 0 0 2.1", basis_set="sto-3g"
+        backend=chemistry_backend,
+        geometry="H 0 0 0\nH 0 0 0.7\nH 0 0 1.4\nH 0 0 2.1",
+        basis_set="sto-3g",
     )
     native = mol.use_native_orbitals().integral_manager.orbital_coefficients
     for name in ("loewdin", "Native"):
@@ -2064,7 +2486,6 @@ def assert_same_psi4(loaded, mol):
     assert numpy.isclose(loaded.compute_energy("fci"), mol.compute_energy("fci"))
 
 
-@pytest.mark.parametrize("backend", ["pyscf", "psi4"])
 @pytest.mark.parametrize(
     "nature, kwargs",
     [
@@ -2073,13 +2494,16 @@ def assert_same_psi4(loaded, mol):
         ("fermionic", {}),
     ],
 )
-def test_save_load(tmp_path, monkeypatch, backend, nature, kwargs):
-    skip_if_not_installed(backend, nature)
+def test_save_load(chemistry_backend, tmp_path, monkeypatch, nature, kwargs):
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"
     mol = sun.Molecule(
-        geometry=geometry, basis_set="sto-3g", backend=backend, nature=nature, **kwargs
+        geometry=geometry,
+        basis_set="sto-3g",
+        backend=chemistry_backend,
+        nature=nature,
+        **kwargs,
     )
-    if backend == "psi4":
+    if chemistry_backend == "psi4":
         loaded = save_and_load_psi4(mol, tmp_path, monkeypatch)
     else:
         loaded = save_and_load(mol, tmp_path, monkeypatch)
@@ -2090,7 +2514,7 @@ def test_save_load(tmp_path, monkeypatch, backend, nature, kwargs):
     if nature == "hybrid":
         assert loaded.select == mol.select
         assert loaded.two_qubit == mol.two_qubit
-    if backend == "psi4":
+    if chemistry_backend == "psi4":
         assert_same_psi4(loaded, mol)
         # psi4 amplitudes from the loaded wavefunction (it is no psi4.core.RHF)
         amplitudes = loaded.compute_amplitudes("ccsd")
@@ -2100,18 +2524,16 @@ def test_save_load(tmp_path, monkeypatch, backend, nature, kwargs):
         )
 
 
-@pytest.mark.parametrize("backend", ["pyscf", "psi4"])
-def test_save_load_transformed_orbitals(tmp_path, monkeypatch, backend):
+def test_save_load_transformed_orbitals(chemistry_backend, tmp_path, monkeypatch):
     # the orbitals, active space and point group of the molecule are kept, not the ones the backend computes
-    skip_if_not_installed(backend)
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5"
     mol = sun.Molecule(
         geometry=geometry,
         basis_set="6-31g",
-        backend=backend,
+        backend=chemistry_backend,
         active_orbitals=[0, 1, 2, 3, 5],
     )
-    if backend == "psi4":
+    if chemistry_backend == "psi4":
         # transform_orbitals returns a base molecule, transform them in place to keep the psi4 one
         n = len(mol.integral_manager.orbitals)
         U = numpy.linalg.qr(numpy.random.default_rng(1).normal(size=(n, n)))[0]
@@ -2122,7 +2544,7 @@ def test_save_load_transformed_orbitals(tmp_path, monkeypatch, backend):
         )[0]
         mol = mol.transform_orbitals(U, name="random")
     mol.point_group = "c2v"
-    if backend == "psi4":
+    if chemistry_backend == "psi4":
         loaded = save_and_load_psi4(mol, tmp_path, monkeypatch)
     else:
         loaded = save_and_load(mol, tmp_path, monkeypatch)
@@ -2142,15 +2564,14 @@ def test_save_load_transformed_orbitals(tmp_path, monkeypatch, backend):
     assert loaded.integral_manager._orbital_type == "random"
     assert loaded.point_group.schoenflies_label == "C2v"
     assert loaded.make_hamiltonian() == mol.make_hamiltonian()
-    if backend == "psi4":
+    if chemistry_backend == "psi4":
         # the psi4 active space (frozen orbitals per irrep) is rebuilt as well
         assert loaded.active_space.frozen_docc == mol.active_space.frozen_docc
         assert loaded.active_space.frozen_uocc == mol.active_space.frozen_uocc
         assert_same_psi4(loaded, mol)
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
-def test_save_load_function_transformation(tmp_path, monkeypatch):
+def test_save_load_function_transformation(chemistry_backend, tmp_path, monkeypatch):
     # a function can not be saved, it is given again when the molecule is loaded
     import openfermion
 
@@ -2161,7 +2582,7 @@ def test_save_load_function_transformation(tmp_path, monkeypatch):
     mol = sun.Molecule(
         geometry=geometry,
         basis_set="sto-3g",
-        backend="pyscf",
+        backend=chemistry_backend,
         transformation=transformation,
     )
     with pytest.warns(Warning, match="can not be saved"):
@@ -2174,15 +2595,30 @@ def test_save_load_function_transformation(tmp_path, monkeypatch):
     assert loaded.make_hamiltonian() == mol.make_hamiltonian()
 
 
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="you don't have pyscf")
-def test_save_load_xyz_geometry(tmp_path, monkeypatch):
-    # the coordinates are stored, not the name of the xyz file
+@pytest.mark.parametrize(
+    "filename, content",
+    [
+        (
+            "h4.xyz",
+            "4\nhydrogen chain\nH 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5\n",
+        ),
+        ("h4.zmat", "H\nH 1 1.5\nH 2 1.5 1 180\nH 3 1.5 2 180 1 0\n"),
+    ],
+)
+def test_save_load_geometry_file(
+    chemistry_backend, filename, content, tmp_path, monkeypatch
+):
+    # the coordinates are stored, not the name of the file
     monkeypatch.chdir(tmp_path)
-    with open("h4.xyz", "w") as f:
-        f.write(
-            "4\nhydrogen chain\nH 0.0 0.0 0.0\nH 0.0 0.0 1.5\nH 0.0 0.0 3.0\nH 0.0 0.0 4.5\n"
-        )
-    mol = sun.Molecule(geometry="h4.xyz", basis_set="sto-3g", backend="pyscf")
+    with open(filename, "w") as f:
+        f.write(content)
+    # description=None used to crash with a geometry file
+    mol = sun.Molecule(
+        geometry=filename,
+        basis_set="sto-3g",
+        backend=chemistry_backend,
+        description=None,
+    )
     H = mol.make_hamiltonian()
     loaded = save_and_load(mol, tmp_path, monkeypatch)
 
@@ -2190,18 +2626,14 @@ def test_save_load_xyz_geometry(tmp_path, monkeypatch):
     assert loaded.make_hamiltonian() == H
 
 
-@pytest.mark.skipif(
-    condition=not HAS_PSI4 or not HAS_PYSCF, reason="you don't have psi4 and pyscf"
-)
-def test_basis_convention(tmp_path):
+def test_basis_convention(chemistry_backend, tmp_path):
     # psi4 and pyscf order the AOs differently, the backend labels its orbital coefficients
     geometry = "H 0.0 0.0 0.0\nLi 0.0 0.0 1.6"
-    for backend in ("psi4", "pyscf"):
-        mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend=backend)
-        assert mol.integral_manager._basis_convention == backend
-        mol.save(tmp_path / "mol.h5")
-        loaded = sun.load_molecule(tmp_path / "mol.h5")
-        assert loaded.integral_manager._basis_convention == backend
+    mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend=chemistry_backend)
+    assert mol.integral_manager._basis_convention == chemistry_backend
+    mol.save(tmp_path / "mol.h5")
+    loaded = sun.load_molecule(tmp_path / "mol.h5")
+    assert loaded.integral_manager._basis_convention == chemistry_backend
     # own integrals are labelled by the user
     integrals = {
         k: getattr(mol.integral_manager, k)
@@ -2297,13 +2729,13 @@ def test_cholesky_integrals(backend, tmp_path, monkeypatch):
     assert loaded.integral_manager.two_body_integrals.tolerance == 1e-8
 
 
-@pytest.mark.parametrize("backend", ["pyscf", "psi4"])
-def test_cholesky_automatic(backend, monkeypatch):
-    skip_if_not_installed(backend)
+def test_cholesky_automatic(chemistry_backend, monkeypatch):
+    if chemistry_backend == "nwchem":
+        pytest.skip("nwchem always computes the exact integrals")
     kwargs = {
         "geometry": "H 0 0 0\nH 0 0 0.74",
         "basis_set": "sto-3g",
-        "backend": backend,
+        "backend": chemistry_backend,
     }
     # small molecules keep the exact integrals
     small = sun.Molecule(**kwargs).integral_manager.two_body_integrals

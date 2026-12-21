@@ -1,3 +1,5 @@
+import time
+
 import numpy
 import pytest
 import tequila as tq
@@ -291,12 +293,8 @@ def test_encodings(transformation, encoding):
         transformation=transformation,
         **encoding,
     )
-    # BravyiKitaevTree and BravyiKitaevFast have no hcb_to_me
-    name = (
-        "SPA"
-        if transformation in ("BravyiKitaevTree", "BravyiKitaevFast")
-        else "UpCCGSD"
-    )
+    # BravyiKitaevFast has no hcb_to_me
+    name = "SPA" if transformation == "BravyiKitaevFast" else "UpCCGSD"
     U_jw = mol_jw.make_ansatz(name)
     variables = {k: 0.1 * (i + 1) for i, k in enumerate(U_jw.extract_variables())}
     E_jw = tq.simulate(
@@ -352,3 +350,98 @@ def test_encodings_spectrum(select):
         assert all(
             numpy.isclose(e, e_jw).any() for e in numpy.linalg.eigvalsh(H.to_matrix())
         )
+
+
+@pytest.mark.parametrize(
+    "transformation,encoding",
+    [
+        ("JordanWigner", {"select": "FBFB"}),
+        ("JordanWigner", {"select": "FBFB", "condense": False}),
+        ("JordanWigner", {"select": "FBFB", "two_qubit": True}),
+        ("JordanWigner", {"select": "FFFF"}),
+        ("ReorderedJordanWigner", {"select": "FBFB"}),
+        ("BravyiKitaev", {"select": "FBFB"}),
+        ("BravyiKitaevTree", {"select": "FBFB"}),
+        ("TaperedBinary", {"select": "FBFB"}),
+        ("TaperedBravyiKitaev", {"select": "FBFB"}),
+    ],
+)
+def test_spinful_rdms(transformation, encoding):
+    # the same state on a hybrid and a qubit molecule, with pairs between the bosonic (1, 3) and fermionic (0, 2)
+    # orbitals and different alpha and beta singles between the fermionic ones
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8"
+    kwargs = {"geometry": geom, "basis_set": "sto-3g", "backend": "pyscf"}
+    mol = sun.Molecule(
+        nature="hybrid", transformation=transformation, **encoding, **kwargs
+    )
+    qmol = sun.Molecule(**kwargs)
+    circuits, rdms = [], []
+    for m in [mol, qmol]:
+        U = m.prepare_reference()
+        for k, indices in enumerate(
+            [
+                [(2, 4), (3, 5)],
+                [(0, 6), (1, 7)],
+                [(0, 4)],
+                [(1, 5)],
+                [(4, 6), (5, 7)],
+                [(0, 2), (1, 3)],
+                [(2, 4), (3, 1)],  # splits a bosonic pair
+            ]
+        ):
+            U += m.make_excitation_gate(indices=indices, angle=0.5 + 0.3 * k)
+        circuits.append(U)
+        rdms.append(m.compute_rdms(U, spin_free=False))
+    (rdm1, rdm2), (ref1, ref2) = rdms
+    assert numpy.allclose(rdm1, ref1, atol=1.0e-6)
+    assert numpy.allclose(rdm2, ref2, atol=1.0e-6)
+    # the spin summation gives the spin-free RDMs
+    sum1, sum2 = mol.rdm_spinsum()
+    rdm1, rdm2 = mol.compute_rdms(circuits[0])
+    assert numpy.allclose(rdm1, sum1, atol=1.0e-6)
+    assert numpy.allclose(rdm2, sum2, atol=1.0e-6)
+
+
+@pytest.mark.parametrize("spin_free", [True, False])
+def test_hybrid_rdms_are_cheaper(spin_free):
+    # the hybrid molecule gives the RDMs of the qubit one with fewer qubits and in less time (about 4x)
+    geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8"
+    rdms, qubits, times = {}, {}, {}
+    for nature in ["qubit", "hybrid"]:
+        mol = sun.Molecule(
+            geometry=geom, basis_set="sto-3g", backend="pyscf", nature=nature
+        )
+        if nature == "hybrid":
+            mol.update_select([1, 2])
+        U = mol.make_ansatz("SPA", edges=[(0, 1), (2, 3)])
+        U += mol.UR(1, 2, numpy.pi / 3)
+        variables = {k: 0.7 for k in U.extract_variables()}
+        qubits[nature] = U.n_qubits
+        times[nature] = []
+        for _ in range(3):  # the fastest run is the least disturbed by the machine
+            start = time.perf_counter()
+            rdms[nature] = mol.compute_rdms(U, variables, spin_free=spin_free)
+            times[nature].append(time.perf_counter() - start)
+    for rdm, ref in zip(rdms["hybrid"], rdms["qubit"]):
+        assert numpy.allclose(rdm, ref, atol=1.0e-6)
+    assert qubits["hybrid"] < qubits["qubit"]
+    assert min(times["hybrid"]) < min(times["qubit"])
+
+
+@pytest.mark.parametrize("nature", ["qubit", "hybrid"])
+@pytest.mark.parametrize("spin_free", [True, False])
+@pytest.mark.parametrize("ordering", ["dirac", "chem", "openfermion"])
+def test_rdms_not_evaluated(nature, spin_free, ordering):
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 1.6",
+        basis_set="sto-3g",
+        backend="pyscf",
+        nature=nature,
+        **({"select": "FB"} if nature == "hybrid" else {}),
+    )
+    U = mol.make_ansatz("SPA", edges=[(0, 1)])
+    variables = {k: 0.4 for k in U.extract_variables()}
+    kwargs = {"spin_free": spin_free, "ordering": ordering}
+    tensors = mol.compute_rdms(U, evaluate=False, **kwargs)
+    for tensor, rdm in zip(tensors, mol.compute_rdms(U, variables, **kwargs)):
+        assert numpy.allclose(tq.simulate(tensor, variables), rdm, atol=1.0e-6)

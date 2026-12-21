@@ -13,7 +13,7 @@ Methods built on SPA-type circuits, which pair up orbitals along the edges of a 
 An SPA circuit factorizes over clusters of orbitals, so its expectation values (usually of the hard-core boson Hamiltonian) can be split into smaller ones.
 Each RDM element is expanded in Pauli strings, $\langle O\rangle_U = \sum_k c_k \langle P_k\rangle_U$, and each $\langle P_k\rangle_U$ is the product of the expectation values on the clusters, $\langle P_{k,0}\rangle_{U_0} \langle P_{k,1}\rangle_{U_1} \cdots$.
 Only these local expectation values are computed, instead of simulating the full system.
-It is qubit based and does not mix with fermionic expectation values for now.
+It works on qubit (hard-core boson / Jordan-Wigner) circuits; fermionic circuits (`FCircuit`) are not decomposed.
 
 - `run_spa` – optimize an SPA circuit together with the orbitals, using the decomposition for the RDMs. `grouping=` sets the clusters: None follows the circuit connectivity, a number groups blocks of about that size, a list sets them by hand.
 - `decompose`, `make_decomposed_clusters`, `make_decomposed_circuits` – split a circuit and its expectation values into independent clusters

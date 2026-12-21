@@ -42,6 +42,7 @@ from .chemistry_tools import (
     to_json_data,
 )
 from .encodings import EncodingBase, known_encodings
+from .pyscf_order import orbital_coefficients_for_pyscf
 
 try:
     # if you are experiencing import errors you need to update openfermion
@@ -93,7 +94,7 @@ class QuantumChemistryBase:
         ``one_body_integrals``, ``two_body_integrals`` and optionally
         ``nuclear_repulsion`` are required. Keys starting with ``transformation__``
         are passed to the encoding.
-        Also ``n_electrons`` (overrides the number from ``parameters``), ``point_group`` and
+        Also ``n_electrons`` (overrides the number from ``parameters``, required without geometry), ``point_group`` and
         ``integral_manager`` (an existing integral manager to reuse).
     """
 
@@ -112,9 +113,16 @@ class QuantumChemistryBase:
         """See the class docstring."""
 
         self.parameters = parameters
-        n_electrons = parameters.total_n_electrons
         if "n_electrons" in kwargs:
             n_electrons = kwargs["n_electrons"]
+        elif parameters.geometry is not None:
+            n_electrons = parameters.total_n_electrons
+        elif "integral_manager" in kwargs:
+            n_electrons = 2 * len(kwargs["integral_manager"].reference_orbitals)
+        else:
+            raise TequilaException(
+                "n_electrons is required for a molecule without geometry, e.g. sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4)"
+            )
 
         if reference_orbitals is None:
             reference_orbitals = [i for i in range(n_electrons // 2)]
@@ -130,7 +138,9 @@ class QuantumChemistryBase:
         # determine frozen core automatically if set
         # only if molecule is computed from scratch and not passed down from above
         overriding_freeze_instruction = (
-            overriding_freeze_instruction or n_electrons != parameters.total_n_electrons
+            overriding_freeze_instruction
+            or parameters.geometry is None
+            or n_electrons != parameters.total_n_electrons
         )
         overriding_freeze_instruction = (
             overriding_freeze_instruction or frozen_orbitals is not None
@@ -205,6 +215,11 @@ class QuantumChemistryBase:
             transformation = molecule.transformation
         parameters = molecule.parameters
         parameters.frozen_core = False
+        if parameters.geometry is None:
+            # without atoms the electron count comes from the reference orbitals
+            kwargs.setdefault(
+                "n_electrons", 2 * len(molecule.integral_manager.reference_orbitals)
+            )
         return cls(
             *args,
             nuclear_repulsion=c,
@@ -263,13 +278,16 @@ class QuantumChemistryBase:
             )
 
         parameters = asdict(self.parameters)
-        if parameters["geometry"].split(".")[-1] == "xyz":
+        if (parameters["geometry"] or "").split(".")[-1] == "xyz":
             # keep the coordinates instead of the file name, the file is not around where the molecule is loaded
             parameters["geometry"], comment = self.parameters.read_xyz_from_file(
                 parameters["geometry"]
             )
             if not parameters["description"]:
                 parameters["description"] = comment
+        elif (parameters["geometry"] or "").split(".")[-1] == "zmat":
+            with open(parameters["geometry"], "r") as file:
+                parameters["geometry"] = file.read()
 
         transformation = None
         if isinstance(self.transformation, EncodingBase):
@@ -918,9 +936,10 @@ class QuantumChemistryBase:
         see ``CholeskyTensor``; a ``CholeskyTensor`` given as ``two_body_integrals`` is kept as it is.
         """
 
-        n_electrons = self.parameters.total_n_electrons
-        if "n_electrons" in kwargs:
-            n_electrons = kwargs["n_electrons"]
+        # no default in get: total_n_electrons needs atoms, which integral-only molecules lack
+        n_electrons = kwargs.get("n_electrons")
+        if n_electrons is None:
+            n_electrons = self.parameters.total_n_electrons
 
         assert "one_body_integrals" in kwargs
         assert "two_body_integrals" in kwargs
@@ -1160,14 +1179,23 @@ class QuantumChemistryBase:
         return generate_loewdin_molecule(self, inplace=inplace, core=core, **kwargs)
 
     def get_xyz(self) -> str:
-        """Return the geometry as a string in xyz format."""
-        geom = self.parameters.get_geometry()
-        f = ""
-        f += f"{len(geom)}\n"
-        f += f"{self.parameters.name}\n"
-        for at in geom:
-            f += f"{at[0]} {at[1][0]} {at[1][1]} {at[1][2]}\n"
-        return f
+        """Return the geometry in xyz format, in angstrom, ghost atoms as ``ghost:H``.
+
+        See Also
+        --------
+        ParametersQC.get_xyz : Other units and ghost atom formats.
+        """
+        return self.parameters.get_xyz()
+
+    def get_zmatrix(self) -> str:
+        """Return the geometry as a Z-matrix, in angstrom and degrees, ghost atoms as ``ghost:H``.
+
+        See Also
+        --------
+        get_xyz : The geometry in Cartesian coordinates, also of a molecule given as Z-matrix.
+        ParametersQC.get_zmatrix : How the reference atoms are chosen.
+        """
+        return self.parameters.get_zmatrix()
 
     def get_spa_edges(self, use_active: bool = True, **kwargs):
         """Return the SPA edges determined by the pure Python JANPA CLPO algorithm.
@@ -1414,7 +1442,7 @@ class QuantumChemistryBase:
     ):
         """Return the molecule in Maximally Entangled Atomic Orbitals (MEAO).
 
-        The orbitals come from the original MEAO code (installed separately, see the README),
+        The orbitals come from the original MEAO code (installed separately, see the README of ``orbital_transformations``),
         through ``sunrise.orbital_transformations.MEAO.generate_MEAO_molecule``.
 
         Parameters
@@ -1426,7 +1454,7 @@ class QuantumChemistryBase:
             Update the current molecule instead of returning a new one. Default is False.
         **kwargs
             Passed on to ``generate_MEAO_molecule``, e.g. ``minao`` (the reference basis of the MEAOs,
-            default ``"minao"``) or ``pyscf_object``.
+            by default ``"minao"``, with ``"sto-3g"`` where it lacks shells, e.g. 2p on Be) or ``pyscf_object``.
 
         Returns
         -------
@@ -1528,9 +1556,9 @@ class QuantumChemistryBase:
         if self._point_group is None:
             # the point group only depends on the nuclei, so the basis is not needed (it can be custom)
             pyscf_mol = pyscf.gto.M(
-                atom=str(self.parameters.geometry),
+                atom=self.parameters.get_geometry(ghost="pyscf"),
+                unit="angstrom",
                 charge=self.parameters.charge,
-                unit=self.parameters.units,
                 symmetry=True,
                 verbose=0,
             )
@@ -1615,10 +1643,10 @@ class QuantumChemistryBase:
             self.point_group, self.parameters.get_geometry()
         )
         pyscf_mol = pyscf.gto.M(
-            atom=str(self.parameters.geometry),
+            atom=self.parameters.get_geometry(ghost="pyscf"),
+            unit="angstrom",
             basis=self.parameters.basis_set,
             charge=self.parameters.charge,
-            unit=self.parameters.units,
             verbose=0,
         )
         S_ao = pyscf_mol.intor("int1e_ovlp")
@@ -1628,7 +1656,7 @@ class QuantumChemistryBase:
         n_ao = pyscf_mol.nao_nr()
 
         # the matrices are written in the orbitals the states are written in, signs included
-        C_mo = numpy.asarray(self.integral_manager.orbital_coefficients)[
+        C_mo = orbital_coefficients_for_pyscf(self, pyscf_mol)[
             :, [orbital.idx_total for orbital in self.orbitals]
         ]
 
@@ -1750,17 +1778,17 @@ class QuantumChemistryBase:
         >>> irreps = mol.compute_orbital_irreps()
         """
         pyscf_mol = pyscf.gto.M(
-            atom=str(self.parameters.geometry),
+            atom=self.parameters.get_geometry(ghost="pyscf"),
+            unit="angstrom",
             basis=self.parameters.basis_set,
             symmetry=True,
             symmetry_subgroup=self.abelian_point_group.schoenflies_label,
             charge=self.parameters.charge,
-            unit=self.parameters.units,
             verbose=0,
         )
-        orbital_coefficients = numpy.asarray(
-            self.integral_manager.orbital_coefficients
-        )[:, [orbital.idx_total for orbital in self.orbitals]]
+        orbital_coefficients = orbital_coefficients_for_pyscf(self, pyscf_mol)[
+            :, [orbital.idx_total for orbital in self.orbitals]
+        ]
 
         labels = pyscf.symm.label_orb_symm(
             pyscf_mol, pyscf_mol.irrep_name, pyscf_mol.symm_orb, orbital_coefficients
@@ -1913,8 +1941,8 @@ class QuantumChemistryBase:
 
         Spin orbitals are labeled ``2i`` (up) and ``2i+1`` (down) in every encoding. The number
         operator is transformed as a whole, so it also works for ``BravyiKitaevFast``,
-        which maps only parity-preserving operators, and ``TaperedBinary``. Not supported: the
-        qubit ``TaperedBravyiKitaev`` and bosonic orbitals.
+        which maps only parity-preserving operators, ``TaperedBinary`` and bosonic orbitals of
+        hybrid molecules. Not supported: the qubit ``TaperedBravyiKitaev``.
 
         Parameters
         ----------
@@ -3339,10 +3367,18 @@ class QuantumChemistryBase:
                 return molx.compute_energy(method=method, **kwargs)
 
     def compute_fci(self, *args, **kwargs):
-        """Raise NotImplementedError, FCI is only implemented in the PySCF backend."""
-        raise NotImplementedError(
-            "compute_fci only implemented for the 'pyscf' backend"
-        )
+        """Compute the FCI energy, and the wavefunction with ``get_wfn=True``, with PySCF from the integrals of the molecule.
+
+        See ``PySCFMixin.compute_fci`` for the arguments and returns.
+        """
+        from sunrise.molecules import NATURE_BACKENDS
+
+        # fermionic molecules have no transformation, their wavefunctions are ordered differently
+        nature = "fermionic" if self.transformation is None else "qubit"
+        if "pyscf" not in NATURE_BACKENDS[nature]:
+            raise TequilaException("PySCF needs to be installed to compute FCI")
+        molx = NATURE_BACKENDS[nature]["pyscf"].from_tequila(self)
+        return molx.compute_fci(*args, **kwargs)
 
     def compute_fock_matrix(self):
         """Return the closed-shell Fock matrix in the current orbital basis."""
@@ -3675,9 +3711,10 @@ class QuantumChemistryBase:
             qop = self.transformation(of_operator)
             # qop = QubitHamiltonian(self.transformation(of_operator))
             real, _imag = qop.split(hermitian=True)
-            if real:
+            # operators breaking the pair of a bosonic orbital (hybrid molecules) are zero
+            if real or not qop:
                 return real
-            elif not real:
+            else:
                 raise TequilaException(
                     f"Qubit Hamiltonian does not have a Hermitian part. Operator ={of_operator}"
                 )
