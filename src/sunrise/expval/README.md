@@ -42,7 +42,9 @@ E = sun.Braket(ket=U, mol=mol)  # <U|H|U>: the Hamiltonian is the default operat
 result = sun.minimize(
     E, silent=True, backend="fqe"
 )  # or "spex", "tcc", "ffsim", "qulacs"
-wfn = sun.simulate(U, variables=result.variables, backend="spex")  # final wavefunction
+wfn = sun.simulate(
+    U, variables=result.variables, backend="spex"
+)  # final wavefunction: a FermionicWaveFunction (sparse with spex, a CI vector with ffsim, fqe and tcc)
 
 S = sun.Braket(ket=U, bra=HF, operator="I", mol=mol)  # overlap <HF|U>
 op = FermionOperator(
