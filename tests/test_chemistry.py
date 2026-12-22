@@ -1,4 +1,5 @@
 import glob
+import itertools
 import os
 import sys
 import warnings
@@ -296,6 +297,47 @@ def test_molecule_without_geometry(nature):
 
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
 @pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
+def test_molecule_from_fermion_operator(nature):
+    # the Hamiltonian of a molecule, written with creation and annihilation operators,
+    # gives the same molecule as its geometry
+    geometry = "H 0 0 0\nH 0 0 1.5\nH 0 0 3.0\nH 0 0 4.5"
+    ref = sun.Molecule(geometry=geometry, basis_set="sto-3g", nature=nature)
+    c, h, g = ref.get_integrals(ordering="openfermion")
+    a, ad = sun.annihilation_op, sun.creation_op
+    n = ref.n_orbitals
+    H = c
+    for p, q, s in itertools.product(range(n), range(n), range(2)):
+        H += ad(2 * p + s, h[p, q]) * a(2 * q + s)
+    for p, q, r, t, s, u in itertools.product(*[range(n)] * 4, range(2), range(2)):
+        H += (
+            ad(2 * p + s, 0.5 * g.elems[p, q, r, t])
+            * ad(2 * q + u)
+            * a(2 * r + u)
+            * a(2 * t + s)
+        )
+    mol = sun.Molecule(hamiltonian=H, n_electrons=4, nature=nature)
+    assert numpy.isclose(mol.compute_energy("fci"), ref.compute_energy("fci"))
+    energies = []
+    for m in (mol, ref):
+        U_circuit = m.make_ansatz("UpCCGSD")
+        variables = {
+            k: 0.1 * (i + 1) for i, k in enumerate(U_circuit.extract_variables())
+        }
+        energies.append(
+            sun.simulate(sun.ExpectationValue(U=U_circuit, mol=m), variables=variables)
+        )
+    assert numpy.isclose(*energies)
+    with pytest.raises(tq.TequilaException, match="not spin-adapted"):
+        # one-body term of spin up only
+        sun.Molecule(
+            hamiltonian=-(ad(0) * a(2) + ad(2) * a(0)),
+            n_electrons=2,
+            nature=nature,
+        )
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("nature", ["qubit", "fermionic", "hybrid"])
 def test_molecule_geometry_and_integrals(nature):
     geometry = "Li 0 0 0\nH 0 0 1.6"
     ref = sun.Molecule(geometry=geometry, basis_set="sto-3g", frozen_core=False)
@@ -360,11 +402,12 @@ def test_h2_hamiltonian(chemistry_backend):
 @pytest.mark.parametrize(
     "backend, trafo",
     [
-        # the symbolic simulator is slow
-        pytest.param(k, t, marks=pytest.mark.slow) if k == "symbolic" else (k, t)
+        (k, t)
         for k in tequila.simulators.simulator_api.INSTALLED_SIMULATORS
         for t in trafos
-        if (k, t) != ("symbolic", "BravyiKitaev")
+        # the symbolic simulator takes minutes on the Bravyi-Kitaev circuits (6 qubits for BravyiKitaevFast),
+        # the other simulators cover them
+        if not (k == "symbolic" and t in ("BravyiKitaev", "BravyiKitaevFast"))
     ],
 )
 def test_ucc_psi4(trafo, backend):

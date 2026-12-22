@@ -1,6 +1,7 @@
 import importlib.util
 import random
 import sys
+import warnings
 from unittest import mock
 
 import numpy as np
@@ -63,14 +64,7 @@ def test_spa(geom, backend):
         "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
     ],
 )
-# TODO: don't mark tequila slow when tequilahub/tequila#479 is in tequila master
-@pytest.mark.parametrize(
-    "backend",
-    [
-        pytest.param(b, marks=pytest.mark.slow if b == "tequila" else ())
-        for b in INSTALLED_FERMIONIC_BACKENDS
-    ],
-)
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_upccsd(geom, backend):
     mol = sun.Molecule(
         geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
@@ -257,14 +251,7 @@ def test_mapped_variables(geom, backend):
         "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
     ],
 )
-# TODO: don't mark tequila slow when tequilahub/tequila#479 is in tequila master
-@pytest.mark.parametrize(
-    "backend",
-    [
-        pytest.param(b, marks=pytest.mark.slow if b == "tequila" else ())
-        for b in INSTALLED_FERMIONIC_BACKENDS
-    ],
-)
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_optimize_orbitals(geom, backend):
     snmol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f", backend="pyscf")
     snmol, edges = snmol.use_CLPO_orbitals_and_edges()
@@ -277,11 +264,16 @@ def test_optimize_orbitals(geom, backend):
     tqmol = sun.CLPO.generate_CLPO_molecule(tqmol)
     snU = snmol.make_ansatz("SPA", edges=edges)
     tqU = tqmol.make_ansatz("HCB-SPA", edges=edges)
+    # the "tequila" backend computes the RDMs of each CASSCF step one braket per element (BeH2: about 30 s per step):
+    # one step on both sides checks the same RDMs and rotations as the converged run
+    kwargs = {}
+    if backend == "tequila":
+        kwargs["pyscf_arguments"] = {"max_cycle_macro": 1, "max_cycle_micro": 3}
     snopt = sun.optimize_orbitals(
-        molecule=snmol, circuit=snU, backend=backend, silent=True
+        molecule=snmol, circuit=snU, backend=backend, silent=True, **kwargs
     )
     tqopt = sun.optimize_orbitals(
-        molecule=tqmol, circuit=tqU, use_hcb=True, silent=True
+        molecule=tqmol, circuit=tqU, use_hcb=True, silent=True, **kwargs
     )
     assert isclose(snopt.energy, tqopt.energy)
 
@@ -627,6 +619,74 @@ def test_backends_match(backend, phases):
     assert isclose(expected.inner(wfn), 1)
 
 
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
+def test_fermionic_wavefunction(backend):
+    # the CI vector stands for the same state as the up-then-down QubitWaveFunction
+    qwfn = tq.QubitWaveFunction.from_string("0.6|11001100> - 0.8|10101010>")
+    fwfn = sun.FermionicWaveFunction(qwfn)  # n_orb and nelec are inferred
+    dwfn = sun.FermionicWaveFunction(qwfn, dense=True)  # the CI vector of the sector
+    assert (fwfn.n_orb, fwfn.nelec) == (4, (2, 2)) and not fwfn.dense and dwfn.dense
+    assert len(dwfn._state) == 36 and fwfn.isclose(dwfn) and dwfn.isclose(fwfn)
+    assert sun.FermionicWaveFunction.from_string(str(qwfn)).isclose(qwfn)
+    assert fwfn.isclose(qwfn) and qwfn.isclose(fwfn)
+    assert fwfn.to_qubit_wavefunction().isclose(qwfn)
+    assert isclose(fwfn.inner(2.0 * fwfn), 2.0)
+    with pytest.raises(tq.TequilaException):
+        fwfn[0b1] = 1.0  # one electron
+    with pytest.raises(tq.TequilaException):
+        dwfn[0b1] = 1.0
+
+    mol = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.9\nH 0.0 0.0 1.8\nH 0.0 0.0 2.7",
+        basis_set="sto-3g",
+        nature="f",
+    )
+    U = mol.make_ansatz("UpCCGSD")
+    variables = {v: 0.1 * i for i, v in enumerate(U.extract_variables())}
+    for initial_state in [qwfn, fwfn, dwfn]:
+        U.initial_state = initial_state
+        wfn = sun.simulate(U, variables, backend=backend, n_orb=4)
+        E = sun.simulate(
+            Braket(ket=U, operator="H", mol=mol), variables, backend=backend
+        )
+        if initial_state is qwfn:
+            expected_wfn, expected_E = wfn, E
+    assert isclose(expected_wfn.inner(wfn), 1)
+    assert isclose(np.real(E), np.real(expected_E))
+    if backend != "tequila":
+        assert isinstance(wfn, sun.FermionicWaveFunction)
+
+
+@pytest.mark.parametrize(
+    "backend", [b for b in INSTALLED_FERMIONIC_BACKENDS if b != "tequila"]
+)
+def test_fermionic_backends_return_fermionic_wavefunctions(backend):
+    # sampled counts and the empty state are fermionic wavefunctions too
+    U = sun.FCircuit(initial_state="1.0|11001100>") + sun.gates.UC(0, 2, "a")
+    counts = sun.simulate(U, {"a": 0.7}, backend=backend, n_orb=4, samples=200)
+    assert isinstance(counts, sun.FermionicWaveFunction)
+    assert isclose(sum(v for _, v in counts.raw_items()), 200)
+    with warnings.catch_warnings():
+        warnings.simplefilter(
+            "ignore"
+        )  # fqe and tcc warn about the missing initial state
+        empty = sun.simulate(sun.FCircuit(), {}, backend=backend, n_orb=4)
+    assert isinstance(empty, sun.FermionicWaveFunction) and empty.length() == 0
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+def test_spex_wavefunction_leaves_the_sector():
+    # spex is sparse and fixes only the electron number: a spin flip gives a state of another (n_alpha, n_beta)
+    U = sun.FCircuit(initial_state="1.0|1010>")
+    U += sun.gates.FermionicExcitation(indices=[(0, 3)], variables="a")
+    wfn = sun.simulate(U, {"a": 0.4}, backend="spex", n_orb=2)
+    assert isinstance(wfn, sun.FermionicWaveFunction) and not wfn.dense
+    assert isclose(abs(wfn[0b0101]), np.cos(0.2)) and isclose(
+        abs(wfn[0b1100]), np.sin(0.2)
+    )
+    assert isclose(wfn.norm(), 1)
+
+
 @pytest.mark.parametrize("angle", [-0.5, 7.0])
 @pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_fixed_angle_equals_variable(backend, angle):
@@ -955,19 +1015,18 @@ def test_fcircuit_noise_device_reach_tequila(fake_noise_simulator):
 def test_minimize_noise_device_reach_tequila(fake_noise_simulator):
     mol, U, _ = _h2_upccd()
     noise = BitFlip(0.1, 1)
-    with (
-        mock.patch.object(sn_minimize, "tq_compile") as tq_compile,
-        mock.patch.object(sn_minimize, "tminimize") as tminimize,
-    ):
+    with mock.patch.object(sn_minimize, "tminimize") as tminimize:
         sun.minimize(Braket(molecule=mol, ket=U), samples=100, noise=noise)
-    # the braket and its gradient terms are compiled for qiskit (the fallback), with the noise
-    assert tq_compile.call_count > 0
-    for c in tq_compile.call_args_list:
-        assert c.kwargs["noise"] is noise
-        assert c.kwargs["samples"] == 100
-        assert c.kwargs["backend"] == "qiskit"
-    # tequila's minimize compiles again, so it must keep the noise simulator
-    assert tminimize.call_args.kwargs["backend"] == "qiskit"
+    # noise picks the tequila backend: the braket reaches tequila's minimize as a qubit expectation value,
+    # with the noise, the samples and qiskit (the fallback noise simulator)
+    kwargs = tminimize.call_args.kwargs
+    assert all(
+        isinstance(arg, tq.objective.objective.ExpectationValueImpl)
+        for arg in kwargs["objective"].args
+    )
+    assert kwargs["noise"] is noise
+    assert kwargs["samples"] == 100
+    assert kwargs["backend"] == "qiskit"
     if HAS_SPEX:
         with pytest.raises(tq.TequilaException):
             sun.minimize(

@@ -30,6 +30,22 @@ U += gates.FermionicExcitation(
 U += gates.PairFSwap(0, 3)  # swap orbitals 0 and 3, both spins
 ```
 
+**Fermionic wavefunctions**
+
+`FermionicWaveFunction` is a `QubitWaveFunction` for a fixed number of electrons that never stores the $2^N$ qubit states. Write it as a sum of determinants (spin orbitals up then down, qubit 0 first); the number of orbitals and electrons follow from it.
+
+```python
+wfn = sun.FermionicWaveFunction.from_string("0.6|11001100> - 0.8|10101010>")
+wfn.n_orb, wfn.nelec  # (4, (2, 2))
+U = sun.FCircuit(initial_state=wfn) + gates.UC(0, 2, "x")
+```
+
+It is **sparse** by default, a dictionary of the determinants with an amplitude, which is what the `spex` backend takes and returns; only the electron number is fixed, so spin-flip gates are fine.
+The backends that work on dense vectors, `ffsim`, `fqe` and `tcc`, return the **CI vector** of one $(n_\alpha, n_\beta)$ sector (`wfn.dense` is True), and `compute_fci(get_wfn=True)` does too for up-then-down molecules.
+A CI vector is built with `FermionicWaveFunction(q, dense=True)` or from an array, `FermionicWaveFunction(civec, n_orb=2, nelec=(1, 1))` (alpha-string address times the number of beta strings plus beta-string address, strings in increasing order).
+Both can be used wherever a `QubitWaveFunction` is, and as the initial state of any backend. A CI vector can not leave its sector: setting an amplitude outside it raises.
+`to_qubit_wavefunction()` converts either to a plain sparse `QubitWaveFunction`.
+
 **Custom generators**
 
 `GenericFermionicOperation(G, theta)` takes an openfermion `FermionOperator` $G$ on interleaved spin orbitals (even up, odd down).
@@ -68,5 +84,27 @@ print(U)
 <p align="center"><img src="example_circuit.png" width="360" alt="Example circuit"/></p>
 
 *Circuit from the snippet, drawn with [`sunrise.graphical`](../graphical): SPA pair excitations on (0,1) and (2,3), then an orbital rotation `UR(1, 2)` (circles) and a pair excitation `UC(1, 2)` (hexagons).*
+
+**Operators**
+
+`operators.py` builds fermionic operators (OpenFermion `FermionOperator`) on interleaved spin orbitals (`2*i` up, `2*i+1` down):
+`sun.creation_op(p)`, `sun.annihilation_op(p)`, `sun.number_op(p)` and the spin operators `sun.operators.sz_op(n)`, `sp_op`, `sm_op`, `s2_op` for `n` orbitals.
+`operator_from_integrals(c, h, g)` and `integrals_from_operator(H)` convert between a Hamiltonian and its spin-independent one- and two-body coefficients (OpenFermion ordering); the latter raises if the operator is not spin-adapted, not hermitian, complex or beyond two-body.
+`jordan_wigner(H)` maps an operator to qubits (qubit `k` is spin orbital `k`), matching `FCircuit.to_qcircuit()` without a molecule.
+`exact_energy(H, n_particles)` gives the exact ground-state energy with `n_particles` particles (PySCF's Davidson solver, or sparse diagonalization if the coefficients of `H` depend on the spin).
+A Hamiltonian written this way needs no molecule: `sun.ExpectationValue(U=U, H=H)` takes the orbitals from `H` and the particles from `U.initial_state`, and `sun.Molecule(hamiltonian=H, n_electrons=N)` gives the full molecule toolbox.
+
+```python
+mol = sun.Molecule(
+    geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", nature="fermionic"
+)
+c, h, g = mol.get_integrals(ordering="openfermion")
+H = sun.operators.operator_from_integrals(
+    c, h, g.elems
+)  # or term by term with sun.creation_op
+print(sun.operators.exact_energy(H, n_particles=2))
+U = mol.make_ansatz("UpCCGSD")
+E = sun.ExpectationValue(U=U, H=H)  # no mol
+```
 
 **See also:** [Givens rotation example](../../../examples/givens_rotation/givens_rotation.py) · [orbital rotator tests](../../../tests/test_Orbital_Rotator.py)

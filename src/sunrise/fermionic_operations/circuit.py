@@ -9,7 +9,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable
 from copy import deepcopy
 
-from numpy import argwhere, eye, isclose, kron, ndarray, pi
+from numpy import eye, isclose, kron, ndarray, pi
 from openfermion import FermionOperator, normal_ordered
 from tequila import (
     BitNumbering,
@@ -162,12 +162,7 @@ class FCircuit:
         """int or None : number of electrons in the initial state, None if there is no initial state."""
         if self.initial_state is None:
             return None
-        elif isinstance(self.initial_state._state, dict):
-            return bin(next(iter(self.initial_state._state.keys())))[2:].count("1")
-        else:
-            return bin(argwhere(self.initial_state._state > 1.0e-6)[0][0])[2:].count(
-                "1"
-            )
+        return next(self.initial_state.keys()).integer.bit_count()
 
     @n_qubits.setter
     def n_qubits(self, other):
@@ -451,10 +446,7 @@ class FCircuit:
         if self.initial_state is other.initial_state:
             return True
         # shortcut: dense (array) states are not compared, that costs O(2^n); compare them if that bug shows up
-        if not (
-            isinstance(self.initial_state._state, dict)
-            and isinstance(other.initial_state._state, dict)
-        ):
+        if self.initial_state._dense or other.initial_state._dense:
             return True
         if self.initial_state.n_qubits != other.initial_state.n_qubits:
             return False
@@ -889,6 +881,8 @@ class FCircuit:
             fermion-to-qubit transformation.
         transformation : callable, optional
             Function ``transformation(FCircuit) -> QCircuit``. Used if no molecule is given.
+            Without both, the Jordan-Wigner encoding is used, qubit ``k`` is spin orbital ``k``
+            (interleaved), as ``sun.operators.jordan_wigner`` maps operators.
 
         Returns
         -------
@@ -897,8 +891,7 @@ class FCircuit:
         Raises
         ------
         TequilaException
-            If neither argument is given or (hybrid molecules) a gate
-            breaks an electron pair of a bosonic orbital.
+            If a gate breaks an electron pair of a bosonic orbital (hybrid molecules).
         AssertionError
             If the molecule has no qubit transformation (a fermionic molecule).
 
@@ -973,8 +966,15 @@ class FCircuit:
         elif transformation is not None:
             return transformation(U)
         else:
-            raise TequilaException(
-                "No Possible to transform from FCircuit to QCircuit without further information"
+            # Jordan-Wigner, qubit k is spin orbital k, as sun.operators.jordan_wigner maps operators;
+            # imported here since sunrise.molecules imports this module
+            from sunrise.molecules import placeholder_molecule
+
+            n_electrons = self.n_electrons or 0
+            return self.to_qcircuit(
+                placeholder_molecule(
+                    (self.n_qubits + 1) // 2, n_electrons, transformation="JordanWigner"
+                )
             )
 
     def _verify_state(self):

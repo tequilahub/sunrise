@@ -214,52 +214,22 @@ class FermionicGateImpl(gates.QubitExcitationImpl):
             aux = dcontrol[0]
             ctr = deepcopy(dcontrol)
             ctr.pop(0)
+            # += appends in place, + would copy every gate of the circuit built so far
+            half = {"target": target, "dcontrol": ctr, "control": control}
             if case:
-                U += (
-                    self.cCRy(
-                        target=target,
-                        dcontrol=ctr,
-                        angle=angle / 2,
-                        case=1,
-                        control=control,
-                    )
-                    + gates.H(aux)
-                    + gates.CNOT(target, aux)
-                )
-                U += (
-                    self.cCRy(
-                        target=target,
-                        dcontrol=ctr,
-                        angle=-angle / 2,
-                        case=0,
-                        control=control,
-                    )
-                    + gates.CNOT(target, aux)
-                    + gates.H(aux)
-                )
+                U += self.cCRy(angle=angle / 2, case=1, **half)
+                U += gates.H(aux)
+                U += gates.CNOT(target, aux)
+                U += self.cCRy(angle=-angle / 2, case=0, **half)
+                U += gates.CNOT(target, aux)
+                U += gates.H(aux)
             else:
-                U += (
-                    gates.H(aux)
-                    + gates.CNOT(target, aux)
-                    + self.cCRy(
-                        target=target,
-                        dcontrol=ctr,
-                        angle=-angle / 2,
-                        case=0,
-                        control=control,
-                    )
-                )
-                U += (
-                    gates.CNOT(target, aux)
-                    + gates.H(aux)
-                    + self.cCRy(
-                        target=target,
-                        dcontrol=ctr,
-                        angle=angle / 2,
-                        case=1,
-                        control=control,
-                    )
-                )
+                U += gates.H(aux)
+                U += gates.CNOT(target, aux)
+                U += self.cCRy(angle=-angle / 2, case=0, **half)
+                U += gates.CNOT(target, aux)
+                U += gates.H(aux)
+                U += self.cCRy(angle=angle / 2, case=1, **half)
             return U
 
     def fermionic_excitation(
@@ -336,7 +306,10 @@ class FermionicGateImpl(gates.QubitExcitationImpl):
                 + gates.Rz(numpy.pi / 2, target=lfrom[-1])
                 + gates.H(lfrom[-1])
             )
-        return Upair + Uladder + Ur + Uladder.dagger() + Upair2
+        U = QCircuit()
+        for part in (Upair, Uladder, Ur, Uladder.dagger(), Upair2):
+            U += part
+        return U
 
     def __str(self):
         if self.indices is not None:

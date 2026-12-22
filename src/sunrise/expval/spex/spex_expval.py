@@ -1,7 +1,9 @@
 """Fermionic backend ``"spex"``: sunrise's own sparse wavefunction simulator.
 
 States are stored as sparse dictionaries {bitstring: amplitude} in
-up-then-down spin orbital ordering.
+up-then-down spin orbital ordering. The wavefunctions it takes and returns are
+sparse ``FermionicWaveFunction`` objects: only the electron number is fixed, so
+gates that flip a spin are fine.
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from tequila.objective.objective import Objective, Variables
 from tequila.utils.bitstrings import BitNumbering, reverse_int_bits
 
 from sunrise.fermionic_operations.circuit import FCircuit
+from sunrise.fermionic_operations.wavefunction import FermionicWaveFunction
 from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
 
 from ..fermionic_braket import FermBraketImpl
@@ -229,7 +232,7 @@ class SpexExpval:
 
     @property
     def init_state(self) -> tuple:
-        """tuple of QubitWaveFunction : initial states of bra and ket. Setting it sets both."""
+        """tuple of FermionicWaveFunction : initial states of bra and ket. Setting it sets both."""
         return self.__civect_to_qwvf(self._init_state_bra), self.__civect_to_qwvf(
             self._init_state_ket
         )
@@ -251,8 +254,12 @@ class SpexExpval:
         """
         return self.ket if self.is_diagonal else [self.bra, self.ket]
 
-    def __civect_to_qwvf(self, state_dict: dict) -> QubitWaveFunction:
-        return _civect_to_qwvf(state_dict, 2 * self.norb)
+    def __civect_to_qwvf(self, state_dict: dict) -> FermionicWaveFunction:
+        return FermionicWaveFunction(
+            {k: v for k, v in state_dict.items() if abs(v) > _ZERO_TOL},
+            self.norb,
+            (self.n_alpha, self.n_beta),
+        )
 
     def __qwvf_to_civect(self, wvf: QubitWaveFunction) -> dict:
         return _qwvf_to_civect(wvf, 2 * self.norb)
@@ -688,7 +695,7 @@ def _apply_circuit_to_state(state: dict, circuit, dvars: dict) -> dict:
 
 def spex_circuit_simulator(
     U, variables, n_orb=None, **backend_kwargs
-) -> QubitWaveFunction:
+) -> FermionicWaveFunction:
     """Simulate an FCircuit with spex and return the final wavefunction.
 
     Parameters
@@ -705,8 +712,9 @@ def spex_circuit_simulator(
 
     Returns
     -------
-    QubitWaveFunction
-        Final state.
+    FermionicWaveFunction
+        Final state, sparse: only the determinants that are reached are stored. Its ``nelec``
+        is that of the first determinant of the initial state, ``(0, 0)`` for the vacuum.
     """
     if n_orb is None:
         n_orb = int(ceil((U.max_qubit() + 1) / 2))
@@ -728,5 +736,10 @@ def spex_circuit_simulator(
             if isinstance(k, Variable):
                 dvars[k] = val
 
+    # the sector of the first determinant of the initial state, alpha in the low n_orb bits
+    key = next(iter(state), 0)
+    nelec = ((key & ((1 << n_orb) - 1)).bit_count(), (key >> n_orb).bit_count())
     state = _apply_circuit_to_state(state, U, dvars)
-    return _civect_to_qwvf(state, n_qubits)
+    return FermionicWaveFunction(
+        {k: v for k, v in state.items() if abs(v) > _ZERO_TOL}, n_orb, nelec
+    )

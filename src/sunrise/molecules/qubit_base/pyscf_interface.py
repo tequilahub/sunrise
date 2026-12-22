@@ -224,8 +224,9 @@ class PySCFMixin:
         Parameters
         ----------
         get_wfn : bool, optional
-            If True, also return the FCI wavefunction(s) as sparse ``QubitWaveFunction``,
-            holding only the CI amplitudes.
+            If True, also return the FCI wavefunction(s): a ``FermionicWaveFunction`` (the CI
+            vector) for up-then-down orderings, otherwise a sparse ``QubitWaveFunction`` holding
+            only the CI amplitudes.
         ci0 : numpy.ndarray or tq.QubitWaveFunction, optional
             Initial guess (full Fock space vector, Jordan-Wigner encoding),
             converted with ``create_ci_vector``.
@@ -241,6 +242,10 @@ class PySCFMixin:
             The total energy (including nuclear repulsion); with ``get_wfn=True``
             the tuple ``(energy, wavefunction)``. If ``nroots > 1``, energies and
             wavefunctions are lists.
+
+        See Also
+        --------
+        sunrise.FermionicWaveFunction : The wavefunction returned for up-then-down orderings.
 
         Examples
         --------
@@ -290,22 +295,20 @@ class PySCFMixin:
                         alpha_str_b = bin(alpha_str)[2:].zfill(norb)
                         merged_str = int(alpha_str_b, 2)
                         wfn[merged_str] = fcivec[i, i]
+                elif self._up_then_down:
+                    # local import: sunrise.fermionic_operations imports the molecules
+                    from sunrise.fermionic_operations import FermionicWaveFunction
+
+                    # the CI vector of pyscf has the layout of FermionicWaveFunction
+                    wfn = FermionicWaveFunction(fcivec, norb, (nelec // 2, nelec // 2))
                 else:
-                    beta_strs = alpha_strs.copy()
                     wfn = QubitWaveFunction(2 * norb, numbering=BitNumbering.LSB)
                     for i, alpha_str in enumerate(alpha_strs):
-                        for j, beta_str in enumerate(beta_strs):
-                            if not self._up_then_down:
-                                merged_str, phase = _merge_alpha_beta_strs(
-                                    alpha_str, beta_str, norb
-                                )
-                                wfn[merged_str] = phase * fcivec[i, j]
-                            else:
-                                alpha_str_b = bin(alpha_str)[2:].zfill(norb)
-                                beta_str_b = bin(beta_str)[2:].zfill(norb)
-                                merged_str_b = alpha_str_b + beta_str_b
-                                merged_str = int(merged_str_b, 2)
-                                wfn[merged_str] = fcivec[i, j]
+                        for j, beta_str in enumerate(alpha_strs):
+                            merged_str, phase = _merge_alpha_beta_strs(
+                                alpha_str, beta_str, norb
+                            )
+                            wfn[merged_str] = phase * fcivec[i, j]
                 wfns.append(wfn)
             if not ("nroots" in kwargs and kwargs["nroots"] > 1):
                 return energies[0], wfns[0]

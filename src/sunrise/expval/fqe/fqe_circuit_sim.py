@@ -6,18 +6,14 @@ from warnings import warn
 
 import numpy as np
 from tequila import (
-    BitNumbering,
-    BitStringLSB,
     Objective,
-    QubitWaveFunction,
     TequilaWarning,
     Variable,
     simulate,
 )
 from tequila.objective.objective import Variables
 
-from sunrise.fermionic_operations import FCircuit
-from sunrise.molecules.qubit_base import Molecule
+from sunrise.fermionic_operations import FCircuit, FermionicWaveFunction
 
 try:
     from fqe.util import sort_configuration_keys
@@ -27,7 +23,7 @@ except ImportError:
 
 def fqe_circuit_simulatorU(
     U: FCircuit, variables: Variables, n_orb: int | None = None, **backend_kwargs
-) -> QubitWaveFunction:
+) -> FermionicWaveFunction:
     """Simulate an FCircuit with FQE and return the final wavefunction.
 
     Parameters
@@ -44,25 +40,25 @@ def fqe_circuit_simulatorU(
 
     Returns
     -------
-    QubitWaveFunction
-        Final state.
+    FermionicWaveFunction
+        Final state, the CI vector of the sector. Empty without initial state.
     """
+    from sunrise.molecules import placeholder_molecule
+
     from .. import Braket
     from ..minimize import compile
 
     if n_orb is None:
         n_orb = int(np.ceil((U.max_qubit() + 1) / 2))
-    res = QubitWaveFunction(n_qubits=2 * n_orb, numbering=BitNumbering.MSB, dense=False)
-
     if U.n_electrons is None:
         warn("FCircuit with no initial_state provided.", TequilaWarning)
-        return res
+        return FermionicWaveFunction(n_orb=n_orb, nelec=(0, 0))
 
     U = U.to_upthendown(norb=n_orb)
 
     EV = Braket(
         ket=U,
-        mol=__generate_dummy_mol(n_orb=n_orb, n_elec=U.n_electrons),
+        mol=placeholder_molecule(n_orb, U.n_electrons),
         backend_kwargs=backend_kwargs,
         operator=None,
     )
@@ -71,38 +67,21 @@ def fqe_circuit_simulatorU(
     _ = EV(variables)
     state = EV.ket_time_evolved
 
+    # the FQE wavefunction has the single sector (n_electrons, S_z = 0)
+    res = FermionicWaveFunction(
+        n_orb=n_orb, nelec=(U.n_electrons // 2, U.n_electrons // 2)
+    )
     config_in_order = sort_configuration_keys(state.sectors())
     for key in config_in_order:
         self = state._civec[key]
         for inda in range(self._core.lena()):
-            alpha_str = self._core.string_alpha(inda)
+            alpha_str = int(self._core.string_alpha(inda))
             for indb in range(self._core.lenb()):
-                beta_str = self._core.string_beta(indb)
-
-                wfn = BitStringLSB.from_binary(
-                    bin(beta_str)[2:].zfill(n_orb) + bin(alpha_str)[2:].zfill(n_orb),
-                    nbits=2 * n_orb,
-                )
-                res[wfn.to_integer(numbering=BitNumbering.LSB)] = self.coeff[inda, indb]
+                beta_str = int(self._core.string_beta(indb))
+                # FQE orders its strings differently, the key places them in the up-then-down qubits
+                res[alpha_str | beta_str << n_orb] = self.coeff[inda, indb]
 
     return res
-
-
-def __generate_dummy_mol(n_orb: int, n_elec: int):
-    """Return a molecule with zero integrals and ``n_elec`` electrons, only used to build the braket."""
-    h = np.zeros(shape=(n_orb, n_orb))
-    g = np.zeros(shape=(n_orb, n_orb, n_orb, n_orb))
-    geo = "".join([f"H 0. 0. {i}\n" for i in range(n_orb)])
-    return Molecule(
-        transformation="reordered-jordan-wigner",
-        geometry=geo,
-        basis_set="custom",
-        n_electrons=n_elec,
-        nuclear_repulsion=0,
-        one_body_integrals=h,
-        two_body_integrals=g,
-        units="a",
-    )
 
 
 def map_variables(x: list[Variable, Objective], dvariables: dict):

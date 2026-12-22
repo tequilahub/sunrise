@@ -16,6 +16,7 @@ from .gates import (
     PairFSwap,
     Phase,
 )
+from .wavefunction import FermionicWaveFunction
 
 
 def load_circuit(filename: str) -> FCircuit | QCircuit:
@@ -46,6 +47,7 @@ __all__ = [
     "FCircuit",
     "FSwap",
     "FermionicExcitation",
+    "FermionicWaveFunction",
     "GenericFermionicOperation",
     "Givens",
     "PairFSwap",

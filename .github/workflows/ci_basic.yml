@@ -11,6 +11,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # tequila follows the branch under test: master for master, devel for everything else
+      TEQUILA_REF: ${{ (github.base_ref || github.ref_name) == 'master' && 'master' || 'devel' }}
     strategy:
       matrix:
         python-version: ['3.10', '3.11', '3.12', '3.13']
@@ -41,6 +44,7 @@ jobs:
           # one thread per xdist worker, otherwise the OpenMP threads of 4 workers fight for the 4 cores
           OMP_NUM_THREADS: 1
         run: |
+          pip install git+https://github.com/tequilahub/tequila.git@$TEQUILA_REF
           pip install -e .
           pip install pytest pytest-xdist
           cd tests
