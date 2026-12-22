@@ -88,7 +88,7 @@ Each module in [`src/sunrise`](src/sunrise) has a short README with an introduct
 | Module | What it does |
 |---|---|
 | [molecules](src/sunrise/molecules) | `Molecule` object: qubit, fermionic and hybrid representations |
-| [fermionic_operations](src/sunrise/fermionic_operations) | fermionic gates and circuits (`FCircuit`) |
+| [fermionic_operations](src/sunrise/fermionic_operations) | fermionic gates and circuits (`FCircuit`), fermionic operators (`sun.creation_op`, `sun.annihilation_op`, spin operators, FCI of an operator) |
 | [expval](src/sunrise/expval) | expectation values, fermionic backends, orbital optimization |
 | [ADAPT](src/sunrise/ADAPT) | adaptive circuit construction (ADAPT-VQE) |
 | [orbital_transformations](src/sunrise/orbital_transformations) | orbital bases, also by name with `mol.use_orbitals`: native (Löwdin) orbitals, CLPO and HAO, MEAO |
@@ -103,7 +103,7 @@ Each module in [`src/sunrise`](src/sunrise) has a short README with an introduct
 | [utils](src/sunrise/utils) | internal helpers |
 
 # Examples
-The [examples](examples/) folder has scripts for most modules, for instance the [hybrid molecule](examples/hybrid_molecule/README_example.py), [CLPO orbitals](examples/CLPO_orbitals), [ADAPT](examples/ADAPT), the [circuit visualizer](examples/circuit_visualizer) and the [valence bond embedding](examples/VB_embedding/embedding.py).
+The [examples](examples/) folder has scripts for most modules, for instance the [hybrid molecule](examples/hybrid_molecule/README_example.py), [CLPO orbitals](examples/CLPO_orbitals), [ADAPT](examples/ADAPT), the [circuit visualizer](examples/circuit_visualizer), the [valence bond embedding](examples/VB_embedding/embedding.py) and the [real-time evolution](examples/time_evolution/time_evolution.py) with a non-commuting `GenericFermionicOperation`.
 
 # Documentation
 The documentation is at [tequilahub.github.io/sunrise](https://tequilahub.github.io/sunrise/), with the release (`stable`) and the development (`devel`) version.

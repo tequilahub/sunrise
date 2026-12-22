@@ -1,10 +1,10 @@
 """
-Fermionic backends benchmark: time to reach the minimum on linear H chains (STO-3G, 0.9 A), spex vs tcc, fqe, ffsim,
-qulacs.
+Fermionic backends benchmark: time and peak memory to reach the minimum on linear H chains (BASIS, SPACING A,
+by default STO-3G and 1.5 A), spex vs tcc, fqe, ffsim, qulacs.
 
 Two workloads, every backend doing the same calculation from the same start:
-  spa-oo   SPA + orbital optimization: sn.optimize_orbitals on the SPA circuit from the bonding/antibonding
-           pair orbitals (the initial guess of arXiv:2606.26393), every VQE from all angles = 0, until
+  spa-oo   SPA + orbital optimization: sn.optimize_orbitals on the SPA circuit from the CLPOs and their
+           edges (mol.use_CLPO_orbitals_and_edges), every VQE from all angles = 0, until
            pyscf's CASSCF converges
   upccgsd  UpCCGSD VQE from all angles = 0 in canonical Hartree-Fock orbitals
 Every VQE: BFGS, exact parameter-shift gradients, gradient tolerance 1e-6. spex, tcc, fqe and ffsim run
@@ -12,13 +12,16 @@ through sunrise's fermionic backends, qulacs through tequila (Jordan-Wigner).
 Each point runs in its own process alone on one physical core with one thread (the hyperthread siblings
 stay idle), every backend goes through the sizes one after the other, smallest first, and stops at the
 first size that takes longer than LIMIT or fails. Run it on an otherwise idle machine with at least as
-many physical cores as backends, and never mix machines in one figure.
+many physical cores as backends, and never mix machines in one figure. CORE_OFFSET and CORE_STRIDE pick the
+cores (every CORE_STRIDE-th physical core from CORE_OFFSET, one per backend), so that two runs share a node
+without sharing cores or caches (see slurm_job.sh). The json is written after every point.
 
-    python miscellaneous/benchmark/fbackends_benchmark.py spa-oo          # run, writes fbackends_benchmark_spa-oo.json and .png
+    python miscellaneous/benchmark/fbackends_benchmark.py spa-oo          # run, writes fbackends_benchmark_spa-oo_sto-3g_1.5.json and .png
     python miscellaneous/benchmark/fbackends_benchmark.py spa-oo spex     # run only spex, the other backends stay in the json
 A run keeps the points of its json that reached the minimum and computes only the missing ones; for a
 fair comparison start from an empty json, so that every point comes from the same code and machine.
     python miscellaneous/benchmark/fbackends_benchmark.py upccgsd --plot  # only the figure, from the json
+    SPACING=0.9 BASIS=6-31g python miscellaneous/benchmark/fbackends_benchmark.py upccgsd  # other geometry or basis
 """
 
 import json
@@ -26,43 +29,43 @@ import os
 import queue
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 WORKLOADS = {
-    "spa-oo": "SPA + orbital optimization from the pair orbitals",
+    "spa-oo": "SPA + orbital optimization from the CLPOs",
     "upccgsd": "UpCCGSD VQE from angles 0",
 }
 BACKENDS = ["spex", "tcc", "fqe", "ffsim", "qulacs"]
 SIZES = list(range(2, 31, 2))  # H atoms
 LIMIT = 3600  # seconds per point
+SPACING = float(os.environ.get("SPACING", "1.5"))  # A between neighbouring H atoms
+BASIS = os.environ.get("BASIS", "sto-3g")
 MAXITER = 10000  # BFGS iterations and CASSCF macro-iterations, high enough to always reach the minimum
 
 
 def point(workload, backend, n):
     """time to the minimum of H_n with one backend, printed as json"""
-    import numpy as np
     import tequila as tq
     from openfermion.ops.operators.symbolic_operator import SymbolicOperator
 
     import sunrise as sn
     from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
-    from sunrise.valence_bond.fastspa.spa import make_initial_orbital_guess
 
     # openfermion drops coefficients below 1e-8 while it builds the qubit Hamiltonian (~3e-8 Ha);
     # 1e-12 as spex uses, so that qulacs gets the same Hamiltonian as the fermionic backends
     SymbolicOperator._issmall.__defaults__ = (1.0e-12,)
     SymbolicOperator.compress.__defaults__ = (1.0e-12,)
 
-    geometry = "\n".join(f"H 0.0 0.0 {0.9 * i}" for i in range(n))
-    mol = sn.Molecule(geometry=geometry, basis_set="sto-3g", nature="f")
+    geometry = "\n".join(f"H 0.0 0.0 {SPACING * i}" for i in range(n))
+    mol = sn.Molecule(geometry=geometry, basis_set=BASIS, nature="f")
     if workload == "spa-oo":
-        mol = mol.use_native_orbitals()
-        edges = [(2 * k, 2 * k + 1) for k in range(n // 2)]
-        guess = make_initial_orbital_guess(edges)
-        mol = mol.transform_orbitals(guess / np.linalg.norm(guess, axis=0))
+        mol, edges = mol.use_CLPO_orbitals_and_edges()
+        # SPA pairs each bond's two CLPOs: H(2k)-H(2k+1); anything else is reported, not run
+        assert edges == [(2 * k, 2 * k + 1) for k in range(n // 2)], edges
         U = mol.make_ansatz("SPA", edges=edges)
     else:
         U = mol.make_ansatz("UpCCGSD")
@@ -73,6 +76,11 @@ def point(workload, backend, n):
     )
     vqe = {"initial_values": 0.0, "tol": 1.0e-6, "maxiter": MAXITER}
 
+    import resource
+
+    # ru_maxrss is in KiB on Linux, in bytes on macOS
+    mib = 1024**2 if sys.platform == "darwin" else 1024
+    rss_setup = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / mib
     start = time.perf_counter()
     if workload == "spa-oo":
         oo = {
@@ -115,6 +123,8 @@ def point(workload, backend, n):
                 "seconds": seconds,
                 "iterations": iterations,
                 "converged": converged,
+                "peak_mib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / mib,
+                "setup_mib": rss_setup,
             }
         )
     )
@@ -131,16 +141,25 @@ def run(workload, backends):
 
     # one logical CPU per physical core this process may use: the first of its hyperthread siblings
     cores = queue.Queue()
+    physical = []
     for cpu in sorted(os.sched_getaffinity(0)):
         siblings = Path(
             f"/sys/devices/system/cpu/cpu{cpu}/topology/thread_siblings_list"
         ).read_text()
         if int(siblings.replace("-", ",").split(",")[0]) == cpu:
-            cores.put(str(cpu))
+            physical.append(str(cpu))
+    # one core per backend, so that two runs on the same node (CORE_OFFSET) never share a core
+    offset = int(os.environ.get("CORE_OFFSET", "0"))
+    stride = int(os.environ.get("CORE_STRIDE", "1"))
+    for cpu in physical[offset::stride][: len(backends)]:
+        cores.put(cpu)
+    print("cores", list(cores.queue), flush=True)
     # the points that already reached the minimum stay, only the missing ones are computed
-    path = HERE / f"fbackends_benchmark_{workload}.json"
+    path = HERE / f"fbackends_benchmark_{workload}_{BASIS}_{SPACING}.json"
     old = json.loads(path.read_text()) if path.exists() else {}
     results = {b: [r for r in old.get(b, []) if "seconds" in r] for b in backends}
+
+    lock = threading.Lock()
 
     def job(backend):
         # the sizes one after the other: a size only starts once the one before reached the minimum
@@ -183,7 +202,10 @@ def run(workload, backends):
                     }
             finally:
                 cores.put(core)
-            results[backend].append(row)
+            # saved after every point, so that a cut job keeps what it computed
+            with lock:
+                results[backend].append(row)
+                path.write_text(json.dumps({**old, **results}, indent=1))
             print(backend, row, flush=True)
             if "seconds" not in row:
                 return
@@ -205,7 +227,9 @@ def plot(workload):
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
 
-    results = json.loads((HERE / f"fbackends_benchmark_{workload}.json").read_text())
+    results = json.loads(
+        (HERE / f"fbackends_benchmark_{workload}_{BASIS}_{SPACING}.json").read_text()
+    )
     colors = {
         "spex": "#d62728",
         "tcc": "#1f77b4",
@@ -251,7 +275,7 @@ def plot(workload):
     ax.grid(alpha=0.3, which="both", lw=0.4)
     ax.legend()
     fig.tight_layout()
-    fig.savefig(HERE / f"fbackends_benchmark_{workload}.png", dpi=150)
+    fig.savefig(HERE / f"fbackends_benchmark_{workload}_{BASIS}_{SPACING}.png", dpi=150)
 
 
 if __name__ == "__main__":

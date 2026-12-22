@@ -14,6 +14,9 @@ jobs:
   build:
 
     runs-on: ubuntu-latest
+    env:
+      # tequila follows the branch under test: master for master, devel for everything else
+      TEQUILA_REF: ${{ (github.base_ref || github.ref_name) == 'master' && 'master' || 'devel' }}
     strategy:
       matrix:
         python-version: ['3.12']
@@ -43,6 +46,7 @@ jobs:
         conda install madtequila -c kottmann
 
         python -m pip install --upgrade pip
+        python -m pip install git+https://github.com/tequilahub/tequila.git@$TEQUILA_REF
         python -m pip install -e .
         python -m pip install pytest
         cd tests

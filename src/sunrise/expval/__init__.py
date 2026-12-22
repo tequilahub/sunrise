@@ -7,6 +7,7 @@ tequila Objectives that are evaluated by one of the fermionic backends
 
 from __future__ import annotations
 
+from openfermion import count_qubits
 from openfermion.ops.operators.fermion_operator import FermionOperator
 from tequila import SUPPORTED_BACKENDS, Objective, QCircuit, QTensor, TequilaException
 from tequila import BraKet as tq_BraKet
@@ -281,7 +282,9 @@ def Braket(
         returns a QTensor of Objectives, one per operator.
     mol : QuantumChemistryBase, optional
         Sunrise molecule providing the integrals and number of electrons.
-        May also be passed as the keyword ``molecule``.
+        May also be passed as the keyword ``molecule``. Not needed for a fermionic ``operator``
+        and an ``FCircuit`` ket with an ``initial_state``: the numbers of orbitals and electrons
+        then come from the operator and the circuits.
     shape : tuple, optional
         Keyword argument, shape of the QTensor for a list of operators. Default is ``(len(operator),)``.
     *args, **kwargs
@@ -296,7 +299,8 @@ def Braket(
     Raises
     ------
     TequilaException
-        If both ``mol`` and ``molecule`` are passed.
+        If both ``mol`` and ``molecule`` are passed, or without ``mol`` a fermionic ``operator``
+        is given and the ket has no ``initial_state``.
 
     See Also
     --------
@@ -311,6 +315,7 @@ def Braket(
     >>> H12 = sun.Braket(ket=U1, bra=U2, mol=mol)  # transition element <U2|H|U1>
     >>> S12 = sun.Braket(ket=U1, bra=U2, mol=mol, operator="I")  # overlap <U2|U1>
     >>> energy = sun.simulate(E, variables={"a": 0.1})
+    >>> E = sun.Braket(ket=U, operator=H)  # H built with sun.creation_op, no molecule
     """
     if "molecule" in kwargs:
         if mol is not None:
@@ -323,6 +328,26 @@ def Braket(
     if bra is not None and ket is None:
         ket = bra
         bra = None
+    if (
+        mol is None
+        and isinstance(ket, FCircuit)
+        and isinstance(operator, (FermionOperator, list))
+    ):
+        # the backends take the numbers of orbitals and electrons from a molecule: a placeholder holds them
+        from sunrise.molecules import (
+            placeholder_molecule,
+        )  # sunrise.molecules imports expval
+
+        if ket.n_electrons is None:
+            raise TequilaException(
+                "without mol the number of electrons comes from the initial_state of the ket circuit, which has none"
+            )
+        ops = operator if isinstance(operator, list) else [operator]
+        n_modes = max(
+            [ket.n_qubits, 0 if bra is None else bra.n_qubits]
+            + [count_qubits(op) for op in ops]
+        )
+        mol = placeholder_molecule((n_modes + 1) // 2, ket.n_electrons)
     if isinstance(operator, list):
         shape = kwargs.pop("shape", None) or (len(operator),)
         return QTensor(
@@ -372,7 +397,8 @@ def ExpectationValue(
         Operator to evaluate, see ``Braket``. Default is "H", the molecular
         Hamiltonian of ``mol``.
     mol : QuantumChemistryBase, optional
-        Sunrise molecule providing the integrals and number of electrons.
+        Sunrise molecule providing the integrals and number of electrons. Not needed if ``H`` is a
+        fermionic operator and ``U`` has an ``initial_state``, see ``Braket``.
     *args, **kwargs
         Passed on to ``Braket``.
 
@@ -390,6 +416,7 @@ def ExpectationValue(
     --------
     >>> E = sun.ExpectationValue(U=U, mol=mol)
     >>> energy = sun.simulate(E, variables={"a": 0.1})
+    >>> E = sun.ExpectationValue(U=U, H=H)  # H built with sun.creation_op, no molecule
     """
     return Braket(*args, ket=U, operator=H, mol=mol, **kwargs)
 

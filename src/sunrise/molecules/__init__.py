@@ -8,11 +8,16 @@ import warnings
 from collections.abc import Callable
 
 import h5py
+import numpy
 import pyscf
 from numpy import ndarray
 from pyscf.gto import Mole
 from tequila import TequilaException, TequilaWarning
 
+from sunrise.fermionic_operations.operators import (
+    FermionOperator,
+    integrals_from_operator,
+)
 from sunrise.molecules import fermionic_base, hybrid_base, qubit_base
 from sunrise.molecules.qubit_base import Molecule as QubitMolecule
 from sunrise.molecules.qubit_base.chemistry_tools import (
@@ -46,6 +51,7 @@ def Molecule(
     guess_wfn=None,
     name: str | None = None,
     *args,
+    hamiltonian: FermionOperator | None = None,
     **kwargs,
 ) -> QuantumChemistryBase:
     r"""Create a sunrise molecule of the chosen nature.
@@ -75,6 +81,13 @@ def Molecule(
         Psi4 wavefunction (or filename of a stored one) to start the SCF cycle from.
     name : str, optional
         Name of the molecule. Default is deduced from the geometry (and vice versa the geometry is read from ``name.xyz``).
+    hamiltonian : FermionOperator, optional
+        Fermionic Hamiltonian in creation and annihilation operators of interleaved spin orbitals
+        (``2 * i`` is orbital ``i`` with spin up, ``2 * i + 1`` with spin down), e.g. a sum of products
+        of ``sun.creation_op`` and ``sun.annihilation_op``. It is converted to the spatial integrals and
+        constant of the base backend (see ``sun.operators.integrals_from_operator``), used instead of
+        ``one_body_integrals``, ``two_body_integrals`` and ``nuclear_repulsion``. Requires ``n_electrons``
+        without geometry.
     *args, **kwargs
         Passed to the molecule class, e.g. ``charge``, ``frozen_core``, ``active_orbitals``, ``transformation``,
         ``n_pno``, or the integrals for the base backend: ``one_body_integrals``, ``two_body_integrals``
@@ -94,8 +107,9 @@ def Molecule(
     Raises
     ------
     TequilaException
-        If the nature is unknown, ``n_electrons`` is missing for a molecule without geometry, the
-        electrons do not fit into the orbitals of the integrals, or the integrals have more orbitals
+        If ``hamiltonian`` is not hermitian, not real, has terms beyond two-body particle-conserving
+        ones or is not spin-adapted (has no spatial-integral form), if the nature is unknown,
+        ``n_electrons`` is missing for a molecule without geometry, the electrons do not fit into the orbitals of the integrals, or the integrals have more orbitals
         than the geometry has basis functions in ``basis_set``.
 
     Notes
@@ -118,7 +132,18 @@ def Molecule(
     >>> mol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", backend="pyscf")
     >>> fmol = sun.Molecule(geometry="H 0 0 0\nH 0 0 0.75", basis_set="sto-3g", nature="fermionic")
     >>> hubbard = sun.Molecule(one_body_integrals=h, two_body_integrals=g, n_electrons=4, ordering="chem")
+    >>> c, h, g = sun.Molecule(geometry="He 0 0 0", basis_set="sto-3g").get_integrals(ordering="openfermion")
+    >>> a, ad = sun.annihilation_op, sun.creation_op
+    >>> H = c + ad(0, h[0, 0]) * a(0) + ad(1, h[0, 0]) * a(1) + ad(0, g.elems[0, 0, 0, 0]) * ad(1) * a(1) * a(0)
+    >>> he = sun.Molecule(hamiltonian=H, n_electrons=2, nature="fermionic")
     """
+    if hamiltonian is not None:
+        c, h, g = integrals_from_operator(hamiltonian)
+        kwargs.update(
+            one_body_integrals=h,
+            two_body_integrals=NBodyTensor(elems=g, ordering="openfermion"),
+            nuclear_repulsion=c,
+        )
     if "units" not in kwargs:
         kwargs["units"] = "angstrom"
     if "one_body_integrals" in kwargs:
@@ -200,6 +225,39 @@ def Molecule(
         raise TequilaException(
             f"Molecule Nature not identified: {nature}. Only qubit, hybrid and fermionic allowed."
         )
+
+
+def placeholder_molecule(
+    n_orbitals: int, n_electrons: int, transformation: str = "reordered-jordan-wigner"
+) -> QuantumChemistryBase:
+    """Return a molecule with zero integrals, holding only the sizes a fermionic backend needs.
+
+    Brakets of an operator without a molecule run with it: the backends read the numbers of
+    orbitals and electrons (and, with the default Hamiltonian, the zero integrals) from it.
+
+    Parameters
+    ----------
+    n_orbitals : int
+        Number of spatial orbitals.
+    n_electrons : int
+        Number of electrons.
+    transformation : str, optional
+        Qubit encoding. Default is "reordered-jordan-wigner", as the tequila backend uses.
+
+    Returns
+    -------
+    QuantumChemistryBase
+        Qubit molecule with the given transformation.
+    """
+    return Molecule(
+        one_body_integrals=numpy.zeros((n_orbitals,) * 2),
+        two_body_integrals=numpy.zeros((n_orbitals,) * 4),
+        nuclear_repulsion=0.0,
+        n_electrons=n_electrons,
+        # the electrons of a ket can be odd: the backends take them from its initial state
+        reference_orbitals=list(range(n_electrons // 2)),
+        transformation=transformation,
+    )
 
 
 def MoleculeFromSunrise(
