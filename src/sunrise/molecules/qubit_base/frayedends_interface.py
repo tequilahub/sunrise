@@ -672,27 +672,59 @@ class FrayedEndsMixin:
         **kwargs,
     ):
         """
-        More orbitals: the current ones as MRA functions (as project_orbitals) and the given ones appended as active
-        virtuals, e.g. CIS functions of frayedends MadPNO.compute_cis made by the user (frayedends examples/excited_states/cispd_pnos)
-        Fewer orbitals need no new functions: leave them out of active_orbitals
+        Add MRA functions to the molecule as new active virtual orbitals.
+
+        The current orbitals are built as MRA functions (as in ``project_orbitals``) and the given functions are
+        appended after them as active, unoccupied orbitals, e.g. CIS functions from frayedends
+        ``MadPNO.compute_cis`` (see frayedends ``examples/excited_states/cispd_pnos``). The integrals of all orbitals
+        are computed in the frayedends worker. To use fewer orbitals no new functions are needed: leave them out of
+        ``active_orbitals``.
+
+        A molecule without MRA functions (``mra_orbitals`` is None, e.g. built from integrals) starts from no
+        orbitals: the given functions are then all the orbitals of the new molecule, and the reference is the first
+        ``n_electrons // 2`` of them.
 
         Parameters
         ----------
         orbitals : list
-            MRA functions, as bytes (like mol.mra_orbitals) or frayedends functions (save_to_file), made in a world
-            with the parameters mol.mra_parameters. The current ones as frayedends functions: mra_from_bytes(mol.mra_orbitals)
+            MRA functions, as bytes (like ``mol.mra_orbitals``) or frayedends functions (written with
+            ``save_to_file``), made in a world with the parameters ``mol.mra_parameters``. The current orbitals as
+            frayedends functions: ``mra_from_bytes(mol.mra_orbitals)``.
         project_out : bool, optional
-            True: the current orbitals are projected out of the given ones, which are orthonormalized: the current
-            orbitals stay as they are. False: all symmetric orthonormalized together (same space, the current orbitals change)
-        name, **kwargs
-            as project_orbitals
+            True (default): the current orbitals are projected out of the given functions, which are then
+            orthonormalized; the current orbitals stay as they are. False: all orbitals are symmetrically
+            orthonormalized together (same space, but the current orbitals change).
+        name : str, optional
+            Name of the orbitals (default: the current orbital type).
+        **kwargs
+            mra_parameters : dict, optional
+                World parameters (``L``, ``k``, ...) the given functions were made in. Default: those of the
+                molecule; required if the molecule has none.
+            Integral options (``truncation_tol``, ``coulomb_lo``, ``coulomb_eps``) and further arguments of the new
+            molecule.
 
         Returns
         -------
-        New frayedends molecule with the current and the given orbitals as its MRA functions
+        QuantumChemistryFrayed
+            New molecule whose MRA functions are the current orbitals followed by the given ones (the given ones
+            only, if the molecule had no MRA functions).
+
+        Raises
+        ------
+        SunriseFrayedEndsException
+            If neither the molecule nor ``kwargs`` provide ``mra_parameters``.
+
+        Warns
+        -----
+        SunriseFrayedEndWarning
+            If the molecule has orbitals without MRA functions: they are not kept in the new molecule.
         """
-        if self.mra_orbitals is None:
-            raise SunriseFrayedEndsException("molecule has no MRA orbitals to add to")
+        mra_parameters = kwargs.pop("mra_parameters", None) or self.mra_parameters
+        if mra_parameters is None:
+            raise SunriseFrayedEndsException(
+                "the molecule has no mra_parameters: give the ones of the world the orbitals were made in "
+                "(add_orbitals(..., mra_parameters=...))"
+            )
         extra = []
         with tempfile.TemporaryDirectory() as tmp:
             path = os.path.join(tmp, "f")
@@ -702,6 +734,27 @@ class FrayedEndsMixin:
                     with open(path, "rb") as fh:
                         f = fh.read()
                 extra.append(f)
+        if self.mra_orbitals is None:
+            # no MRA functions (e.g. integrals only): the given orbitals are the only ones of the new molecule
+            if self.n_orbitals > 0:
+                warnings.warn(
+                    f"the molecule has {self.n_orbitals} orbitals without MRA functions, they are not kept: "
+                    "the new molecule has only the given orbitals",
+                    SunriseFrayedEndWarning,
+                )
+            integral_kwargs = self._pop_integral_kwargs(kwargs)
+            return self._project(
+                numpy.zeros((0, 0)),
+                list(range(len(extra))),
+                None,  # reference: the first n_electrons // 2 orbitals
+                self.integral_manager._orbital_type if name is None else name,
+                integral_kwargs,
+                extra=extra,
+                project_out=project_out,
+                mra_orbitals=[],
+                mra_parameters=mra_parameters,
+                **kwargs,
+            )
         C = self.integral_manager.orbital_coefficients
         n = C.shape[1]
         if any(o.pair is not None for o in self.integral_manager.orbitals):
@@ -724,6 +777,7 @@ class FrayedEndsMixin:
             integral_kwargs,
             extra=extra,
             project_out=project_out,
+            mra_parameters=mra_parameters,
             **kwargs,
         )
 
@@ -757,20 +811,27 @@ class FrayedEndsMixin:
         integral_kwargs,
         extra: list[bytes] = (),
         project_out: bool = True,
+        mra_orbitals: list[bytes] | None = None,
+        mra_parameters: dict | None = None,
         **kwargs,
     ):
         # orbitals sum_j f[j] C[j, i] of the MRA functions f as new MRA functions, in the worker, the extra ones appended (see add_orbitals)
+        # mra_orbitals, mra_parameters: default the ones of the molecule
+        mra_orbitals = self.mra_orbitals if mra_orbitals is None else mra_orbitals
+        mra_parameters = (
+            self.mra_parameters if mra_parameters is None else mra_parameters
+        )
         with tempfile.TemporaryDirectory() as tmp:
-            _write_orbitals(tmp, self.mra_orbitals)
+            _write_orbitals(tmp, mra_orbitals)
             _write_orbitals(tmp, extra, pattern="extra_{}")
             result = run_frayed(
                 {
                     "task": "transform_orbitals",
                     "input_dir": tmp,
-                    "n_orbitals": len(self.mra_orbitals),
+                    "n_orbitals": len(mra_orbitals),
                     "C": C.tolist(),
                     "geometry": _geometry_without_ghosts(self.parameters),
-                    "mra_parameters": self.mra_parameters,
+                    "mra_parameters": mra_parameters,
                     "integrals": integral_kwargs,
                     "n_extra": len(extra),
                     "project_out": project_out,
@@ -783,6 +844,7 @@ class FrayedEndsMixin:
             reference_orbitals=reference_orbitals,
             orbital_type=orbital_type,
             integral_kwargs=integral_kwargs,
+            mra_parameters=mra_parameters,
             **kwargs,
         )
 
@@ -793,6 +855,7 @@ class FrayedEndsMixin:
         active_orbitals,
         reference_orbitals,
         orbital_type,
+        mra_parameters: dict | None = None,
         **kwargs,
     ):
         # new molecule from the orbital_{i} files and the integrals (h, mulliken g) of a frayedends worker task
@@ -821,7 +884,9 @@ class FrayedEndsMixin:
             frozen_orbitals=[],  # the active space is given, no core is frozen on top of it
             orbital_type=orbital_type,
             mra_orbitals=mra_orbitals,
-            mra_parameters=self.mra_parameters,
+            mra_parameters=self.mra_parameters
+            if mra_parameters is None
+            else mra_parameters,
             **kwargs,
         )
 

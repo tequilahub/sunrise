@@ -214,14 +214,19 @@ def _transform_orbitals(request: dict, workdir: str) -> dict:
         for i in range(request["n_orbitals"])
     ]
     # orbitals[i] = sum_j aos[j] C[j, i], orthonormalized as the coefficients may come from another (e.g. gaussian) basis
-    orbitals = integrals.orthonormalize(
-        orbitals=integrals.transform(aos, numpy.array(request["C"]))
+    # no AOs (add_orbitals on a molecule without MRA functions): only the extra orbitals
+    orbitals = (
+        integrals.orthonormalize(
+            orbitals=integrals.transform(aos, numpy.array(request["C"]))
+        )
+        if aos
+        else []
     )
     extra = [
         fe.SavedFct3D(os.path.join(request["input_dir"], f"extra_{i}"))
         for i in range(request.get("n_extra", 0))
     ]
-    if extra and request["project_out"]:
+    if extra and request["project_out"] and orbitals:
         # as frayedends examples/excited_states/cispd_pnos: the orbitals so far stay as they are
         orbitals = orbitals + integrals.orthonormalize(
             integrals.project_out(orbitals, extra)
