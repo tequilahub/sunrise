@@ -2,7 +2,7 @@
 Example: state average orbital refinement with VQD (ground + excited state) on frayedends (MADNESS) orbitals.
 
 refine_orbitals(solver="vqd") alternates
-    1. VQD of n_roots states -> mean energy, state averaged rdms (in this process)
+    1. VQD finds the n_roots states one after the other in this process. After that, the energies and rdms are averaged.
     2. refinement of the MRA orbitals with these rdms (in the frayedends worker)
 The circuits are either a predefined ansatz of the molecule (one per root, different variable labels)
 or a user defined list of circuits / functions f(mol) -> circuit (rebuilt with the orbitals of every iteration).
