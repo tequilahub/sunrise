@@ -700,6 +700,7 @@ class FrayedEndsMixin:
             mra_parameters : dict, optional
                 World parameters (``L``, ``k``, ...) the given functions were made in. Default: those of the
                 molecule; required if the molecule has none.
+
             Integral options (``truncation_tol``, ``coulomb_lo``, ``coulomb_eps``) and further arguments of the new
             molecule.
 
