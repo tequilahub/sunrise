@@ -41,7 +41,11 @@ has_madness = has_frayedends and madness_error is None
 
 def test_madness_runs():
     # frayedends installed but madness does not start: fail here instead of skipping all madness tests silently
-    if has_frayedends and madness_error is not None:
+    # (importorskip above passed, so frayedends imports: the backend has to be registered too)
+    assert has_frayedends, (
+        "frayedends imports but sunrise did not register the backend, see the warning of sunrise.molecules.qubit_base"
+    )
+    if madness_error is not None:
         raise tq.TequilaException(
             f"frayedends is installed but madness does not start:\n{madness_error}"
         )
@@ -771,10 +775,9 @@ def test_frayed_refine_orbitals_vqd(tmp_path, monkeypatch):
 
     monkeypatch.chdir(tmp_path)
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.74"
-    gaussian = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
     projected = sun.Molecule(
         geometry=geometry, basis_set="sto-3g", backend="frayedends"
-    ).transform_orbitals(source=gaussian)
+    )
 
     # the excited root does not start at angle 0 (stationary point of the overlap penalty)
     initial_values = {
@@ -980,10 +983,9 @@ def test_frayed_state_average_refinement(tmp_path, monkeypatch):
     # H2 with UpCCGSD is exact for both roots, so they agree. Equal weights vs ground-only weights differ
     monkeypatch.chdir(tmp_path)
     geometry = "H 0.0 0.0 0.0\nH 0.0 0.0 0.74"
-    gaussian = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
     projected = sun.Molecule(
         geometry=geometry, basis_set="sto-3g", backend="frayedends"
-    ).transform_orbitals(source=gaussian)
+    )
     circuits = [projected.make_ansatz(name="UpCCGSD", label=k) for k in range(2)]
     # the excited root does not start at angle 0 (stationary point of the overlap penalty)
     initial_values = {

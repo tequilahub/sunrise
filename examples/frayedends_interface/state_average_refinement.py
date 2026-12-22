@@ -39,11 +39,8 @@ def excited_initial_values(circuits):
     }
 
 
-# HF orbitals of pyscf projected on the MRA (madness) AOs
-gaussian = sun.Molecule(geometry=GEOMETRY, basis_set="sto-3g", backend="pyscf")
-mol = sun.Molecule(
-    geometry=GEOMETRY, basis_set="sto-3g", backend="frayedends"
-).transform_orbitals(source=gaussian)
+# HF orbitals in the sto-3g AOs projected on the MRA (madness) functions, solved by the frayedends backend
+mol = sun.Molecule(geometry=GEOMETRY, basis_set="sto-3g", backend="frayedends")
 
 # 1. predefined circuits: mol.make_ansatz(name="UpCCGSD", label=k) for every root k
 solver_kwargs = {

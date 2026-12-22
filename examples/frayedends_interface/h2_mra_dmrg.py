@@ -2,7 +2,7 @@
 State averaged excited states with DMRG and orbital refinement, as examples/excited_states/h2_mra_dmrg.py of FrayedEnds,
 with the sunrise interface.
 
-1. HF orbitals of a gaussian basis (pyscf here, backend="nwchem" works the same) are projected on the MRA (madness) AOs
+1. the 6-31g AOs are projected on the MRA (madness) functions and HF is solved in that basis
 2. state_average_refinement alternates, in the frayedends worker,
     - a block2 DMRG of n_roots states -> state averaged rdms
     - a refinement of the MRA orbitals with these rdms
@@ -18,7 +18,7 @@ import sunrise as sun
 GEOMETRY = "H 0.0 0.0 1.0\nH 0.0 0.0 -1.0"
 N_ROOTS = 3  # ground state, 1. and 2. excited state
 
-gaussian = sun.Molecule(geometry=GEOMETRY, basis_set="6-31g", backend="pyscf")
+# HF orbitals in the 6-31g AOs projected on the MRA (madness) functions, solved by the frayedends backend
 mol = sun.Molecule(
     geometry=GEOMETRY,
     basis_set="6-31g",
@@ -26,7 +26,7 @@ mol = sun.Molecule(
     L=50.0,  # size of the simulation box
     k=7,  # order of the wavelets
     thresh=1.0e-4,  # numerical precision of the MRA functions
-).transform_orbitals(source=gaussian)
+)
 
 refined, energies = mol.state_average_refinement(
     n_roots=N_ROOTS,
