@@ -7,6 +7,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # tequila follows the branch under test: master for master, devel for everything else
+      TEQUILA_REF: ${{ (github.base_ref || github.ref_name) == 'master' && 'master' || 'devel' }}
     steps:
       - uses: actions/checkout@v5
       - name: Set up Python 3.12
@@ -25,6 +28,7 @@ jobs:
           GLIBC_TUNABLES: glibc.rtld.optional_static_tls=4096
           OMP_NUM_THREADS: 1
         run: |
+          pip install git+https://github.com/tequilahub/tequila.git@$TEQUILA_REF
           pip install -e .
           pip install pytest pytest-xdist
           cd tests

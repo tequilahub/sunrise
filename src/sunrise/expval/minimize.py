@@ -95,6 +95,12 @@ def minimize(
     grad : Gradient of an Objective.
     sunrise.optimize_orbitals : Optimize the orbitals together with the circuit.
 
+    Notes
+    -----
+    With the ``"tequila"`` fermionic backend, objectives made of expectation values are mapped to
+    qubits once and tequila takes the gradient of the qubit circuits. Transition elements and the
+    other backends use the fermionic gradient (see ``grad``).
+
     Examples
     --------
     >>> E = sun.Braket(ket=U, mol=mol)
@@ -129,6 +135,27 @@ def minimize(
         )
     if "backend" not in kwargs:
         kwargs["backend"] = None
+    if (
+        # pick_backend also gives "tequila" for the names of tequila qubit simulators ("qulacs", ...)
+        isinstance(fbackend, str)
+        and fbackend.lower() == "tequila"
+        and isinstance(objective, Objective)
+        # TODO: remove this check once tequilahub/tequila#489 is in tequila
+        and all(
+            arg.is_diagonal for arg in objective.args if isinstance(arg, FermBraketImpl)
+        )
+    ):
+        # map the brakets to qubits once and let tequila differentiate the qubit circuits: the fermionic
+        # gradient would map and compile each of its shifted brakets anew (minutes instead of seconds for BeH2)
+        objective = Objective(
+            args=[
+                INSTALLED_FERMIONIC_BACKENDS["tequila"](arg).args[0]
+                if isinstance(arg, FermBraketImpl)
+                else arg
+                for arg in objective.args
+            ],
+            transformation=objective.transformation,
+        )
     if hasattr(objective, "args") and any(
         type(arg).__name__ == "FermBraketImpl" for arg in objective.args
     ):

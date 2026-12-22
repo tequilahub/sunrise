@@ -64,14 +64,7 @@ def test_spa(geom, backend):
         "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
     ],
 )
-# TODO: don't mark tequila slow when tequilahub/tequila#479 is in tequila master
-@pytest.mark.parametrize(
-    "backend",
-    [
-        pytest.param(b, marks=pytest.mark.slow if b == "tequila" else ())
-        for b in INSTALLED_FERMIONIC_BACKENDS
-    ],
-)
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_upccsd(geom, backend):
     mol = sun.Molecule(
         geometry=geom, basis_set="sto-3g", transformation="reordered-jordan-wigner"
@@ -258,14 +251,7 @@ def test_mapped_variables(geom, backend):
         "H 0. 0. 0.\n Be 0. 0. 1.6\n H 0. 0. 3.2",
     ],
 )
-# TODO: don't mark tequila slow when tequilahub/tequila#479 is in tequila master
-@pytest.mark.parametrize(
-    "backend",
-    [
-        pytest.param(b, marks=pytest.mark.slow if b == "tequila" else ())
-        for b in INSTALLED_FERMIONIC_BACKENDS
-    ],
-)
+@pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_optimize_orbitals(geom, backend):
     snmol = sun.Molecule(geometry=geom, basis_set="sto-3g", nature="f", backend="pyscf")
     snmol, edges = snmol.use_CLPO_orbitals_and_edges()
@@ -278,11 +264,16 @@ def test_optimize_orbitals(geom, backend):
     tqmol = sun.CLPO.generate_CLPO_molecule(tqmol)
     snU = snmol.make_ansatz("SPA", edges=edges)
     tqU = tqmol.make_ansatz("HCB-SPA", edges=edges)
+    # the "tequila" backend computes the RDMs of each CASSCF step one braket per element (BeH2: about 30 s per step):
+    # one step on both sides checks the same RDMs and rotations as the converged run
+    kwargs = {}
+    if backend == "tequila":
+        kwargs["pyscf_arguments"] = {"max_cycle_macro": 1, "max_cycle_micro": 3}
     snopt = sun.optimize_orbitals(
-        molecule=snmol, circuit=snU, backend=backend, silent=True
+        molecule=snmol, circuit=snU, backend=backend, silent=True, **kwargs
     )
     tqopt = sun.optimize_orbitals(
-        molecule=tqmol, circuit=tqU, use_hcb=True, silent=True
+        molecule=tqmol, circuit=tqU, use_hcb=True, silent=True, **kwargs
     )
     assert isclose(snopt.energy, tqopt.energy)
 
@@ -1024,19 +1015,18 @@ def test_fcircuit_noise_device_reach_tequila(fake_noise_simulator):
 def test_minimize_noise_device_reach_tequila(fake_noise_simulator):
     mol, U, _ = _h2_upccd()
     noise = BitFlip(0.1, 1)
-    with (
-        mock.patch.object(sn_minimize, "tq_compile") as tq_compile,
-        mock.patch.object(sn_minimize, "tminimize") as tminimize,
-    ):
+    with mock.patch.object(sn_minimize, "tminimize") as tminimize:
         sun.minimize(Braket(molecule=mol, ket=U), samples=100, noise=noise)
-    # the braket and its gradient terms are compiled for qiskit (the fallback), with the noise
-    assert tq_compile.call_count > 0
-    for c in tq_compile.call_args_list:
-        assert c.kwargs["noise"] is noise
-        assert c.kwargs["samples"] == 100
-        assert c.kwargs["backend"] == "qiskit"
-    # tequila's minimize compiles again, so it must keep the noise simulator
-    assert tminimize.call_args.kwargs["backend"] == "qiskit"
+    # noise picks the tequila backend: the braket reaches tequila's minimize as a qubit expectation value,
+    # with the noise, the samples and qiskit (the fallback noise simulator)
+    kwargs = tminimize.call_args.kwargs
+    assert all(
+        isinstance(arg, tq.objective.objective.ExpectationValueImpl)
+        for arg in kwargs["objective"].args
+    )
+    assert kwargs["noise"] is noise
+    assert kwargs["samples"] == 100
+    assert kwargs["backend"] == "qiskit"
     if HAS_SPEX:
         with pytest.raises(tq.TequilaException):
             sun.minimize(

@@ -400,11 +400,12 @@ def test_h2_hamiltonian(chemistry_backend):
 @pytest.mark.parametrize(
     "backend, trafo",
     [
-        # the symbolic simulator is slow
-        pytest.param(k, t, marks=pytest.mark.slow) if k == "symbolic" else (k, t)
+        (k, t)
         for k in tequila.simulators.simulator_api.INSTALLED_SIMULATORS
         for t in trafos
-        if (k, t) != ("symbolic", "BravyiKitaev")
+        # the symbolic simulator takes minutes on the Bravyi-Kitaev circuits (6 qubits for BravyiKitaevFast),
+        # the other simulators cover them
+        if not (k == "symbolic" and t in ("BravyiKitaev", "BravyiKitaevFast"))
     ],
 )
 def test_ucc_psi4(trafo, backend):

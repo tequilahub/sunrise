@@ -12,6 +12,9 @@ on:
 jobs:
   build:
     runs-on: ubuntu-latest
+    env:
+      # tequila follows the branch under test: master for master, devel for everything else
+      TEQUILA_REF: ${{ (github.base_ref || github.ref_name) == 'master' && 'master' || 'devel' }}
 
     steps:
       - name: Checkout the code
@@ -52,6 +55,7 @@ jobs:
       - name: Set up virtual environment and run tests
         run: |
 
+          conda run -n psi4_env pip install git+https://github.com/tequilahub/tequila.git@$TEQUILA_REF
           conda run -n psi4_env pip install -e .
           conda run -n psi4_env pip install pyscf pytest
           cp -r tests/data data

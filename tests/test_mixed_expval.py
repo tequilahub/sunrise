@@ -1,3 +1,5 @@
+import os
+
 import numpy as np
 import pytest
 import tequila as tq
@@ -7,6 +9,9 @@ from tequila.utils import to_float
 import sunrise as sun
 from sunrise.expval import INSTALLED_FERMIONIC_BACKENDS
 
+# CI on tequila master sets TEQUILA_REF=master: the tests that need tequilahub/tequila#481 (only in tequila devel) skip there
+TQ_MASTER = os.environ.get("TEQUILA_REF") == "master"
+
 
 @pytest.mark.parametrize(
     "same_variables", [True, False], ids=["same_variables", "different_variables"]
@@ -14,9 +19,9 @@ from sunrise.expval import INSTALLED_FERMIONIC_BACKENDS
 @pytest.mark.parametrize("braket", [False, True], ids=["expval", "braket"])
 @pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_mixed_objective(backend, braket, same_variables):
-    # TODO: once tequilahub/tequila#481 is in tequila master, mark these slow instead of skip
-    if backend == "spex" and braket:
-        pytest.skip("change when tequilahub/tequila#481 is in tequila master")
+    # tequila master compiles this braket wrongly (fixed by tequilahub/tequila#481, only in tequila devel)
+    if backend == "spex" and braket and TQ_MASTER:
+        pytest.skip("needs tequilahub/tequila#481, not in tequila master")
     # <snU|snH|snU> + <tqU|tqH|tqU> simulated with sunrise, compared with the same objective built only with tequila
     geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8"
     snmol = sun.Molecule(
@@ -56,8 +61,14 @@ def test_mixed_objective(backend, braket, same_variables):
         ref_term = tq.BraKet(
             bra=refU["bra"], ket=refU["ket"], operator=refmol.make_hamiltonian()
         )
+        # 4 Pauli strings: tequila splits the braket into expectation values, their number grows with the
+        # strings (all 361 strings of H4 take minutes and over 1 GB); it only has to differ from the sunrise term
         tq_term = tq.BraKet(
-            bra=tqU["bra"], ket=tqU["ket"], operator=tqmol.make_hamiltonian()
+            bra=tqU["bra"],
+            ket=tqU["ket"],
+            operator=tq.QubitHamiltonian.from_paulistrings(
+                tqmol.make_hamiltonian().paulistrings[:4]
+            ),
         )
     else:
         sn_term = sun.ExpectationValue(U=snU["ket"], mol=snmol)
@@ -126,9 +137,9 @@ def test_mixed_objective_minimize(backend, same_variables):
 
 @pytest.mark.parametrize("backend", INSTALLED_FERMIONIC_BACKENDS)
 def test_mixed_objective_complex(backend):
-    # TODO: once tequilahub/tequila#481 is in tequila master, mark this slow instead of skip
-    if backend == "spex":
-        pytest.skip("change when tequilahub/tequila#481 is in tequila master")
+    # tequila master compiles this braket wrongly (fixed by tequilahub/tequila#481, only in tequila devel)
+    if backend == "spex" and TQ_MASTER:
+        pytest.skip("needs tequilahub/tequila#481, not in tequila master")
     # an Rz on the ket gives the tequila braket an imaginary part, so the mixed objective is complex
     geom = "H 0.0 0.0 0.0\nH 0.0 0.0 1.6\nH 0.0 0.0 3.2\nH 0.0 0.0 4.8"
     snmol = sun.Molecule(
@@ -150,8 +161,11 @@ def test_mixed_objective_complex(backend):
 
     sn_term = sun.Braket(bra=snU["bra"], ket=snU["ket"], mol=snmol)
     ref_term = tq.BraKet(bra=tqU["bra"], ket=tqU["ket"], operator=H)
+    # 4 Pauli strings, see test_mixed_objective
     tq_term = tq.BraKet(
-        bra=tqU["bra"], ket=tqU["ket"] + tq.gates.Rz(angle="phi", target=0), operator=H
+        bra=tqU["bra"],
+        ket=tqU["ket"] + tq.gates.Rz(angle="phi", target=0),
+        operator=tq.QubitHamiltonian.from_paulistrings(H.paulistrings[:4]),
     )
 
     rng = np.random.default_rng(42)
