@@ -31,14 +31,32 @@ jobs:
       run: |
         sudo apt-get update
         sudo apt-get install -y ninja-build g++-13 libblis4-serial liblapack-dev liblapack3 libboost-dev libboost-serialization-dev libeigen3-dev
-    # as in the CI of FrayedEnds: MADNESS from source, then FrayedEnds built against it
-    - name: Install MADNESS and FrayedEnds
+    # the build is cached until MADNESS, FrayedEnds or this file change
+    - name: Get the versions of MADNESS and FrayedEnds
+      id: versions
+      run: |
+        echo "madness=$(git ls-remote https://github.com/m-a-d-n-e-s-s/madness HEAD | cut -f1)" >> $GITHUB_OUTPUT
+        echo "frayedends=$(git ls-remote https://github.com/FabianLangkabel/FrayedEnds HEAD | cut -f1)" >> $GITHUB_OUTPUT
+    - name: Restore the FrayedEnds wheel and the MADNESS data files
+      id: cache
+      uses: actions/cache/restore@v4
+      with:
+        # MADNESS reads its data files (basis sets, quadrature) from its source folder at run time
+        path: |
+          wheels
+          madness_source/src/madness
+        key: frayedends-${{ runner.os }}-py${{ matrix.python-version }}-${{ steps.versions.outputs.madness }}-${{ steps.versions.outputs.frayedends }}-${{ hashFiles('.github/workflows/ci_conda_madness.yml') }}
+    # as in the CI of FrayedEnds: MADNESS from source (only the libraries), then FrayedEnds built against it
+    - name: Build MADNESS and FrayedEnds
+      if: steps.cache.outputs.cache-hit != 'true'
       run: |
         git clone https://github.com/m-a-d-n-e-s-s/madness madness_source
         export MADNESS_DIR=$(realpath madness)
         cmake \
           -D CMAKE_INSTALL_PREFIX=$MADNESS_DIR \
           -D ENABLE_MPI=OFF \
+          -D MADNESS_BUILD_LIBRARIES_ONLY=ON \
+          -D BUILD_TESTING=OFF \
           -D CMAKE_CXX_COMPILER=/usr/bin/g++-13 \
           -D CMAKE_CXX_FLAGS="-O3 -DNDEBUG" \
           -D LAPACK_LIBRARIES="/usr/lib/x86_64-linux-gnu/libblis.so.4;/usr/lib/x86_64-linux-gnu/liblapack.so" \
@@ -47,9 +65,19 @@ jobs:
         sudo cmake --build madness_build/ --target install -j$(nproc)
         python -m pip install --upgrade pip
         git clone https://github.com/FabianLangkabel/FrayedEnds frayedends_source
-        MADNESS_DIR=$MADNESS_DIR python -m pip install ./frayedends_source
-    - name: Install sunrise
+        MADNESS_DIR=$MADNESS_DIR python -m pip wheel --no-deps -w wheels ./frayedends_source
+    # saved before the tests, so that failing tests do not cost a new build
+    - name: Save the FrayedEnds wheel and the MADNESS data files
+      if: steps.cache.outputs.cache-hit != 'true'
+      uses: actions/cache/save@v4
+      with:
+        path: |
+          wheels
+          madness_source/src/madness
+        key: ${{ steps.cache.outputs.cache-primary-key }}
+    - name: Install FrayedEnds and sunrise
       run: |
+        python -m pip install wheels/*.whl
         python -m pip install git+https://github.com/tequilahub/tequila.git@$TEQUILA_REF
         python -m pip install -e .
         python -m pip install pytest

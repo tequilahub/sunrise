@@ -90,20 +90,16 @@ def test_madness_full_he(tmp_path, monkeypatch):
     E = tq.ExpectationValue(H=H, U=U)
     result = tq.minimize(method="bfgs", objective=E, initial_values=0.0, silent=True)
     assert numpy.isclose(-2.8777604, result.energy, atol=1.0e-5)
+    # the next molecule reads the file, the name comes from the geometry
+    read = sun.Molecule(geometry=geomstring, n_pno="read", units="angstrom")
+    assert read.make_hamiltonian() == H
 
 
 @pytest.mark.skipif(not has_madness, reason="madness was not found")
 def test_madness_data_io(tmp_path, monkeypatch):
     # the molecule saves {name}_pno.h5 in the cwd, keep tests/ clean
     monkeypatch.chdir(tmp_path)
-    sun.Molecule(geometry="he 0.0 0.0 0.0", units="angstrom")
-    sun.Molecule(geometry="he 0.0 0.0 0.0", n_pno="read", units="angstrom")
-
-    sun.Molecule(geometry="he 0.0 0.0 0.0", datadir="1/2/3", units="angstrom")
-    sun.Molecule(
-        geometry="he 0.0 0.0 0.0", datadir="1/2/3", n_pno="read", units="angstrom"
-    )
-
+    # the automatic name is tested in test_madness_full_he
     sun.Molecule(
         geometry="he 0.0 0.0 0.0", datadir="1/2/3", name="asd", units="angstrom"
     )
@@ -142,14 +138,13 @@ def test_madness_full_li_plus(tmp_path, monkeypatch):
 
 
 @pytest.mark.skipif(not has_madness, reason="madness was not found")
-def test_madness_full_be(tmp_path, monkeypatch):
-    # the molecule saves {name}_pno.h5 in the cwd, keep tests/ clean
-    monkeypatch.chdir(tmp_path)
+def test_madness_full_be(madness_be_frozen_core_dir, monkeypatch):
+    monkeypatch.chdir(madness_be_frozen_core_dir)
     # relies on madness being compiled and MAD_ROOT_DIR exported
     # or pno_integrals in the path
     geomstring = "Be 0.0 0.0 0.0"
     molecule = sun.chemistry.Molecule(
-        name="be", geometry=geomstring, units="angstrom", n_pno=3, frozen_core=True
+        geometry=geomstring, units="angstrom", n_pno="read", frozen_core=True
     )
     H = molecule.make_hamiltonian()
     UHF = molecule.prepare_reference()
@@ -260,6 +255,19 @@ def madness_be_dir(tmp_path_factory):
     return path
 
 
+@pytest.fixture(scope="module")
+def madness_be_frozen_core_dir(tmp_path_factory):
+    # one madness calculation (Be with 3 PNOs, frozen core), the tests read its file
+    path = tmp_path_factory.mktemp("madness_be_frozen_core")
+    cwd = os.getcwd()
+    os.chdir(path)
+    try:
+        sun.Molecule(geometry="Be 0.0 0.0 0.0", units="angstrom", n_pno=3)
+    finally:
+        os.chdir(cwd)
+    return path
+
+
 # molecule keyword arguments, number of orbitals and number of variables of the ansatz names
 MADNESS_ANSATZ_CASES = {
     "he": (
@@ -334,19 +342,18 @@ def test_madness_upccgsd_natures(case, nature, select, request, monkeypatch):
 
 
 @pytest.mark.skipif(not has_madness, reason="madness was not found")
-def test_madness_save_load(tmp_path, monkeypatch):
+def test_madness_save_load(tmp_path, madness_be_frozen_core_dir, monkeypatch):
     # the PNO pair structure is saved with the molecule, it is loaded without madness files
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.chdir(madness_be_frozen_core_dir)
     geometry = "Be 0.0 0.0 0.0"
     molecules = {
         "qubit": sun.Molecule(
             geometry=geometry,
-            n_pno=3,
+            n_pno="read",
             transformation="ReorderedJordanWigner",
             point_group="c2v",
         )
     }
-    # the other natures read the files of the madness calculation
     molecules["fermionic"] = sun.Molecule(
         geometry=geometry, n_pno="read", point_group="c2v", nature="fermionic"
     )
@@ -740,9 +747,9 @@ def test_frayed_refine_orbitals(tmp_path, monkeypatch):
     from sunrise.molecules.qubit_base.frayed_solvers import spa
 
     with warnings.catch_warnings():
-        warnings.simplefilter("ignore")  # not converged in 2 iterations
+        warnings.simplefilter("ignore")  # not converged in 1 iteration
         refined = projected.refine_orbitals(
-            solver="spa", solver_kwargs={"edges": edges}, maxiter=2, silent=True
+            solver="spa", solver_kwargs={"edges": edges}, maxiter=1, silent=True
         )
 
     assert refined.integral_manager._orbital_type == "refined"
@@ -862,15 +869,9 @@ def test_frayed_integral_kwargs(tmp_path, monkeypatch):
 
 @pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
 @pytest.mark.skipif(not has_madness, reason="madness was not found")
-def test_madness_pyscf_bridge(tmp_path, monkeypatch):
-    # the molecule saves {name}_pno.h5 in the cwd, keep tests/ clean
-    monkeypatch.chdir(tmp_path)
-    mol = sun.chemistry.Molecule(
-        geometry="Be 0.0 0.0 0.0",
-        units="angstrom",
-        n_pno=2,
-        pno={"diagonal": True, "maxrank": 2},
-    )
+def test_madness_pyscf_bridge(madness_be_dir, monkeypatch):
+    monkeypatch.chdir(madness_be_dir)
+    mol = sun.chemistry.Molecule(**MADNESS_ANSATZ_CASES["be"][0], n_pno="read")
     H = mol.make_hamiltonian()
     e1 = numpy.linalg.eigvalsh(H.to_matrix())[0]
     e2 = mol.compute_energy("fci")

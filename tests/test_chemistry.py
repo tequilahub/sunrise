@@ -2727,7 +2727,9 @@ def test_nbody_tensor_getitem_setitem():
 
 
 @pytest.mark.parametrize(
-    "backend", [b for b in qc.INSTALLED_QCHEMISTRY_BACKENDS if b != "madness"]
+    # madness and frayed are aliases of frayedends
+    "backend",
+    [b for b in qc.INSTALLED_QCHEMISTRY_BACKENDS if b not in ("madness", "frayed")],
 )
 def test_cholesky_integrals(backend, tmp_path, monkeypatch):
     geometry = "O 0 0 0\nH 0 0.76 0.59\nH 0 -0.76 0.59"

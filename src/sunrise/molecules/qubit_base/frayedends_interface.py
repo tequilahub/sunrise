@@ -12,7 +12,6 @@ import warnings
 import h5py
 import numpy
 
-from ...fermionic_operations import FCircuit
 from .chemistry_tools import NBodyTensor, OrbitalData, ParametersQC
 from .qc_base import (
     QCircuit,
@@ -21,6 +20,9 @@ from .qc_base import (
     TequilaWarning,
     gates,
 )
+
+if typing.TYPE_CHECKING:  # circular import at run time
+    from ...fermionic_operations import FCircuit
 
 # frayedends is only imported in the worker process, but the backend is only registered if it is installed
 if importlib.util.find_spec("frayedends") is None:
