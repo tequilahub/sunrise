@@ -2835,3 +2835,30 @@ def test_non_square_orbital_coefficients(nature):
     assert D.shape == C.shape
     assert numpy.allclose(D.T @ S @ D, numpy.eye(5))
     assert numpy.allclose(C @ C.T @ S @ D, D)
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+def test_cartesian_kept_by_transformations():
+    # new orbitals are written in the same AOs: their order convention and cartesian d functions stay,
+    # and JANPA (HAO/CLPO) refuses cartesian d functions with a clear error
+    import pyscf
+
+    from sunrise.orbital_transformations.orbital_transformation import transform
+
+    pyscf_mol = pyscf.gto.M(
+        atom="O 0 0 0; H 0 0.76 0.59; H 0 -0.76 0.59",
+        basis="6-31g*",
+        cart=True,
+        verbose=0,
+    )
+    mol = sun.MoleculeFromPyscf(
+        pyscf_mol, mo_coeff=pyscf.scf.RHF(pyscf_mol).run().mo_coeff
+    )
+    native = mol.use_native_orbitals()
+    transformed, _ = transform(original=mol, modified=native, orbital_type="test")
+    for m in (mol, native, transformed):
+        assert m.integral_manager._basis_convention == "pyscf"
+        assert m.integral_manager._cartesian is True
+    for method in ("use_HAO_orbitals", "use_CLPO_orbitals"):
+        with pytest.raises(ValueError, match="spherical basis functions"):
+            getattr(mol, method)()

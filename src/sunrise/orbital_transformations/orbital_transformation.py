@@ -317,6 +317,9 @@ def transform(
         overlap_integrals=original.integral_manager.overlap_integrals,
         reference_orbitals=ref,
         orbital_type=orbital_type,
+        # same AOs as the original: keep their order convention and cartesian/spherical d functions
+        basis_convention=original.integral_manager._basis_convention,
+        cartesian=original.integral_manager._cartesian,
     )
     parameters = deepcopy(original.parameters)
     if isinstance(modified, FermionicBase):

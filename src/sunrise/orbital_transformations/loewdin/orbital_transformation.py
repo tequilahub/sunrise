@@ -227,6 +227,9 @@ def generate_loewdin_molecule(
             orbital_coefficients=coeff,
             overlap_integrals=s,
             orbital_type=f"orthonormalized-{mol.integral_manager._basis_name}-basis",
+            # same AOs as the molecule: keep their order convention and cartesian/spherical d functions
+            basis_convention=mol.integral_manager._basis_convention,
+            cartesian=mol.integral_manager._cartesian,
         )
         if inplace:
             mol.integral_manager = integral_manager

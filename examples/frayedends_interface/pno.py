@@ -26,7 +26,7 @@ def solve(geometry, n_pno, name, tt=1e-6, clo=0.001, ceps=1e-6, Blo=0.001, Beps=
         backend="frayedends",
         n_pno=n_pno,
         name=name,
-        integral_kwargs=numerics,
+        **numerics,
     )
     print(mol)
     print(
