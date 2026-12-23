@@ -19,7 +19,7 @@ class QuantumChemistryFrayed(FrayedEndsMixin, FermionicBase):
     """
     Fermionic molecule with MRA-PNO orbitals computed by madness
     The madness calculation (or the read-in of name_htensor.npy, name_gtensor.npy and name_pnoinfo.txt with n_pno="read")
-    is shared with the other natures, see sunrise.molecules.qubit_base.madness_interface for all options
+    is shared with the other natures, see FrayedEndsMixin in sunrise.molecules.qubit_base.frayedends_interface for all options
     e.g. sn.Molecule(geometry="...", n_pno=4, nature="fermionic")
     """
 

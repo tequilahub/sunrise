@@ -13,8 +13,8 @@ class ExplicitCorrelationCorrectionFrayedends(ExplicitCorrelationCorrection):
 
     Parameters
     ----------
-    mol : QuantumChemistryMadness
-        The molecule.
+    mol : QuantumChemistryFrayed
+        The molecule of the frayedends backend (MADNESS through FrayedEnds), of any nature.
     rdm1 : numpy.ndarray, optional
         One-electron reduced density matrix.
     rdm2 : numpy.ndarray, optional

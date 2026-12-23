@@ -64,7 +64,7 @@ class FermionicBase(QuantumChemistryBase):
 
     This is the class returned by ``sun.Molecule(..., nature="fermionic")``. It holds the integrals
     and orbitals (through the integral manager) and defines the main methods; the derived classes
-    add backend specific parts (PySCF, Psi4, MADNESS, see ``<backend>_interface.py``).
+    add backend specific parts (PySCF, Psi4, NWChem, MADNESS through FrayedEnds, see ``<backend>_interface.py``, e.g. ``frayedends_interface.py``).
 
     Parameters
     ----------

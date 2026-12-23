@@ -54,8 +54,12 @@ from ._frayed_worker import _SA_SOLVERS, run_frayed
 # sun.Molecule(geometry="...", n_pno="read") will read in the molecule saved by a previous calculation (name is auto-generated from geometry)
 # sun.Molecule(geometry="...", name="X", n_pno="read") will read in X_pno.h5
 # sun.Molecule(geometry="...", name="X", datadir="asd/Y/", n_pno="read") reads in asd/Y/X_pno.h5
-# control madness input sections with dictionaries
-# sun.Molecule(geometry="...", pno={"maxrank":10, "freeze":0}, dft={"k":9, "L":25.0})
+# control madness input sections with dictionaries, the keywords are listed in the madness headers
+# dft: https://github.com/m-a-d-n-e-s-s/madness/blob/master/src/madness/chem/CalculationParameters.h
+# pno: https://github.com/m-a-d-n-e-s-s/madness/blob/master/src/madness/chem/PNOParameters.h
+# sun.Molecule(geometry="...", pno={"maxrank":10, "freeze":0}, dft={"econv":1e-6})
+# k and L of the dft block come from the MadWorld, set them on the molecule
+# sun.Molecule(geometry="...", k=9, L=25.0)
 # compute more orbitals
 # sun.Molecule(geometry="...", n_pno=10) # computes 10 PNOs additional to the occupied HF orbitals
 
@@ -88,6 +92,10 @@ class FrayedEndsMixin:
 
     MRA orbitals are only valid in a world with the same L and k
 
+    The dictionaries ``dft={...}`` and ``pno={...}`` go to the madness HF and PNO calculations, their keywords are listed in
+    https://github.com/m-a-d-n-e-s-s/madness/blob/master/src/madness/chem/CalculationParameters.h and
+    https://github.com/m-a-d-n-e-s-s/madness/blob/master/src/madness/chem/PNOParameters.h
+
     Integrals keyword arguments (_INTEGRAL_DEFAULTS, given to the molecule, stored in mol._integral_kwargs): truncation_tol,
     coulomb_lo, coulomb_eps of the frayedends integrals, used for every integral of the molecule and of the molecules made from it
     (transform_orbitals, project_orbitals, refinements), which can override them
@@ -114,6 +122,13 @@ class FrayedEndsMixin:
         }
         pno_file = None
         if "one_body_integrals" not in kwargs:
+            # the base class needs an even number of electrons (closed shell), check it before madness runs
+            n_electrons = kwargs.get("n_electrons", parameters.total_n_electrons)
+            if n_electrons % 2 and kwargs.get("reference_orbitals") is None:
+                raise SunriseFrayedEndsException(
+                    f"molecules need an even number of electrons, this one has {n_electrons} (charge "
+                    f"{parameters.charge}). Only closed-shell molecules are supported, change the charge or the geometry"
+                )
             world_kwargs = {k: kwargs.pop(k) for k in _WORLD_OPTIONS if k in kwargs}
             # sun.Molecule turns a missing basis_set into "custom"
             if (
@@ -1874,7 +1889,7 @@ class FrayedEndsMixin:
         n_ri :
             dimensionality of RI-basis; if None, then the maximum available via tensors / basis-set is used
         f12_filename :
-            when using madness_interface, <q|h|p> and <rs|1/r_12|pq> already available;
+            with the frayedends backend, <q|h|p> and <rs|1/r_12|pq> already available;
             need to provide f12-tensor <rs|f_12|pq> as ".bin" from madness or ".npy", assuming Mulliken ordering
         kwargs :
             e.g. RDM-information via {"U": QCircuit, "variables": optimal angles}, needs to be passed if rdm1,rdm2 not
