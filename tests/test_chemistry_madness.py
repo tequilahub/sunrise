@@ -1289,10 +1289,18 @@ def test_frayed_chkfile_solver_settings(tmp_path, monkeypatch, capsys):
     ]  # more than 2 orbitals: HCB-SPA circuit with the HCB Hamiltonian
     U = mol.make_ansatz(name="HCB-SPA", edges=edges)
     reference = energy(solver="spa", solver_kwargs={"edges": edges}, save_chkfile="spa")
-    assert _chkfile_solver("spa") == ("spa", {"edges": edges}, False)
+    assert _chkfile_solver("spa") == (
+        "spa",
+        {"edges": edges},
+        {"refine_core": False, "use_hcb": False},
+    )
     # use_hcb with an own HCB circuit: the HCB Hamiltonian (vqe defaults to the full one)
     with_circuit = energy(circuit=U, use_hcb=True, save_chkfile="circuit")
-    assert _chkfile_solver("circuit") == (None, {"hcb": True}, True)
+    assert _chkfile_solver("circuit") == (
+        None,
+        {"hcb": True},
+        {"refine_core": False, "use_hcb": True},
+    )
     # SPA with all four orbitals is close to FCI (two electrons), the full Hamiltonian on the HCB circuit is far off
     fci = mol.compute_energy("fci")
     for e in (
@@ -1466,7 +1474,9 @@ def test_frayed_solvers_without_madness(monkeypatch):
     assert (
         calls[0]["use_hcb"]
         and calls[0]["save_chkfile"] == "x"
-        and calls[0]["refinement_kwargs"]["refine_core"] is False
+        # not given: refine_orbitals takes the saved one on restart, else only the active orbitals
+        and calls[0]["restrict_to_active_space"] is None
+        and "refine_core" not in calls[0]["refinement_kwargs"]
     )
     with pytest.raises(SunriseFrayedEndsException, match="one circuit per root"):
         fake.state_average_refinement(3, circuit=circuits)

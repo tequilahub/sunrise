@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import importlib.util
 import json
 import os
@@ -144,6 +145,21 @@ class FrayedEndsMixin:
                     {**_INTEGRAL_DEFAULTS, **given_integrals},
                 )
             else:
+                # the PNO options are not used by the AO projection of a basis set
+                ignored = [
+                    k for k in ("dft", "pno", "nemo", "plot") if kwargs.pop(k, None)
+                ]
+                ignored += [
+                    k
+                    for k, v in (("n_pno", n_pno), ("datadir", datadir))
+                    if v is not None
+                ]
+                if ignored:
+                    warnings.warn(
+                        f"{', '.join(ignored)} only for MRA-PNOs (no basis set), ignored with basis_set="
+                        f"{parameters.basis_set}: the AOs of the basis set are projected",
+                        SunriseFrayedEndWarning,
+                    )
                 # the madness part runs in the frayedends worker, no madness object is created in this process
                 try:
                     result = run_frayed(
@@ -219,8 +235,12 @@ class FrayedEndsMixin:
         # mra_parameters (L, k, ...) of the world they were made in, they are only valid in a world with the same ones
         self.mra_orbitals = mra_orbitals
         self.mra_parameters = mra_parameters
-        # defaults < saved ones (load_molecule, n_pno="read", molecules made from this one) < given ones
-        self._integral_kwargs = {**_INTEGRAL_DEFAULTS, **given_integrals}
+        # defaults < saved ones (n_pno="read") < given ones (also those load_molecule and new molecules pass on)
+        self._integral_kwargs = {
+            **_INTEGRAL_DEFAULTS,
+            **(kwargs.pop("_saved_integral_kwargs", None) or {}),
+            **given_integrals,
+        }
         self.datadir = datadir
         super().__init__(*args, parameters=parameters, orbitals=orbitals, **kwargs)
         # new molecules get the encoding object of the old one: rebuild it by name if the sizes changed
@@ -294,7 +314,8 @@ class FrayedEndsMixin:
                 loaded.mra_parameters,
                 None,
             )
-            kwargs["integral_kwargs"] = loaded._integral_kwargs
+            # the options of the saved molecule, given ones still win (merged in __init__)
+            kwargs["_saved_integral_kwargs"] = loaded._integral_kwargs
         else:
             if parameters.multiplicity != 1:
                 raise SunriseFrayedEndsException(
@@ -416,6 +437,8 @@ class FrayedEndsMixin:
             - zoom: the cube is the box [-L, L]^3 divided by zoom (default 1.0)
             - datapoints: grid points per axis (default 81)
             - origin: center of the cube in bohr (default [0.0, 0.0, 0.0])
+
+            silent=False also prints the madness output of the worker (when it finished)
         """
         if self.mra_orbitals is None:
             raise SunriseFrayedEndsException("molecule has no MRA orbitals to plot")
@@ -450,12 +473,15 @@ class FrayedEndsMixin:
             )
 
         # the worker gets the molecule as file, the cube files are written straight into outdir
+        # not for cube_plot: silent=False prints the madness output of the worker (when it finished)
+        silent = kwargs.pop("silent", True)
         os.makedirs(outdir, exist_ok=True)
         with tempfile.TemporaryDirectory() as tmp:
             self.save(os.path.join(tmp, "mol.h5"))
             result = run_frayed(
                 {
                     "task": "cube_plot",
+                    "silent": silent,
                     "molecule": os.path.join(tmp, "mol.h5"),
                     "outdir": os.path.abspath(outdir),
                     "filename": filename,
@@ -847,6 +873,7 @@ class FrayedEndsMixin:
             result = run_frayed(
                 {
                     "task": "transform_orbitals",
+                    "silent": kwargs.get("silent", True),
                     "input_dir": tmp,
                     "n_orbitals": len(mra_orbitals),
                     "C": C.tolist(),
@@ -919,8 +946,8 @@ class FrayedEndsMixin:
         refinement_kwargs: dict | None = None,
         maxiter: int = 10,
         econv: float = 1.0e-6,
-        silent: bool = False,
-        restrict_to_active_space: bool = True,
+        silent: bool = True,
+        restrict_to_active_space: bool | None = None,
         read_chkfile: str | None = None,
         save_chkfile: str | None = None,
     ):
@@ -953,39 +980,46 @@ class FrayedEndsMixin:
         econv : float, optional
             energy convergence
         silent : bool, optional
-            print the energy of every iteration
+            print the energy of every iteration and the madness output of the worker (printed when it finished)
         circuit : FCircuit, QCircuit or list, optional
             without solver: VQE with it (a list of circuits: state average VQD, as solver=circuit).
             With solver="vqe" or "vqd" its circuit U
         restrict_to_active_space : bool, optional
             True: only the active orbitals are refined, False: also the frozen core
-            (frayedends refine_core, refinement_kwargs["refine_core"] has precedence)
+            (frayedends refine_core, refinement_kwargs["refine_core"] has precedence). Default True (on restart the saved one)
         save_chkfile : str, optional
             after every solver call the molecule is saved in this file (.h5 added if missing) with the
             solver variables (mol.save(..., variables=...)), the circuit(s) in {name}_circuit.dill and the solver
             settings in {name}_solver.dill: the solver if given by name, solver_kwargs (without initial_values)
-            and use_hcb
+            and refinement_kwargs (with use_hcb and refine_core, from restrict_to_active_space)
         read_chkfile : str, optional
             restart from such a file: its molecule is refined (not this one) and its variables are the
-            initial_values of the solver. If neither circuit nor solver are given, the run continues with the
-            saved settings: the saved solver (or the saved circuit(s)), the saved solver_kwargs (the given ones
-            override them) and the saved use_hcb (if use_hcb is not given)
+            initial_values of the solver. The saved refinement_kwargs, use_hcb and restrict_to_active_space are used
+            unless given. If neither circuit nor solver are given, the run continues with the saved solver (or the
+            saved circuit(s)) and its saved solver_kwargs (the given ones override them)
         use_hcb : bool, optional
             hardcore boson formulation of the frayedends refinement, with the pair rdms (n x n instead of n**4).
             Only for seniority zero states (SPA, pair UpCCD, HCB circuits). spa gives them directly (spa_rdms_bosonic),
-            the full rdms of other solvers are converted (frayed_solvers.hcb_rdms). For spa and vqe (also a
-            circuit as solver) it sets hcb=True in solver_kwargs: the circuit is HCB, with the HCB Hamiltonian.
+            the full rdms of other solvers are converted (frayed_solvers.hcb_rdms). For spa, and for vqe or vqd
+            with an own circuit (circuit, a circuit as solver or U in solver_kwargs), it sets hcb=True in
+            solver_kwargs: the own circuit must then be an HCB circuit, it is solved with the HCB Hamiltonian.
+            Pair-only ansatz names of vqe, vqd and upccd are built as their HCB version (e.g. "UpCCD" as
+            "HCB-UpCCD", single layer only), names with singles stay as they are (their rdms are converted).
             Default False (on restart the saved one)
 
         Returns
         -------
         Molecule with the refined orbitals
         """
-        from .frayed_solvers import get_solver, hcb_rdms, spa, vqe
+        from .frayed_solvers import get_solver, hcb_rdms, spa
 
         solver_kwargs = dict(solver_kwargs or {})
         refinement_kwargs = dict(refinement_kwargs or {})
-        refinement_kwargs.setdefault("refine_core", not restrict_to_active_space)
+        # given settings, refinement_kwargs have precedence. Not given ones: the saved ones on restart, else the defaults
+        if restrict_to_active_space is not None:
+            refinement_kwargs.setdefault("refine_core", not restrict_to_active_space)
+        if use_hcb is not None:
+            refinement_kwargs.setdefault("use_hcb", bool(use_hcb))
         mol = self
         if read_chkfile is not None:
             from sunrise.molecules import load_molecule, load_variables
@@ -996,15 +1030,16 @@ class FrayedEndsMixin:
                 saved_variables = "variables" in f
             if saved_variables:
                 solver_kwargs.setdefault("initial_values", load_variables(path))
+            saved_solver, saved_kwargs, saved_refinement = _chkfile_solver(path)
+            refinement_kwargs = {**saved_refinement, **refinement_kwargs}
             if circuit is None and solver is None:
-                # continue with the saved settings, the given ones override them
-                solver, saved_kwargs, saved_use_hcb = _chkfile_solver(path)
+                # continue with the saved solver, the given solver_kwargs override its saved ones
+                solver = saved_solver
                 solver_kwargs = {**saved_kwargs, **solver_kwargs}
-                if use_hcb is None:
-                    use_hcb = saved_use_hcb
                 if solver is None:
                     circuit = _chkfile_circuit(path)
-        refinement_kwargs.setdefault("use_hcb", bool(use_hcb))
+        refinement_kwargs.setdefault("refine_core", False)
+        refinement_kwargs.setdefault("use_hcb", False)
         if circuit is not None:
             if solver is None:
                 solver = circuit
@@ -1023,8 +1058,13 @@ class FrayedEndsMixin:
         if mol.mra_orbitals is None:
             raise SunriseFrayedEndsException("molecule has no MRA orbitals to refine")
 
-        # saved with the checkpoint: names can be restored, other callables not (the circuit is saved instead)
-        solver_name = solver if isinstance(solver, str) else None
+        # saved with the checkpoint: names can be restored, other callables not (the circuit is saved instead).
+        # state_average_refinement gives its name with its wrapper
+        solver_name = (
+            solver
+            if isinstance(solver, str)
+            else getattr(solver, "_chkfile_name", None)
+        )
         solver = get_solver(solver)
         # the MRA functions have to be the orbitals (e.g. not the AOs of the projector)
         mol = mol if mol._mra_orbitals_are_orbitals() else mol.project_orbitals()
@@ -1035,11 +1075,8 @@ class FrayedEndsMixin:
         ):
             # fixed for the whole refinement: the active space does not change, so the edges keep their meaning
             solver_kwargs["edges"] = mol.get_spa_edges()
-        if refinement_kwargs["use_hcb"] and (
-            solver is spa or getattr(solver, "func", solver) is vqe
-        ):
-            # HCB circuits need the HCB Hamiltonian (vqe defaults to the full one for own circuits)
-            solver_kwargs.setdefault("hcb", True)
+        if refinement_kwargs["use_hcb"]:
+            solver = _set_hcb_solver(solver, solver_kwargs)
 
         energy, step_converged = None, None
         for iteration in range(maxiter + 1):
@@ -1068,7 +1105,7 @@ class FrayedEndsMixin:
                     # the circuit of an earlier run with this file would be read back on restart
                     os.remove(f"{path[:-3]}_circuit.dill")
                 _save_chkfile_solver(
-                    path, solver_name, solver_kwargs, refinement_kwargs["use_hcb"]
+                    path, solver_name, solver_kwargs, refinement_kwargs
                 )
             if not silent:
                 info = f"orbital refinement iteration {iteration} energy {new_energy}"
@@ -1080,14 +1117,16 @@ class FrayedEndsMixin:
                 return mol
             energy = new_energy
             if iteration < maxiter:
-                mol, step_converged = mol._refine_step(rdm1, rdm2, refinement_kwargs)
+                mol, step_converged = mol._refine_step(
+                    rdm1, rdm2, refinement_kwargs, silent=silent
+                )
         warnings.warn(
             f"orbital refinement not converged in {maxiter} iterations",
             SunriseFrayedEndWarning,
         )
         return mol
 
-    def _refine_step(self, rdm1, rdm2, refinement_kwargs: dict):
+    def _refine_step(self, rdm1, rdm2, refinement_kwargs: dict, silent: bool = True):
         # one frayedends OrbitalRefinement of the active orbitals with the rdms, the frozen core is kept (unless refine_core)
         # returns the new molecule and whether the OrbitalRefinement converged
         space = self.integral_manager.active_space
@@ -1103,6 +1142,7 @@ class FrayedEndsMixin:
             result = run_frayed(
                 {
                     "task": "refine_orbitals",
+                    "silent": silent,
                     "input_dir": tmp,
                     "n_orbitals": len(self.mra_orbitals),
                     "core": list(space.frozen_reference_orbitals),
@@ -1134,9 +1174,9 @@ class FrayedEndsMixin:
         refinement_kwargs: dict | None = None,
         maxiter: int = 10,
         econv: float = 1.0e-6,
-        silent: bool = False,
+        silent: bool = True,
         circuit: list | None = None,
-        restrict_to_active_space: bool = True,
+        restrict_to_active_space: bool | None = None,
         read_chkfile: str | None = None,
         save_chkfile: str | None = None,
         use_hcb: bool | None = None,
@@ -1161,6 +1201,8 @@ class FrayedEndsMixin:
             is a stationary point of the overlap penalty)
         refinement_kwargs : dict, optional
             for frayedends OrbitalRefinement, as in refine_orbitals
+        silent : bool, optional
+            as in refine_orbitals: print the energies and the madness output of the worker (printed when it finished)
         circuit : list, optional
             one circuit per root: without solver state average VQD with them, with solver="vqd" its circuits U
         restrict_to_active_space : bool, optional
@@ -1179,15 +1221,21 @@ class FrayedEndsMixin:
             raise SunriseFrayedEndsException("molecule has no MRA orbitals to refine")
         solver_kwargs = dict(solver_kwargs or {})
         refinement_kwargs = dict(refinement_kwargs or {})
-        refinement_kwargs.setdefault("refine_core", not restrict_to_active_space)
         if read_chkfile is not None and circuit is None and solver is None:
-            # continue with the saved settings (see refine_orbitals), the given ones override them
-            solver, saved_kwargs, saved_use_hcb = _chkfile_solver(read_chkfile)
+            # continue with the saved solver (see refine_orbitals, which also restores the refinement settings)
+            solver, saved_kwargs, saved_refinement = _chkfile_solver(read_chkfile)
             solver_kwargs = {**saved_kwargs, **solver_kwargs}
             if use_hcb is None:
-                use_hcb = saved_use_hcb
+                use_hcb = saved_refinement.get("use_hcb")
             if solver is None:
                 circuit = _chkfile_circuit(read_chkfile)
+            saved_roots = solver_kwargs.get("n_roots", len(circuit or []) or None)
+            if saved_roots is not None and saved_roots != n_roots:
+                warnings.warn(
+                    f"the checkpoint {read_chkfile} has {saved_roots} roots, n_roots={n_roots} is used "
+                    "(ansatz roots without saved variables start new, saved circuits need one per root)",
+                    SunriseFrayedEndWarning,
+                )
         if circuit is not None:
             if solver is None:
                 solver = circuit
@@ -1205,17 +1253,24 @@ class FrayedEndsMixin:
             from .frayed_solvers import get_solver
 
             if isinstance(solver, str) and solver.lower() == "vqd":
-                solver_kwargs.setdefault("n_roots", n_roots)
+                # the n_roots given win over saved ones
+                solver_kwargs["n_roots"] = n_roots
             elif isinstance(solver, list) and len(solver) != n_roots:
                 raise SunriseFrayedEndsException(
                     f"{len(solver)} circuits for n_roots={n_roots}, one circuit per root"
                 )
             solve, history = get_solver(solver), []
+            if use_hcb:
+                # refine_orbitals only sees the recorded wrapper
+                solve = _set_hcb_solver(solve, solver_kwargs)
 
             def recorded(m, **kwargs):
                 out = solve(m, **kwargs)
                 history.append([out[0]])
                 return out
+
+            # saved with the checkpoint (names and "file.py:function"), so that a restart finds the solver again
+            recorded._chkfile_name = solver if isinstance(solver, str) else None
 
             refined = self.refine_orbitals(
                 solver=recorded,
@@ -1227,12 +1282,16 @@ class FrayedEndsMixin:
                 read_chkfile=read_chkfile,
                 save_chkfile=save_chkfile,
                 use_hcb=use_hcb,
+                restrict_to_active_space=restrict_to_active_space,
             )
             return refined, numpy.array(history)
         if save_chkfile is not None or read_chkfile is not None or use_hcb:
             raise SunriseFrayedEndsException(
                 f"read_chkfile, save_chkfile and use_hcb only for circuit solvers, solver={solver} runs the whole loop in the worker"
             )
+        refinement_kwargs.setdefault(
+            "refine_core", restrict_to_active_space is False
+        )  # default: only the active orbitals
         # the MRA functions have to be the orbitals (e.g. not the AOs of the projector)
         mol = self if self._mra_orbitals_are_orbitals() else self.project_orbitals()
 
@@ -1250,6 +1309,7 @@ class FrayedEndsMixin:
             result = run_frayed(
                 {
                     "task": "state_average_exct_state_refinement",
+                    "silent": silent,
                     "input_dir": tmp,
                     "n_orbitals": len(mol.mra_orbitals),
                     "core": list(space.frozen_reference_orbitals),
@@ -2143,6 +2203,55 @@ def _geometry_without_ghosts(parameters) -> str:
     )
 
 
+def _hcb_ansatz_name(name: str) -> str:
+    # use_hcb: pair-only ansatz names become their HCB version (UpCCD -> HCB-UpCCD, SPA-GD -> HCB-SPA-GD).
+    # Unchanged: names with singles (no HCB version), with HCB already, and with several layers ("2-UpCCD", only the
+    # first layer would be HCB)
+    # TODO: rename multi-layer names too once the layers k >= 1 of HCB names are HCB (QuantumChemistryBase.make_upccgsd_ansatz)
+    parts = name.split("-")
+    excitations = parts[-1].upper().replace("SPA", "")
+    if "HCB" in name.upper() or "S" in excitations or parts[0].isdigit():
+        return name
+    return "HCB-" + name
+
+
+def _set_hcb_solver(solver, solver_kwargs: dict):
+    """
+    use_hcb: the solver gives an HCB state, returns the solver to use (solver_kwargs are changed in place).
+    spa and own circuits of vqe and vqd (circuit, a circuit as solver, U in solver_kwargs) are HCB, they need the HCB
+    Hamiltonian (vqe and vqd default to the full one for own circuits). Pair-only ansatz names of vqe, vqd and upccd
+    are built as their HCB version (_hcb_ansatz_name), names with singles stay (their rdms are converted)
+    """
+    from .frayed_solvers import spa, upccd, vqd, vqe
+
+    if solver is upccd:
+        solver = functools.partial(vqe, ansatz="UpCCD")
+    func = getattr(solver, "func", solver)
+    own_circuit = "U" in solver_kwargs or "U" in getattr(solver, "keywords", {})
+    if solver is spa or (func in (vqe, vqd) and own_circuit):
+        solver_kwargs.setdefault("hcb", True)
+        return solver
+    if func not in (vqe, vqd):
+        return solver
+    ansatz_kwargs = solver_kwargs.get("ansatz_kwargs") or {}
+    if isinstance(ansatz_kwargs, dict) and ansatz_kwargs.get("order", 1) != 1:
+        return solver  # several layers, see _hcb_ansatz_name
+    # the name given to the call wins over the one of the partial (upccd)
+    name = solver_kwargs.get("ansatz", getattr(solver, "keywords", {}).get("ansatz"))
+    if name is not None:
+        solver_kwargs["ansatz"] = _hcb_ansatz_name(name)
+        if func is vqe and name.upper() in ("SPA", "HCB-SPA"):
+            # vqe runs the spa solver for these names, hcb=True gives its pair rdms directly
+            solver_kwargs.setdefault("hcb", True)
+    if func is vqd and isinstance(solver_kwargs.get("ansatz_kwargs"), list):
+        # a name per root
+        solver_kwargs["ansatz_kwargs"] = [
+            {**kw, "name": _hcb_ansatz_name(kw["name"])} if "name" in kw else kw
+            for kw in solver_kwargs["ansatz_kwargs"]
+        ]
+    return solver
+
+
 def _chkfile_name(name: str) -> str:
     # checkpoint file of refine_orbitals, the circuits and the solver settings go next to it as
     # {name without .h5}_circuit.dill and {name without .h5}_solver.dill
@@ -2150,10 +2259,11 @@ def _chkfile_name(name: str) -> str:
 
 
 def _save_chkfile_solver(
-    path: str, solver_name: str | None, solver_kwargs: dict, use_hcb: bool
+    path: str, solver_name: str | None, solver_kwargs: dict, refinement_kwargs: dict
 ):
     # the solver settings of a checkpoint of refine_orbitals as {name without .h5}_solver.dill, see _chkfile_solver
-    # initial_values are the variables of the checkpoint (mol.save), not stored twice
+    # initial_values are the variables of the checkpoint (mol.save), not stored twice. refinement_kwargs hold
+    # use_hcb and refine_core (restrict_to_active_space)
     import dill
 
     data = {
@@ -2161,7 +2271,7 @@ def _save_chkfile_solver(
         "solver_kwargs": {
             k: v for k, v in solver_kwargs.items() if k != "initial_values"
         },
-        "use_hcb": use_hcb,
+        "refinement_kwargs": refinement_kwargs,
     }
     try:
         content = dill.dumps(data)
@@ -2175,7 +2285,11 @@ def _save_chkfile_solver(
             SunriseFrayedEndWarning,
         )
         content = dill.dumps(
-            {"solver": solver_name, "solver_kwargs": {}, "use_hcb": use_hcb}
+            {
+                "solver": solver_name,
+                "solver_kwargs": {},
+                "refinement_kwargs": refinement_kwargs,
+            }
         )
     with open(f"{path[:-3]}_solver.tmp.dill", "wb") as f:
         f.write(content)
@@ -2183,15 +2297,22 @@ def _save_chkfile_solver(
 
 
 def _chkfile_solver(name: str) -> tuple:
-    # (solver name or None, solver_kwargs, use_hcb) saved with a checkpoint of refine_orbitals, nothing for older ones
+    # (solver name or None, solver_kwargs, refinement_kwargs) saved with a checkpoint of refine_orbitals,
+    # nothing for older ones
     path = f"{_chkfile_name(name)[:-3]}_solver.dill"
     if not os.path.exists(path):
-        return None, {}, None
+        return None, {}, {}
     import dill
 
     with open(path, "rb") as f:
         data = dill.load(f)
-    return data["solver"], data["solver_kwargs"], data["use_hcb"]
+    # checkpoints of the first version kept only use_hcb
+    refinement = data.get("refinement_kwargs", {"use_hcb": data.get("use_hcb")})
+    return (
+        data["solver"],
+        data["solver_kwargs"],
+        {k: v for k, v in refinement.items() if v is not None},
+    )
 
 
 def _chkfile_circuit(name: str):

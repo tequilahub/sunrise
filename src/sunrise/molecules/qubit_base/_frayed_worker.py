@@ -23,10 +23,10 @@ def run_frayed(request: dict) -> dict:
     """Client side: write the request, run the worker in a fresh interpreter (in a temp dir), read the result back.
     The caller removes result["workdir"] once it read the files it needs."""
     workdir = tempfile.mkdtemp(prefix="sunrise_frayed_")
-    with open(os.path.join(workdir, "request.json"), "w") as f:
-        json.dump(request, f)
-
     try:
+        with open(os.path.join(workdir, "request.json"), "w") as f:
+            # numpy values (e.g. active_orbitals=numpy.arange(4)) as plain python ones
+            json.dump(request, f, default=_json_default)
         proc = subprocess.run(
             [
                 sys.executable,
@@ -39,6 +39,9 @@ def run_frayed(request: dict) -> dict:
             text=True,
             check=False,  # the return code is checked below, with the stderr of the worker in the error
         )
+        if not request.get("silent", True) and proc.stdout:
+            # the madness output of the worker (printed once it finished, so it also shows in notebooks)
+            print(proc.stdout)
         if proc.returncode != 0:
             raise RuntimeError(
                 f"frayedends worker failed ({proc.returncode}):\n{proc.stderr[-3000:]}"
@@ -51,6 +54,13 @@ def run_frayed(request: dict) -> dict:
         raise
     result["workdir"] = workdir
     return result
+
+
+def _json_default(x):
+    # json.dump of the request: numpy scalars and arrays as python numbers and lists
+    if isinstance(x, (numpy.generic, numpy.ndarray)):
+        return x.tolist()
+    raise TypeError(f"{type(x).__name__} is not JSON serializable")
 
 
 def _project(request: dict, workdir: str) -> dict:

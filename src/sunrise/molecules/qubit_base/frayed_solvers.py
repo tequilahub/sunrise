@@ -72,7 +72,14 @@ def vqe(
             "vqe needs a circuit: give an ansatz name (e.g. ansatz='UpCCGSD') or a circuit U in solver_kwargs"
         )
     if U is None and ansatz.upper() in ["HCB-SPA", "SPA"]:
-        return spa(mol=mol, **(ansatz_kwargs or {}), **minimize_kwargs)
+        if H is not None:
+            # the spa solver builds its own hamiltonian from the integrals of the molecule
+            raise SunriseFrayedEndsException(
+                f"vqe with ansatz={ansatz} runs the spa solver, which does not take an own H: "
+                "give the SPA circuit as U (e.g. U=lambda m: m.make_ansatz(name='HCB-SPA')) to use H"
+            )
+        # only a given hcb (use_hcb of refine_orbitals, not the name): spa then gives the pair (hardcore boson) rdms
+        return spa(mol=mol, hcb=bool(hcb), **(ansatz_kwargs or {}), **minimize_kwargs)
     if hcb is None:
         hcb = ansatz is not None and "HCB" in ansatz.upper()
     U = (
@@ -167,6 +174,7 @@ def vqd(
     beta: float | list[float] = 1.0,
     weights: list[float] | None = None,
     silent: bool = True,
+    hcb: bool | None = None,
     **minimize_kwargs,
 ):
     """
@@ -190,6 +198,9 @@ def vqd(
         (a warning if a root ends below a lower one: beta too small)
     weights : list of float, optional
         weight of every root in the averaged energy and rdms (default equal)
+    hcb : bool, optional
+        the circuits are in the hardcore boson encoding (hardcore boson hamiltonian), as in vqe.
+        Default: "HCB" in the ansatz name (of every root). Give hcb=True for own HCB circuits U
     **minimize_kwargs
         go to sun.minimize of every root (initial_values may hold the variables of all roots).
     """
@@ -197,9 +208,15 @@ def vqd(
         raise SunriseFrayedEndsException(
             f"vqd needs one circuit per root: {len(U)} circuits in U for n_roots={n_roots}"
         )
-    H = mol.make_hamiltonian() if H is None else H(mol)
     if not isinstance(ansatz_kwargs, list):
         ansatz_kwargs = [ansatz_kwargs or {}] * n_roots
+    if hcb is None:
+        names = [kw.get("name", ansatz) for kw in ansatz_kwargs]
+        hcb = U is None and all(n is not None and "HCB" in n.upper() for n in names)
+    if H is not None:
+        H = H(mol)
+    else:
+        H = mol.make_hardcore_boson_hamiltonian() if hcb else mol.make_hamiltonian()
     if not isinstance(beta, list):
         beta = [beta] * n_roots
     lower, circuits, variables, energies, rdm1s, rdm2s = [], [], {}, [], [], []
@@ -230,7 +247,7 @@ def vqd(
                 f"beta={beta[k - 1]} smaller than the gap, the root fell back to a lower state",
                 SunriseFrayedEndWarning,
             )
-        rdm1, rdm2 = mol.compute_rdms(U=Uk, variables=result.variables)
+        rdm1, rdm2 = mol.compute_rdms(U=Uk, variables=result.variables, use_hcb=hcb)
         rdm1s.append(rdm1)
         rdm2s.append(rdm2)
         circuits.append(Uk)

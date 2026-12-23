@@ -2943,6 +2943,9 @@ class QuantumChemistryBase:
                     **kwargs,
                 )
 
+        # TODO: with "HCB" in the name the layers k >= 1 should be HCB too (make_hardcore_boson_upccgd_layer),
+        #  now only the first one is and e.g. "2-HCB-UpCCD" acts on all qubits. Then use_hcb of the frayedends
+        #  refinement (frayedends_interface._hcb_ansatz_name) can also rename multi-layer ansatz names
         for k in range(1, order):
             U += self.make_upccgsd_layer(
                 include_singles=S,
