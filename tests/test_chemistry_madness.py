@@ -1022,12 +1022,6 @@ def test_frayed_state_average_refinement(tmp_path, monkeypatch):
         projected.state_average_refinement(n_roots=3, solver=circuits)
 
 
-def test_frayed_plot_mo_density(): ...
-
-
-def test_frayed_get_solver_from_file(): ...
-
-
 @pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
 @pytest.mark.skipif(not has_madness, reason="madness was not found")
 def test_frayed_transform_orbitals_coefficients(tmp_path, monkeypatch):
