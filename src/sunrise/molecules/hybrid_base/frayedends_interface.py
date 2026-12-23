@@ -40,6 +40,92 @@ class QuantumChemistryFrayed(FrayedEndsMixin, HybridBase):
             **kwargs,
         )
 
+    def remove_orbitals(
+        self,
+        orbitals: list[int],
+        use_active: bool = True,
+        select: str | dict | list | None = None,
+        **kwargs,
+    ):
+        """
+        Remove orbitals as in the qubit molecule (unoccupied ones are deleted, occupied ones frozen) and set the
+        F/B encoding of the new molecule.
+
+        Parameters
+        ----------
+        orbitals : list of int
+            Indices of the orbitals to remove.
+        use_active : bool, optional
+            True: active space indices, False: total indices (see the qubit molecule).
+        select : str, dict or list, optional
+            Encoding of the new molecule, in its active orbitals (see ``update_select``). Default: the letters of
+            the active orbitals that stay, e.g. removing orbital 0 of "FBBF" gives "BBF".
+        **kwargs
+            Further arguments of the new molecule, as in the qubit molecule.
+
+        Returns
+        -------
+        QuantumChemistryFrayed
+            New hybrid molecule without the removed orbitals.
+        """
+        if select is None:
+            key = "idx" if use_active else "idx_total"
+            removed = {
+                o.idx_total
+                for o in self.integral_manager.orbitals
+                if getattr(o, key) in orbitals
+            }
+            select = "".join(
+                self.select.get(o.idx, "B")
+                for o in self.integral_manager.active_orbitals
+                if o.idx_total not in removed
+            )
+        return super().remove_orbitals(
+            orbitals, use_active=use_active, select=select, **kwargs
+        )
+
+    def add_orbitals(
+        self,
+        orbitals: list,
+        project_out: bool = True,
+        name: str | None = None,
+        select: str | dict | list | None = None,
+        **kwargs,
+    ):
+        """
+        Add MRA functions as new active virtual orbitals, as in the qubit molecule, and set the F/B encoding of
+        the new molecule.
+
+        Parameters
+        ----------
+        orbitals : list
+            MRA functions, see the qubit molecule.
+        project_out : bool, optional
+            See the qubit molecule.
+        name : str, optional
+            Name of the orbitals (default: the current orbital type).
+        select : str, dict or list, optional
+            Encoding of the new molecule, in its active orbitals (see ``update_select``). Default: the current
+            encoding with the added orbitals as "B" (only "B" if the molecule had no MRA functions, its orbitals
+            are not kept then).
+        **kwargs
+            mra_parameters, integral options and further arguments of the new molecule, see the qubit molecule.
+
+        Returns
+        -------
+        QuantumChemistryFrayed
+            New hybrid molecule with the current and the given orbitals.
+        """
+        if select is None:
+            select = (
+                ""
+                if self.mra_orbitals is None
+                else "".join(self.select.get(i, "B") for i in range(self.n_orbitals))
+            ) + "B" * len(orbitals)
+        return super().add_orbitals(
+            orbitals, project_out=project_out, name=name, select=select, **kwargs
+        )
+
     def make_upccgsd_ansatz(
         self,
         name="UpCCGSD",

@@ -1315,6 +1315,57 @@ def test_frayed_chkfile_solver_settings(tmp_path, monkeypatch, capsys):
     )
 
 
+@pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
+@pytest.mark.skipif(not has_frayedends, reason="frayedends not installed")
+def test_frayed_hybrid_select_remove_add(tmp_path, monkeypatch):
+    # remove_orbitals and add_orbitals of hybrid molecules keep the F/B letter of every orbital that stays, or take
+    # a new select. No madness: placeholder MRA functions (they are the orbitals, no projection) and a fake worker
+    import tempfile
+    from unittest import mock
+
+    from sunrise.molecules.hybrid_base.frayedends_interface import (
+        QuantumChemistryFrayed as HybridFrayed,
+    )
+    from sunrise.molecules.qubit_base import frayedends_interface as interface
+
+    monkeypatch.chdir(tmp_path)
+    gaussian = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.75", basis_set="6-31g", backend="pyscf"
+    )
+    c, h, g = gaussian.get_integrals(ordering="mulliken")
+    mol = HybridFrayed(
+        parameters=gaussian.parameters,
+        one_body_integrals=h,
+        two_body_integrals=g,
+        nuclear_repulsion=c,
+        mra_orbitals=[b"placeholder"] * gaussian.n_orbitals,
+        mra_parameters={"L": 50.0, "k": 7},
+        select="FBBF",
+    )
+
+    def select(m):
+        return "".join(m.select.values())
+
+    # orbital 0 is occupied (frozen, leaves the active space), 1 and 3 are virtuals (deleted)
+    assert select(mol.remove_orbitals([0])) == "BBF"
+    assert select(mol.remove_orbitals([0], use_active=False)) == "BBF"
+    assert select(mol.remove_orbitals([1])) == "FBF"
+    assert select(mol.remove_orbitals([3])) == "FBB"
+    assert select(mol.remove_orbitals([1], select="FFB")) == "FFB"
+
+    def worker(request):
+        workdir = tempfile.mkdtemp()
+        n = request["n_orbitals"] + request["n_extra"]
+        for i in range(n):
+            with open(os.path.join(workdir, f"orbital_{i}"), "wb") as f:
+                f.write(b"placeholder")
+        return {"h": numpy.eye(n), "g": numpy.zeros((n,) * 4), "workdir": workdir}
+
+    with mock.patch.object(interface, "run_frayed", worker):
+        assert select(mol.add_orbitals([b"a", b"b"])) == "FBBFBB"
+        assert select(mol.add_orbitals([b"a", b"b"], select="FBBFFF")) == "FBBFFF"
+
+
 @pytest.mark.skipif(not has_frayedends, reason="frayedends not installed")
 def test_frayed_hcb_rdms():
     # pair rdms of refine_orbitals(use_hcb=True) from the full ones: as spa_rdms_bosonic for SPA (chains included)
