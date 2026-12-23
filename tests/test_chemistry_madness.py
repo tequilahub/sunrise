@@ -1258,6 +1258,63 @@ def test_frayed_refine_chkfile_hcb(tmp_path, monkeypatch):
         mol.refine_orbitals(solver="fci", circuit=U)
 
 
+@pytest.mark.skipif(not has_pyscf, reason="PySCF not installed")
+@pytest.mark.skipif(not has_frayedends, reason="frayedends not installed")
+def test_frayed_chkfile_solver_settings(tmp_path, monkeypatch, capsys):
+    # the checkpoint keeps the solver settings: a restart without them gives the same energy. maxiter=0: only the
+    # solver runs, no madness (placeholder MRA functions, the integrals of pyscf)
+    from sunrise.molecules.qubit_base.frayedends_interface import (
+        QuantumChemistryFrayed,
+        _chkfile_solver,
+    )
+
+    monkeypatch.chdir(tmp_path)
+    gaussian = sun.Molecule(
+        geometry="H 0.0 0.0 0.0\nH 0.0 0.0 0.75", basis_set="6-31g", backend="pyscf"
+    )
+    c, h, g = gaussian.get_integrals(ordering="mulliken")
+    mol = QuantumChemistryFrayed(
+        parameters=gaussian.parameters,
+        one_body_integrals=h,
+        two_body_integrals=g,
+        nuclear_repulsion=c,
+        mra_orbitals=[b"placeholder"] * gaussian.n_orbitals,
+        mra_parameters={"L": 50.0, "k": 7},
+    )
+
+    def energy(**kwargs):
+        # the energy refine_orbitals prints for the solver call (maxiter=0 returns the molecule only)
+        capsys.readouterr()
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore")  # not converged in 0 iterations
+            mol.refine_orbitals(maxiter=0, silent=False, **kwargs)
+        return float(capsys.readouterr().out.split("energy")[-1].split()[0])
+
+    edges = [
+        (0, 1, 2, 3)
+    ]  # more than 2 orbitals: HCB-SPA circuit with the HCB Hamiltonian
+    U = mol.make_ansatz(name="HCB-SPA", edges=edges)
+    reference = energy(solver="spa", solver_kwargs={"edges": edges}, save_chkfile="spa")
+    assert _chkfile_solver("spa") == ("spa", {"edges": edges}, False)
+    # use_hcb with an own HCB circuit: the HCB Hamiltonian (vqe defaults to the full one)
+    with_circuit = energy(circuit=U, use_hcb=True, save_chkfile="circuit")
+    assert _chkfile_solver("circuit") == (None, {"hcb": True}, True)
+    # SPA with all four orbitals is close to FCI (two electrons), the full Hamiltonian on the HCB circuit is far off
+    fci = mol.compute_energy("fci")
+    for e in (
+        reference,
+        with_circuit,
+        energy(read_chkfile="spa"),
+        energy(read_chkfile="circuit"),
+    ):
+        assert abs(e - fci) < 1.0e-2, (e, fci)
+    # given solver_kwargs override the saved ones
+    assert (
+        energy(read_chkfile="spa", solver_kwargs={"edges": [(0, 1)]})
+        > reference + 1.0e-3
+    )
+
+
 @pytest.mark.skipif(not has_frayedends, reason="frayedends not installed")
 def test_frayed_hcb_rdms():
     # pair rdms of refine_orbitals(use_hcb=True) from the full ones: as spa_rdms_bosonic for SPA (chains included)
