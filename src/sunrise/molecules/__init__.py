@@ -30,7 +30,8 @@ from sunrise.molecules.qubit_base.chemistry_tools import (
 from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
 
 from .fermionic_base import FerMolecule
-from .hybrid_base import HyMolecule
+from .fermionic_base.fer_base import FermionicBase
+from .hybrid_base import HybridBase, HyMolecule
 
 # installed quantum chemistry backends of each molecule nature, under the names Molecule(nature=...) accepts
 NATURE_BACKENDS = {
@@ -40,6 +41,67 @@ NATURE_BACKENDS = {
     **dict.fromkeys(("hybrid", "h"), hybrid_base.INSTALLED_QCHEMISTRY_BACKENDS),
     **dict.fromkeys(("fermionic", "f"), fermionic_base.INSTALLED_QCHEMISTRY_BACKENDS),
 }
+
+
+# the return type follows the nature (for type checkers and editors), unknown spellings give any of them
+@typing.overload
+def Molecule(
+    geometry: str | None = ...,
+    basis_set: str | None = ...,
+    nature: typing.Literal["qubit", "q", "tequila", "t"] = ...,
+    orbital_type: str | None = ...,
+    backend: str | None = ...,
+    guess_wfn=...,
+    name: str | None = ...,
+    *args,
+    hamiltonian: FermionOperator | None = ...,
+    **kwargs,
+) -> QuantumChemistryBase: ...
+
+
+@typing.overload
+def Molecule(
+    geometry: str | None = ...,
+    basis_set: str | None = ...,
+    nature: typing.Literal["hybrid", "h"] = ...,
+    orbital_type: str | None = ...,
+    backend: str | None = ...,
+    guess_wfn=...,
+    name: str | None = ...,
+    *args,
+    hamiltonian: FermionOperator | None = ...,
+    **kwargs,
+) -> HybridBase: ...
+
+
+@typing.overload
+def Molecule(
+    geometry: str | None = ...,
+    basis_set: str | None = ...,
+    nature: typing.Literal["fermionic", "f"] = ...,
+    orbital_type: str | None = ...,
+    backend: str | None = ...,
+    guess_wfn=...,
+    name: str | None = ...,
+    *args,
+    hamiltonian: FermionOperator | None = ...,
+    **kwargs,
+) -> FermionicBase: ...
+
+
+@typing.overload
+def Molecule(
+    geometry: str | None = ...,
+    basis_set: str | None = ...,
+    nature: str = ...,
+    orbital_type: str | None = ...,
+    backend: str | None = ...,
+    guess_wfn=...,
+    name: str | None = ...,
+    *args,
+    hamiltonian: FermionOperator | None = ...,
+    **kwargs,
+) -> QuantumChemistryBase | HybridBase | FermionicBase: ...
 
 
 def Molecule(
