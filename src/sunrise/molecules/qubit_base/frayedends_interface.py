@@ -104,7 +104,11 @@ class FrayedEndsMixin:
         **kwargs,
     ):
         orbitals = kwargs.pop("orbitals", None)
-        given_integrals = {k: kwargs.pop(k) for k in _INTEGRAL_DEFAULTS if k in kwargs}
+        # integral options given flat (truncation_tol=...) or as integral_kwargs={...}, the flat ones win
+        given_integrals = {
+            **(kwargs.pop("integral_kwargs", None) or {}),
+            **{k: kwargs.pop(k) for k in _INTEGRAL_DEFAULTS if k in kwargs},
+        }
         pno_file = None
         if "one_body_integrals" not in kwargs:
             world_kwargs = {k: kwargs.pop(k) for k in _WORLD_OPTIONS if k in kwargs}
@@ -198,11 +202,7 @@ class FrayedEndsMixin:
         self.mra_orbitals = mra_orbitals
         self.mra_parameters = mra_parameters
         # defaults < saved ones (load_molecule, n_pno="read", molecules made from this one) < given ones
-        self._integral_kwargs = {
-            **_INTEGRAL_DEFAULTS,
-            **(kwargs.pop("integral_kwargs", None) or {}),
-            **given_integrals,
-        }
+        self._integral_kwargs = {**_INTEGRAL_DEFAULTS, **given_integrals}
         self.datadir = datadir
         super().__init__(*args, parameters=parameters, orbitals=orbitals, **kwargs)
         # new molecules get the encoding object of the old one: rebuild it by name if the sizes changed
