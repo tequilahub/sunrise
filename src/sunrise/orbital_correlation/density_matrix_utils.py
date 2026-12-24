@@ -569,9 +569,9 @@ def outer(psi):
 
 
 def normalize_vector(psi):
-    """Return ``psi`` normalized to 1 (unchanged if already normalized or about zero)."""
+    """Return ``psi`` normalized to 1 (unchanged if about zero)."""
     norm = np.linalg.norm(psi)
-    if norm > 1e-9 and not np.isclose(norm, 1.0):
+    if norm > 1e-9:
         return psi / norm
     return psi
 

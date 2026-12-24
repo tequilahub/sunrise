@@ -148,6 +148,13 @@ def test_mixed_states_complex_vectors():
     assert np.allclose(general, separable)
 
 
+def test_mixed_state_trace_almost_normalized_vectors():
+    # a norm this close to 1 still has to be normalized, two_orbs_entanglement stopped at such vectors
+    vec = np.array([1.0 - 9.0e-6, 0.0, 0.0, 0.0])
+    rho = create_separable_mixed_state([(1.0, vec, vec)])
+    assert np.isclose(np.trace(rho), 1.0, rtol=0.0, atol=1.0e-12)
+
+
 def test_entanglement_gradient():
     # at a complex point, against central finite differences
     rng = np.random.default_rng(0)
