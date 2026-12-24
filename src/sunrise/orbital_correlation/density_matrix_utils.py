@@ -643,8 +643,8 @@ def create_separable_mixed_state(components, reorder_indices=None):
         # Tensor them together
         product_rho = np.kron(rho_A, rho_B)
 
-        # Add weighted term
-        rho_total += p * product_rho
+        # Add weighted term (not in place, complex vectors make the sum complex)
+        rho_total = rho_total + p * product_rho
 
     # Apply permutation if requested
     if reorder_indices is not None:
@@ -713,7 +713,8 @@ def create_general_mixed_state(components, reorder_indices=None):
         # Create global density matrix term
         rho_term = outer(psi_AB)
 
-        rho_total += p * rho_term
+        # Not in place, complex vectors make the sum complex
+        rho_total = rho_total + p * rho_term
 
     # Apply permutation if requested
     if reorder_indices is not None:

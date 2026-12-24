@@ -7,7 +7,7 @@ Quantifies how strongly orbitals are correlated in a molecular wavefunction, usi
 - `one_orb_entanglement`, `two_orbs_entanglement` – orbital entanglement
 - `mutual_info_simple`, `two_orbs_mutual_info`, `total_mutual_info` – mutual information $I_{ab}$
 - `two_orbs_quantum_correlation`, `two_orbs_classical_correlation` – split of the correlation into quantum and classical parts
-- `PSSR=True` – apply the particle-number superselection rule, i.e. count only physically accessible entanglement
+- `PSSR=True`, `NSSR=True` – apply the parity or the particle-number superselection rule, i.e. count only physically accessible entanglement
 
 ```python
 import sunrise as sun

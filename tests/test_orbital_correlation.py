@@ -9,6 +9,13 @@ from sunrise.orbital_correlation.density_matrix_utils import (
     compute_one_orb_rdm,
     compute_one_spin_rdm,
     compute_two_orb_rdm,
+    create_general_mixed_state,
+    create_separable_mixed_state,
+)
+from sunrise.orbital_correlation.quantum_info_utils import (
+    func,
+    gradient_func,
+    two_orbs_entanglement,
 )
 
 HAS_PYSCF = "pyscf" in sun.chemistry.INSTALLED_QCHEMISTRY_BACKENDS
@@ -108,3 +115,48 @@ def test_rdms_reordered_jordan_wigner():
         compute_two_orb_rdm(rmol, Ur, variables, p_orb=0, q_orb=2),
         compute_two_orb_rdm(mol, U, variables, p_orb=0, q_orb=2),
     )
+
+
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize(
+    "orb_a, orb_b, NSSR, reference",
+    [(1, 2, False, 0.0724), (0, 2, False, 0.0), (0, 1, True, 0.3810)],
+)
+def test_two_orbs_entanglement(orb_a, orb_b, NSSR, reference):
+    # exact ground state; mixtures of real product states only reach 0.181, 0.030 and 0.4215
+    mol = sun.Molecule(geometry=GEOMETRY, basis_set="sto-3g", backend="pyscf")
+    mol = mol.use_native_orbitals()
+    _, wfn = mol.compute_fci(get_wfn=True)
+    E = two_orbs_entanglement(
+        mol, initial_state=wfn, orb_a=orb_a, orb_b=orb_b, NSSR=NSSR
+    )
+    assert np.isclose(E, reference, atol=1.0e-3)
+
+
+def test_mixed_states_complex_vectors():
+    # the same mixture of product states, from the vectors of each orbital and from those of the pair
+    rng = np.random.default_rng(0)
+    vecs = rng.normal(size=(3, 2, 4)) + 1j * rng.normal(size=(3, 2, 4))
+    probs = [0.5, 0.3, 0.2]
+    general = create_general_mixed_state(
+        [(p, np.kron(a, b)) for p, (a, b) in zip(probs, vecs)]
+    )
+    separable = create_separable_mixed_state(
+        [(p, a, b) for p, (a, b) in zip(probs, vecs)]
+    )
+    assert np.abs(general.imag).max() > 1.0e-2
+    assert np.allclose(general, separable)
+
+
+def test_entanglement_gradient():
+    # at a complex point, against central finite differences
+    rng = np.random.default_rng(0)
+    d = 16
+    M = rng.normal(size=(16, 16)) + 1j * rng.normal(size=(16, 16))
+    rho = M @ M.conj().T / np.linalg.norm(M) ** 2
+    x = rng.normal(size=16 * d)
+    numeric = [
+        (func(x + h, d, rho) - func(x - h, d, rho)) / 2.0e-5
+        for h in 1.0e-5 * np.eye(len(x))
+    ]
+    assert np.allclose(gradient_func(x, d, rho), numeric, atol=1.0e-7)

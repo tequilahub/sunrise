@@ -378,10 +378,14 @@ def func(x, d, rho):
     over all components. It is transformed to the molecular basis before the
     comparison with rho.
 
+    The vectors are complex. A mixture of real product states equals its own partial transpose,
+    which the closest separable state in general does not, so real vectors give too high values.
+
     Parameters
     ----------
     x : numpy.ndarray
-        Flat vector of shape (2*d*4,), d pairs of 4-dimensional vectors (subsystems A and B).
+        Flat real vector of shape (2*d*8,), d pairs of complex 4-dimensional vectors (subsystems A
+        and B). Each vector is stored as its 4 real parts followed by its 4 imaginary parts.
     d : int
         Number of product-state components.
     rho : numpy.ndarray
@@ -391,12 +395,13 @@ def func(x, d, rho):
     -------
     float
     """
-    x_reshaped = x.reshape(2 * d, 4)
+    x_reshaped = x.reshape(2 * d, 2, 4)
     components = []
 
-    # Extract vectors
-    vecs_A = x_reshaped[0::2]
-    vecs_B = x_reshaped[1::2]
+    # Extract complex vectors
+    vecs = x_reshaped[:, 0] + 1j * x_reshaped[:, 1]
+    vecs_A = vecs[0::2]
+    vecs_B = vecs[1::2]
 
     # Calculate norms
     nA = np.linalg.norm(vecs_A, axis=1)
@@ -441,7 +446,7 @@ def relative_entropy_gradient_matrix(rho, sigma, epsilon=1e-12):
     Returns
     -------
     numpy.ndarray
-        Real matrix with the shape of rho.
+        Hermitian matrix with the shape of rho, complex if rho or sigma is.
     """
     # 1. Diagonalize sigma
     s_evals, s_evecs = eigh(sigma)
@@ -476,7 +481,7 @@ def relative_entropy_gradient_matrix(rho, sigma, epsilon=1e-12):
     # 5. Rotate back to original basis
     grad_sigma = s_evecs @ grad_rot @ s_evecs.conj().T
 
-    return grad_sigma.real
+    return grad_sigma
 
 
 def gradient_func(x, d, rho):
@@ -492,7 +497,7 @@ def gradient_func(x, d, rho):
     Parameters
     ----------
     x : numpy.ndarray
-        Flat vector of shape (2*d*4,), as in ``func``.
+        Flat real vector of shape (2*d*8,) with the complex vectors, as in ``func``.
     d : int
         Number of product-state components.
     rho : numpy.ndarray
@@ -501,13 +506,14 @@ def gradient_func(x, d, rho):
     Returns
     -------
     numpy.ndarray
-        Gradient of the same shape as ``x``.
+        Gradient of the same shape as ``x``, with respect to the real and imaginary parts.
     """
-    x_reshaped = x.reshape(2 * d, -1)
+    x_reshaped = x.reshape(2 * d, 2, 4)
 
     # --- 1. Forward Pass ---
-    vecs_A = x_reshaped[0::2]
-    vecs_B = x_reshaped[1::2]
+    vecs = x_reshaped[:, 0] + 1j * x_reshaped[:, 1]
+    vecs_A = vecs[0::2]
+    vecs_B = vecs[1::2]
 
     nA = np.linalg.norm(vecs_A, axis=1)
     nB = np.linalg.norm(vecs_B, axis=1)
@@ -536,7 +542,8 @@ def gradient_func(x, d, rho):
     grad_sigma_comp = change_basis(grad_sigma_mol, "to_computational")
 
     # --- 4. Chain Rule for Norm-Weighted Params ---
-    grad_x = np.zeros_like(x_reshaped)
+    # Complex gradient: d/dRe(v) + i d/dIm(v)
+    grad_x = np.zeros_like(vecs)
     dimA, dimB = psi_A.shape[1], psi_B.shape[1]
 
     # Use the computational basis gradient for backprop
@@ -548,20 +555,14 @@ def gradient_func(x, d, rho):
 
     for k in range(d):
         # Contract for Projector Gradients
-        g_PA = (
-            probs[k]
-            * np.einsum("ikjl,k,l->ij", G_tensor, psi_B[k], psi_B[k].conj()).real
-        )
-        g_PB = (
-            probs[k]
-            * np.einsum("ikjl,i,j->kl", G_tensor, psi_A[k], psi_A[k].conj()).real
-        )
+        g_PA = probs[k] * np.einsum("ikjl,k,l->ij", G_tensor, psi_B[k].conj(), psi_B[k])
+        g_PB = probs[k] * np.einsum("ikjl,i,j->kl", G_tensor, psi_A[k].conj(), psi_A[k])
 
         grad_projectors_A.append(g_PA)
         grad_projectors_B.append(g_PB)
 
         # Contract for Weight Gradients
-        term = np.einsum("ij,ij->", g_PA, np.outer(psi_A[k], psi_A[k].conj())).real
+        term = np.einsum("ij,ij->", g_PA, np.outer(psi_A[k].conj(), psi_A[k])).real
         traces[k] = term / probs[k] if probs[k] > 1e-10 else 0
 
     avg_trace = np.dot(probs, traces)
@@ -588,7 +589,7 @@ def gradient_func(x, d, rho):
         grad_x[2 * k] = term1_A + term2_A
         grad_x[2 * k + 1] = term1_B + term2_B
 
-    return grad_x.flatten()
+    return np.stack([grad_x.real, grad_x.imag], axis=1).flatten()
 
 
 def get_classical_diagonal_guess(rho):
@@ -596,6 +597,8 @@ def get_classical_diagonal_guess(rho):
 
     Each diagonal element above 1e-6 of rho in the tensor-product basis gives one product basis
     state :math:`|i_A\rangle \otimes |i_B\rangle` (index ``4 * i_A + i_B``) with that probability.
+    The imaginary parts are zero. There the gradient with respect to them is zero as well, so
+    noise has to be added to them before an optimization.
 
     Parameters
     ----------
@@ -607,7 +610,8 @@ def get_classical_diagonal_guess(rho):
     states : list of tuple
         ``(prob, vec_A, vec_B)`` of each component.
     x0 : numpy.ndarray
-        Flat parameter vector for ``func`` and ``gradient_func``, with vectors scaled by sqrt(prob).
+        Flat parameter vector for ``func`` and ``gradient_func`` (real and imaginary parts), with
+        vectors scaled by sqrt(prob).
     """
     # 1. Define the 4 basis vectors for a single orbital
     basis_vectors = np.eye(4)
@@ -636,8 +640,9 @@ def get_classical_diagonal_guess(rho):
             weighted_vec_A = vec_A * np.sqrt(prob)
             weighted_vec_B = vec_B * np.sqrt(prob)
 
-            x0.extend(weighted_vec_A)
-            x0.extend(weighted_vec_B)
+            # real parts, then imaginary parts
+            x0.extend([*weighted_vec_A, *np.zeros(4)])
+            x0.extend([*weighted_vec_B, *np.zeros(4)])
 
     return states, np.array(x0)
 
@@ -651,14 +656,15 @@ def two_orbs_entanglement(
     orb_b: int = 1,
     PSSR: bool = False,
     NSSR: bool = False,
-    min_components: int = 8,
+    min_components: int = 32,
     silent: bool = True,
 ) -> float:
     """Compute the relative entropy of entanglement E_R(rho_ab) of two orbitals.
 
     The two-orbital RDM is computed, then S(rho || sigma) is minimized over separable states
-    sigma with L-BFGS-B and analytic gradients, starting from a classical diagonal guess padded
-    with random components and noise. The result is therefore slightly random between calls.
+    sigma, mixtures of product states with complex vectors, with L-BFGS-B and analytic gradients.
+    The start is a classical diagonal guess padded with random components, with noise on the real
+    and imaginary parts. The result is therefore slightly random between calls.
 
     Parameters
     ----------
@@ -678,7 +684,8 @@ def two_orbs_entanglement(
     NSSR : bool
         If True, apply the particle-number superselection rule when computing the two-orbital RDM.
     min_components : int
-        Minimum number of product-state components, to avoid local minima of pure states.
+        Minimum number of product-state components. Default is 32. With too few of them the result
+        is too high, 16 can already miss the minimum by some 1e-3.
     silent : bool
         If False, print the progress of the optimization.
 
@@ -726,14 +733,15 @@ def two_orbs_entanglement(
             )
 
         missing_d = min_components - current_d
-        # Each component has 2 vectors of size 4 -> 8 parameters per component
+        # Each component has 2 complex vectors of size 4 -> 16 parameters per component
         # Initialize with small random noise to break symmetry
-        padding = np.random.randn(missing_d * 8) * 0.1
+        padding = np.random.randn(missing_d * 16) * 0.1
         x0 = np.concatenate([x0, padding])
         d = min_components
 
     # 4. Symmetry Breaking
-    # Add slight noise to the whole vector to avoid saddle points
+    # Add slight noise to the whole vector to avoid saddle points. The imaginary parts need it:
+    # the gradient with respect to them is zero for real vectors
     x0 = x0 + np.random.randn(*x0.shape) * 0.05
 
     # 5. Run Optimization
@@ -748,7 +756,7 @@ def two_orbs_entanglement(
         args=args,
         method="L-BFGS-B",  # Efficient gradient-based method
         jac=gradient_func,  # Analytic Gradient
-        options={"maxiter": 2000, "ftol": 1e-9, "disp": False},
+        options={"maxiter": 2000, "ftol": 1e-9},
     )
 
     if not result.success and not silent:
