@@ -25,9 +25,10 @@ from tequila.objective.objective import ExpectationValue, Objective, Variable, V
 from tequila.simulators.simulator_api import simulate
 from tequila.utils import to_float
 
-from sunrise.symmetry_adaptation.point_group import PointGroup, find_schoenflies_label
+from sunrise.symmetry_adaptation.point_group import PointGroup
 from sunrise.symmetry_adaptation.point_group_representation import (
     PointGroupRepresentation,
+    detect_point_group,
 )
 
 from .chemistry_tools import (
@@ -1554,30 +1555,28 @@ class QuantumChemistryBase:
 
         If it is not given with the ``point_group`` keyword, it is detected from the geometry as the
         largest point group defined in sunrise: the full point group if it is C3v, C4v, D2d, D3h, D3d,
-        D4h, D6h, D8h, Td or Oh, the largest Abelian subgroup otherwise. PySCF labels the orbitals in
-        ``abelian_point_group``. It can be set with a PointGroup or its Schoenflies label, e.g. to work in
-        a subgroup.
+        D4h, D6h, D8h, Td or Oh, the largest Abelian subgroup that PySCF finds otherwise. PySCF labels the
+        orbitals in ``abelian_point_group``. It can be set with a PointGroup or its Schoenflies label, e.g.
+        to work in a subgroup.
         """
         if self._point_group is None:
             pyscf_mol = self._pyscf_symmetry()
-            label = pyscf_mol.topgroup
+            point_group = None
             # PySCF is right for atoms and linear molecules, but it misses axes and mirrors of the others
-            if label not in ("SO3", "Dooh", "Coov"):
+            if pyscf_mol.topgroup not in ("SO3", "Dooh", "Coov"):
                 # with the tolerance of PySCF itself the group could get smaller than the one PySCF finds
-                label = (
-                    find_schoenflies_label(
-                        [pyscf_mol.atom_symbol(i) for i in range(pyscf_mol.natm)],
-                        pyscf_mol.atom_coords(),
-                        tolerance=5 * pyscf.symm.geom.TOLERANCE,
-                    )
-                    or label
+                point_group = detect_point_group(
+                    [pyscf_mol.atom_symbol(i) for i in range(pyscf_mol.natm)],
+                    pyscf_mol.atom_coords(),
+                    tolerance=5 * pyscf.symm.geom.TOLERANCE,
                 )
-            if label[0] == "S" and label != "SO3":
-                # PySCF gives C3 for S6 and C4 for S8, for which it has no character tables
-                label = "Ci" if int(label[1:]) % 4 else "C2"
-            elif not hasattr(PointGroup, label):
-                label, _ = pyscf.symm.geom.get_subgroup(label, numpy.eye(3))
-            self.point_group = label
+            if point_group is None:
+                point_group = (
+                    pyscf_mol.topgroup
+                    if hasattr(PointGroup, pyscf_mol.topgroup)
+                    else pyscf_mol.groupname
+                )
+            self.point_group = point_group
         return self._point_group
 
     @point_group.setter
