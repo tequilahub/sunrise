@@ -89,8 +89,8 @@ class PointGroup:
     """A point group, with its Schoenflies label and character table.
 
     The non-Abelian groups, which PySCF does not provide, are class attributes: ``PointGroup.C3v``,
-    ``C4v``, ``D2d``, ``D3h``, ``D3d``, ``D4h``, ``D6h``, ``D8h``, ``Td`` and ``Oh``. The Abelian groups
-    are built from PySCF with ``PointGroup.from_pyscf``, e.g. ``PointGroup.from_pyscf("D2h")``.
+    ``C4v``, ``D2d``, ``D3h``, ``D3d``, ``D4h``, ``D5h``, ``D6h``, ``D8h``, ``Td`` and ``Oh``. The Abelian
+    groups are built from PySCF with ``PointGroup.from_pyscf``, e.g. ``PointGroup.from_pyscf("D2h")``.
 
     Parameters
     ----------
@@ -523,6 +523,40 @@ PointGroup.D3h = PointGroup(
             "sv1",
             "sv2",
             "sv3",
+        ],
+    ),
+)
+
+# D5h (e.g. ferrocene, C5H5-). Convention: the C5 axis is z and the atoms lie at 0, 72, ... 288 degrees in the
+# xy-plane, the C2' axes and sigma_v pass through them. shC5^k is C5^k times sigma_h, i.e. S5 for k = 1.
+_D5H_CLASS_SIZES = [1, 2, 2, 5, 1, 2, 2, 5]
+_C72, _C144 = 2 * numpy.cos(2 * numpy.pi / 5), 2 * numpy.cos(4 * numpy.pi / 5)
+#                     E 2C5 2C5^2 5C2' sh 2S5 2S5^3 5sv
+_D5H_CLASS_CHARACTERS = {
+    "A1'": [1, 1, 1, 1, 1, 1, 1, 1],
+    "A2'": [1, 1, 1, -1, 1, 1, 1, -1],
+    "E1'": [2, _C72, _C144, 0, 2, _C72, _C144, 0],
+    "E2'": [2, _C144, _C72, 0, 2, _C144, _C72, 0],
+    "A1''": [1, 1, 1, 1, -1, -1, -1, -1],
+    "A2''": [1, 1, 1, -1, -1, -1, -1, 1],
+    "E1''": [2, _C72, _C144, 0, -2, -_C72, -_C144, 0],
+    "E2''": [2, _C144, _C72, 0, -2, -_C144, -_C72, 0],
+}
+PointGroup.D5h = PointGroup(
+    schoenflies_label="D5h",
+    character_table=CharacterTable(
+        [
+            # every operation of a class has the character of the class
+            IrreducibleRepresentation(x, numpy.repeat(y, _D5H_CLASS_SIZES))
+            for (x, y) in _D5H_CLASS_CHARACTERS.items()
+        ],
+        operation_symbols=[
+            "E",
+            *["C5", "C5^4", "C5^2", "C5^3"],
+            *[f"C2_5{k}" for k in range(1, 6)],
+            "sz",
+            *["shC5", "shC5^4", "shC5^2", "shC5^3"],
+            *[f"sv_5{k}" for k in range(1, 6)],
         ],
     ),
 )

@@ -56,14 +56,72 @@ def test_point_group_correctness() -> None:
             "O 0.000000 0.000000 0.117790 \n H 0.000000 0.755453 -0.471161 \n H 0.000000 -0.755453 -0.471161",
             "C2v",
         ),
+        # rotated prism, no atom lies on the C3 axis
+        (
+            "\n".join(
+                f"H {x:.10f} {0.6 * y - 0.8 * z:.10f} {0.8 * y + 0.6 * z:.10f}"
+                for z in (0.6, -0.6)
+                for x, y in [(1, 0), (-0.5, 0.75**0.5), (-0.5, -(0.75**0.5))]
+            ),
+            "D3h",
+        ),
+        # C3v with the atoms in general positions, PySCF misses the mirrors
+        (
+            "\n".join(
+                f"H {r * np.cos(phi):.10f} {r * np.sin(phi):.10f} {z}"
+                for r, a, z in [(1.5, 0.4, 0.0), (2.2, 0.7, 1.1)]
+                for k in range(3)
+                for phi in (2 * np.pi * k / 3 + a, 2 * np.pi * k / 3 - a)
+            ),
+            "C3v",
+        ),
+        # rings with alternating distances, where PySCF finds a smaller group: H6 in three orientations, benzene, H8,
+        # H10, and an octagon with every second atom moved out
+        *[
+            (
+                "\n".join(
+                    f"{atom} {r * np.cos(phi):.10f} {r * y * np.sin(phi):.10f} {r * z * np.sin(phi):.10f}"
+                    for atom, radii in atoms
+                    for k in range(n)
+                    for r, phi in zip(radii, (2 * np.pi * k / n, 2 * np.pi * k / n + a))
+                ),
+                expected,
+            )
+            for n, a, atoms, y, z, expected in [
+                (3, 0.9, [("H", (1.4, 1.4))], 1, 0, "D3h"),
+                (3, 0.9, [("H", (1.4, 1.4))], 0, 1, "D3h"),
+                (3, 0.9, [("H", (1.4, 1.4))], 0.6, 0.8, "D3h"),
+                (3, 1.0, [("C", (1.4, 1.4)), ("H", (2.5, 2.5))], 0.6, 0.8, "D3h"),
+                (4, 0.7, [("H", (1.7, 1.7))], 0.6, 0.8, "D4h"),
+                (5, 0.5, [("H", (2.0, 2.0))], 0.6, 0.8, "D5h"),
+                (4, np.pi / 4, [("H", (1.5, 1.9))], 0.6, 0.8, "D4h"),
+            ]
+        ],
     ],
 )
 def test_point_group_detection(geometry, expected) -> None:
     mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
     assert mol.point_group.schoenflies_label == expected
+    mol.compute_orbital_irreps()
+    mol.mo_representation()
 
     mol.point_group = "C2h" if expected != "C2v" else "Cs"
     assert mol.point_group.schoenflies_label == ("C2h" if expected != "C2v" else "Cs")
+
+
+# Tests the point group of an active space with two electrons in a molecule with an odd number of electrons
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+def test_point_group_odd_electrons() -> None:
+    mol = sun.Molecule(
+        geometry="H 1. 0. 0. \n H -0.5 0.8660254038 0. \n H -0.5 -0.8660254038 0.",
+        basis_set="sto-3g",
+        one_body_integrals=np.eye(3),
+        two_body_integrals=np.zeros((3, 3, 3, 3)),
+        nuclear_repulsion=0.0,
+        n_electrons=2,
+        backend="base",
+    )
+    assert mol.point_group.schoenflies_label == "D3h"
 
 
 # Tests the point group detection and orbital irreps with every accepted ghost atom spelling
@@ -96,10 +154,35 @@ def test_point_group_keyword(point_group, expected, expected_abelian) -> None:
     assert mol.pyscf_molecule.groupname == expected_abelian
 
 
+# Tests that a non-Abelian group can be given for a linear molecule
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+def test_point_group_keyword_linear() -> None:
+    mol = sun.Molecule(
+        geometry="H 0. 0. 0. \n H 0. 0. 0.7",
+        basis_set="sto-3g",
+        backend="pyscf",
+        point_group="D4h",
+    )
+    assert mol.abelian_point_group.schoenflies_label == "D2h"
+    assert mol.compute_orbital_irreps() == ["Ag", "B1u"]
+
+
 # Tests the non-Abelian character tables: the operations form a group, the characters
 # are class functions and the irreps are orthogonal
 def test_non_abelian_character_tables() -> None:
-    for name in ["C3v", "C4v", "D2d", "D3h", "D3d", "D4h", "D6h", "D8h", "Td", "Oh"]:
+    for name in [
+        "C3v",
+        "C4v",
+        "D2d",
+        "D3h",
+        "D3d",
+        "D4h",
+        "D5h",
+        "D6h",
+        "D8h",
+        "Td",
+        "Oh",
+    ]:
         pg = getattr(PointGroup, name)
         operations = [
             np.asarray(op, dtype=float)

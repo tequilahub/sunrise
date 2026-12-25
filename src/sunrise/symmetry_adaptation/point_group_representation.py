@@ -173,6 +173,23 @@ class PointGroupRepresentation(Generic[T, S]):
                     ("sd1", numpy.pi / 3, [1, -1, 1]),
                     ("sd2", numpy.pi, [1, -1, 1]),
                     ("sd3", 5 * numpy.pi / 3, [1, -1, 1]),
+                    # D5h: the atoms sit at 0, 72, ... 288 degrees, C2' and sigma_v pass through them
+                    *[
+                        (label, 2 * numpy.pi * k / 5, signs)
+                        for k, power in enumerate(["", "^2", "^3", "^4"], start=1)
+                        for label, signs in [
+                            (f"C5{power}", [1, 1, 1]),
+                            (f"shC5{power}", [1, 1, -1]),
+                        ]
+                    ],
+                    *[
+                        (f"{label}{k + 1}", 4 * numpy.pi * k / 5, signs)
+                        for k in range(5)
+                        for label, signs in [
+                            ("C2_5", [1, -1, -1]),
+                            ("sv_5", [1, -1, 1]),
+                        ]
+                    ],
                     # D8h: for an octagon whose atoms sit at 0, 45, ... 315 degrees, C2' and
                     # sigma_v are C2x, C2a, C2y, C2b and sy, sda, sx, sdb from D4h; C2'' and
                     # sigma_d lie between the atoms (22.5, 67.5, 112.5, 157.5 degrees)
@@ -260,6 +277,8 @@ class PointGroupRepresentation(Generic[T, S]):
                 coordinates[i] + coordinates[j],
                 numpy.cross(coordinates[i], coordinates[j]),
                 numpy.eye(3),
+                # the C3 axis if no atom lies on it, e.g. in a prism
+                numpy.linalg.eigh(coordinates.T @ coordinates)[1].T,
             ]
         )
         norms = numpy.linalg.norm(directions, axis=1)
@@ -271,8 +290,19 @@ class PointGroupRepresentation(Generic[T, S]):
         _, index = numpy.unique(numpy.round(directions, 6), axis=0, return_index=True)
         directions = directions[numpy.sort(index)]
 
+        z_axes = numpy.vstack([[0.0, 0.0, 1.0], directions])
+        if numpy.max(pg.character_table.matrix) > 1:
+            # around the z-axis of a non-Abelian group the moments of the geometry are equal, the other axes are skipped
+            moments = numpy.cov(coordinates.T, bias=True)
+            along = numpy.einsum("ni,ij,nj->n", z_axes, moments, z_axes)
+            around = (numpy.trace(moments) - along) / 2
+            expected = numpy.multiply.outer(around, numpy.eye(3)) + numpy.einsum(
+                "n,ni,nj->nij", along - around, z_axes, z_axes
+            )
+            z_axes = z_axes[numpy.abs(expected - moments).max(axis=(1, 2)) < 1e-2]
+
         # the frame has the x, y and z axes of the standard orientation as rows, the first one is the given orientation
-        for z in numpy.vstack([[0.0, 0.0, 1.0], directions]):
+        for z in z_axes:
             z = z / numpy.linalg.norm(z)
             x_axes = numpy.vstack([[1.0, 0.0, 0.0], directions])
             x_axes = x_axes - numpy.outer(x_axes @ z, z)
