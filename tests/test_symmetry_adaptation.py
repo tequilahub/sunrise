@@ -4,6 +4,7 @@ import numpy as np
 import openfermion
 import pytest
 import tequila as tq
+from scipy.spatial.transform import Rotation
 
 import sunrise as sun
 from sunrise.symmetry_adaptation import (
@@ -15,6 +16,7 @@ from sunrise.symmetry_adaptation import (
     SpinSymmetrizationProcedure,
     SymmetryAdaptedLinearCombinationSymmetrization,
 )
+from sunrise.symmetry_adaptation.point_group import find_schoenflies_label
 from sunrise.utils.transformation_helpers import FermionicSWAP
 
 HAS_PYSCF = "pyscf" in sun.chemistry.INSTALLED_QCHEMISTRY_BACKENDS
@@ -64,6 +66,154 @@ def test_point_group_detection(geometry, expected) -> None:
 
     mol.point_group = "C2h" if expected != "C2v" else "Cs"
     assert mol.point_group.schoenflies_label == ("C2h" if expected != "C2v" else "Cs")
+
+
+def ring(n_atoms, radius, angle, name="H"):
+    """Atoms of a planar ring in pairs: ``radius`` of the two atoms of a pair and the angle between them."""
+    phi = [
+        4 * np.pi * k / n_atoms + a for k in range(n_atoms // 2) for a in (0.0, angle)
+    ]
+    r = np.tile(radius, n_atoms // 2)
+    return [
+        (name, position)
+        for position in np.array([r * np.cos(phi), r * np.sin(phi), 0 * r]).T
+    ]
+
+
+def rotated_geometry(atoms, euler_angles):
+    """Geometry string of the atoms after a rotation."""
+    rotation = Rotation.from_euler("zyx", euler_angles).as_matrix()
+    return "\n".join(
+        f"{name} " + " ".join(f"{x:.10f}" for x in rotation @ position)
+        for name, position in atoms
+    )
+
+
+# H6 with distances of 1.2 and 1.5 Angstrom and equal radius
+ALTERNATING_H6 = ring(6, (1.3527749, 1.3527749), 0.9208339)
+
+
+# Tests the symmetries that PySCF misses, in several orientations: rings of atoms with alternating distances or
+# alternating radius (PySCF finds C3h, C2h, D2h and C5h). D5h is not defined in sunrise, its largest Abelian
+# subgroup is C2v
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize("euler_angles", [(0, 0, 0), (0.4, 0, 0), (0.3, 1.1, 2.0)])
+@pytest.mark.parametrize(
+    "atoms, expected",
+    [
+        (ALTERNATING_H6, "D3h"),
+        # benzene with C-C bonds of 1.35 and 1.45 Angstrom
+        (
+            ring(6, (1.4004761, 1.4004761), 1.0063106, "C")
+            + ring(6, (2.4904761, 2.4904761), 1.0063106),
+            "D3h",
+        ),
+        (ring(8, (1.7, 1.7), 0.7), "D4h"),
+        (ring(8, (1.5, 1.9), np.pi / 4), "D4h"),
+        (ring(10, (2.2, 2.2), 0.55), "C2v"),
+    ],
+    ids=["H6", "benzene", "H8 distances", "H8 radius", "H10"],
+)
+def test_point_group_alternating_rings(atoms, expected, euler_angles) -> None:
+    mol = sun.Molecule(
+        geometry=rotated_geometry(atoms, euler_angles),
+        basis_set="sto-3g",
+        backend="pyscf",
+    )
+    assert mol.point_group.schoenflies_label == expected
+
+
+# Tests the irreps of a ring with alternating distances: the native orbitals decompose in D3h, PySCF labels the
+# canonical orbitals in Cs, the largest Abelian subgroup it finds itself
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+def test_irreps_alternating_ring() -> None:
+    mol = sun.Molecule(
+        geometry=rotated_geometry(ALTERNATING_H6, (0.3, 1.1, 2.0)),
+        basis_set="sto-3g",
+        backend="pyscf",
+    )
+    operations = mol.use_native_orbitals().mo_representation().operations
+    table = mol.point_group.character_table
+    characters = np.array([np.trace(operations[op]) for op in table.operation_symbols])
+    multiplicities = table.matrix @ characters / mol.point_group.order
+    expected = {"A1'": 1, "A2'": 1, "E'": 2}
+    assert np.allclose(multiplicities, [expected.get(x, 0) for x in table.irreps])
+
+    assert mol.abelian_point_group.schoenflies_label == "Cs"
+    assert mol.compute_orbital_irreps() == ["A'"] * 6
+
+    # a point group that the molecule does not have is still an error
+    mol.point_group = "D2h"
+    with pytest.raises(ValueError, match="no orientation"):
+        mol.compute_orbital_irreps()
+
+
+# Tests the label from the operations: atoms in general positions, copied with the operations of the group, for the
+# groups of sunrise and some it does not define
+def test_find_schoenflies_label() -> None:
+    groups = {
+        name: PointGroupRepresentation.get_geometric_representation(pg).operations
+        for name in PointGroup.__dict__
+        if isinstance(pg := getattr(PointGroup, name), PointGroup)
+    }
+    assert len(groups) == 10
+    hexagon, cube = groups["D6h"], groups["Oh"]
+    subsets = {
+        "C1": ["E"],
+        "Ci": ["E", "i"],
+        "Cs": ["E", "sz"],
+        "C2": ["E", "C2z"],
+        "C2h": ["E", "C2z", "i", "sz"],
+        "C2v": ["E", "C2z", "sx", "sy"],
+        "D2": ["E", "C2z", "C2x", "C2y"],
+        "D2h": ["E", "C2z", "C2x", "C2y", "i", "sz", "sx", "sy"],
+        "S4": ["E", "S4", "C2z", "S4^3"],
+        "C3h": ["E", "C3", "C3^2", "sz", "S3", "S3^5"],
+        "S6": ["E", "C3", "C3^2", "i", "S6", "S6^5"],
+        "D3": ["E", "C3", "C3^2", "C2'1", "C2'2", "C2'3"],
+    }
+    operations = {**cube, **hexagon}
+    groups |= {
+        name: {op: operations[op] for op in ops} for name, ops in subsets.items()
+    }
+    rotations = {op: R for op, R in cube.items() if np.linalg.det(R) > 0}
+    groups["O"] = rotations
+    groups["T"] = {op: R for op, R in rotations.items() if op[:2] in ("E", "C3")} | {
+        op: cube[op] for op in ("C2x", "C2y", "C2z")
+    }
+    groups["Th"] = groups["T"] | {
+        f"i {op}": -np.asarray(R) for op, R in groups["T"].items()
+    }
+
+    rotation = Rotation.from_euler("zyx", (0.3, 1.1, 2.0)).as_matrix()
+    # four atoms per operation, three alone would always have a mirror plane
+    points = np.array(
+        [[0.31, 0.83, 1.27], [1.71, 0.52, -0.64], [0.45, -1.92, 0.38], [0.9, 0.2, 2.1]]
+    )
+    for expected, group in groups.items():
+        coordinates = np.vstack(
+            [point @ np.array(list(group.values())) for point in points]
+        )
+        names = np.repeat(["H", "C", "N", "O"], len(group)).tolist()
+        label = find_schoenflies_label(names, coordinates @ rotation, tolerance=1e-5)
+        assert label == expected
+
+
+# Tests that the operations of a triangular prism are found when it is not in the standard orientation: no atom, sum
+# or cross product of two atoms lies on the threefold axis
+def test_operations_rotated_prism() -> None:
+    prism = [
+        ("H", position + np.array([0, 0, z]))
+        for z in (0.6, -0.6)
+        for _, position in ring(6, (1.0, 1.0), np.pi)[::2]
+    ]
+    rotation = Rotation.from_euler("zyx", (0.3, 1.1, 2.0)).as_matrix()
+    operations = PointGroupRepresentation.get_geometric_representation(
+        PointGroup.D3h, [(name, rotation @ position) for name, position in prism]
+    ).operations
+    axis = rotation[:, 2]
+    assert np.allclose(operations["C3"] @ axis, axis)
+    assert np.allclose(operations["sz"] @ axis, -axis)
 
 
 # Tests the point group detection and orbital irreps with every accepted ghost atom spelling

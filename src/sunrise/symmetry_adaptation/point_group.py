@@ -141,6 +141,97 @@ class PointGroup:
         )
 
 
+def find_schoenflies_label(
+    names: list[str], coordinates: NDArray[numpy.float64], tolerance: float
+) -> str | None:
+    """Return the Schoenflies label of the full point group of a molecule that is not linear.
+
+    The label follows from the number and the kind of the operations that map the nuclei onto each other. PySCF
+    searches the twofold axes and the mirrors only at some of the atoms and misses the ones of rings with
+    alternating distances (C3h instead of D3h).
+
+    Parameters
+    ----------
+    names : list of str
+        Name of each atom, only atoms with the same name are mapped onto each other.
+    coordinates : numpy.ndarray
+        Positions of the atoms, one row per atom.
+    tolerance : float
+        Largest distance between a moved atom and the atom it is mapped onto, in the unit of the coordinates.
+
+    Returns
+    -------
+    str or None
+        Label as in PySCF, e.g. ``"D3h"``. None if the operations are no group, which happens when some of them
+        are just inside and others just outside the tolerance.
+    """
+    names = numpy.asarray(names)
+    coordinates = coordinates - numpy.mean(coordinates, axis=0)
+
+    # an operation is fixed by the images of two atoms a and b that are not in line with the center, up to the
+    # reflection in their plane: try all pairs of atoms as images
+    a = numpy.argmax(numpy.linalg.norm(coordinates, axis=1))
+    b = numpy.argmax(
+        numpy.linalg.norm(numpy.cross(coordinates[a], coordinates), axis=1)
+    )
+    i, j = (
+        index.ravel()
+        for index in numpy.meshgrid(
+            numpy.flatnonzero(names == names[a]), numpy.flatnonzero(names == names[b])
+        )
+    )
+    normals = numpy.cross(coordinates[i], coordinates[j])
+    images = numpy.concatenate(
+        [
+            numpy.stack([coordinates[i], coordinates[j], sign * normals], axis=2)
+            for sign in (1, -1)
+        ]
+    )
+    normal = numpy.cross(coordinates[a], coordinates[b])
+    operations = images @ numpy.linalg.inv(
+        numpy.stack([coordinates[a], coordinates[b], normal], axis=1)
+    )
+    orthogonal = numpy.isclose(
+        operations @ operations.transpose(0, 2, 1), numpy.eye(3), atol=1e-3
+    )
+    operations = operations[orthogonal.all(axis=(1, 2))]
+    moved = coordinates @ operations.transpose(0, 2, 1)
+    distances = numpy.linalg.norm(moved[:, :, None] - coordinates, axis=3)
+    mapped = (distances < tolerance) & (names[:, None] == names)
+    operations = operations[mapped.any(axis=2).all(axis=1)]
+
+    products = operations[:, None] @ operations
+    is_operation = numpy.isclose(products[:, :, None], operations, atol=1e-2)
+    if not is_operation.all(axis=(3, 4)).any(axis=2).all():
+        return None
+
+    traces = numpy.trace(operations, axis1=1, axis2=2)
+    proper = numpy.linalg.det(operations) > 0
+    n_proper = numpy.count_nonzero(proper)
+    n_mirrors = numpy.count_nonzero(~proper & numpy.isclose(traces, 1, atol=1e-2))
+    has_inversion = numpy.isclose(traces, -3, atol=1e-2).any()
+    # order of the main axis, from the smallest rotation angle
+    angles = numpy.arccos(numpy.clip((traces[proper] - 1) / 2, -1, 1))
+    n = round(2 * numpy.pi / min(angles[angles > 1e-2], default=2 * numpy.pi))
+
+    if n_proper > 2 * n:
+        label = {12: "T", 24: "O", 60: "I"}[n_proper]
+        horizontal = has_inversion
+    elif n_proper == 2 * n:
+        label = f"D{n}"
+        horizontal = n_mirrors == n + 1
+    elif n == 1:
+        return "C1" if proper.all() else "Cs" if n_mirrors else "Ci"
+    elif n_mirrors == n:
+        return f"C{n}v"
+    elif n_mirrors == 0 and not proper.all():
+        return f"S{2 * n}"
+    else:
+        label = f"C{n}"
+        horizontal = True
+    return label if proper.all() else label + ("h" if horizontal else "d")
+
+
 # The Abelian point groups are taken from PySCF with PointGroup.from_pyscf, the
 # non-Abelian ones below are not in PySCF and are defined here. They are written as
 # the published class table plus the class sizes, and expanded to one column per

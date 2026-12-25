@@ -95,9 +95,9 @@ class PointGroupRepresentation(Generic[T, S]):
         axes along x, y and z). If the geometry of a molecule is given, they are rotated onto the
         symmetry axes of the molecule. The given orientation is kept if it is the standard one,
         otherwise the symmetry axes are searched among the directions of the atoms, of the sums and of
-        the cross products of their positions. The directions of the atoms are tried first, so the
-        x-axis passes through an atom when the point group allows it (e.g. the C2' axes of D6h through
-        the atoms of benzene), which fixes labels like B1/B2.
+        the cross products of their positions, and the principal axes of the geometry. The directions of
+        the atoms are tried first, so the x-axis passes through an atom when the point group allows it
+        (e.g. the C2' axes of D6h through the atoms of benzene), which fixes labels like B1/B2.
 
         Parameters
         ----------
@@ -260,6 +260,8 @@ class PointGroupRepresentation(Generic[T, S]):
                 coordinates[i] + coordinates[j],
                 numpy.cross(coordinates[i], coordinates[j]),
                 numpy.eye(3),
+                # the C3 axis if no atom lies on it, e.g. in a prism
+                numpy.linalg.eigh(coordinates.T @ coordinates)[1].T,
             ]
         )
         norms = numpy.linalg.norm(directions, axis=1)

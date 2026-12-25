@@ -25,7 +25,7 @@ from tequila.objective.objective import ExpectationValue, Objective, Variable, V
 from tequila.simulators.simulator_api import simulate
 from tequila.utils import to_float
 
-from sunrise.symmetry_adaptation.point_group import PointGroup
+from sunrise.symmetry_adaptation.point_group import PointGroup, find_schoenflies_label
 from sunrise.symmetry_adaptation.point_group_representation import (
     PointGroupRepresentation,
 )
@@ -1559,19 +1559,25 @@ class QuantumChemistryBase:
         a subgroup.
         """
         if self._point_group is None:
-            # the point group only depends on the nuclei, so the basis is not needed (it can be custom)
-            pyscf_mol = pyscf.gto.M(
-                atom=self.parameters.get_geometry(ghost="pyscf"),
-                unit="angstrom",
-                charge=self.parameters.charge,
-                symmetry=True,
-                verbose=0,
-            )
-            self.point_group = (
-                pyscf_mol.topgroup
-                if hasattr(PointGroup, pyscf_mol.topgroup)
-                else pyscf_mol.groupname
-            )
+            pyscf_mol = self._pyscf_symmetry()
+            label = pyscf_mol.topgroup
+            # PySCF is right for atoms and linear molecules, but it misses axes and mirrors of the others
+            if label not in ("SO3", "Dooh", "Coov"):
+                # with the tolerance of PySCF itself the group could get smaller than the one PySCF finds
+                label = (
+                    find_schoenflies_label(
+                        [pyscf_mol.atom_symbol(i) for i in range(pyscf_mol.natm)],
+                        pyscf_mol.atom_coords(),
+                        tolerance=5 * pyscf.symm.geom.TOLERANCE,
+                    )
+                    or label
+                )
+            if label[0] == "S" and label != "SO3":
+                # PySCF gives C3 for S6 and C4 for S8, for which it has no character tables
+                label = "Ci" if int(label[1:]) % 4 else "C2"
+            elif not hasattr(PointGroup, label):
+                label, _ = pyscf.symm.geom.get_subgroup(label, numpy.eye(3))
+            self.point_group = label
         return self._point_group
 
     @point_group.setter
@@ -1588,17 +1594,30 @@ class QuantumChemistryBase:
             )
         self._point_group = point_group
 
+    def _pyscf_symmetry(self):
+        """Return a PySCF molecule with the symmetry PySCF finds for the geometry."""
+        # the point group only depends on the nuclei, so the basis is not needed (it can be custom), and PySCF may
+        # choose the spin
+        return pyscf.gto.M(
+            atom=self.parameters.get_geometry(ghost="pyscf"),
+            unit="angstrom",
+            charge=self.parameters.charge,
+            spin=None,
+            symmetry=True,
+            verbose=0,
+        )
+
     @property
     def abelian_point_group(self):
         """PointGroup : the point group if it is Abelian, its largest Abelian subgroup otherwise.
 
-        For example D2h for D4h and D6h, C2v for C4v. PySCF can only label the orbitals in Abelian groups.
+        For example D2h for D4h and D6h, C2v for C4v. PySCF can only label the orbitals in Abelian groups,
+        and only in those it finds itself: it is a smaller one if PySCF misses symmetries of the molecule,
+        e.g. Cs instead of C2v for a D3h ring with alternating distances.
         """
         label = self.point_group.schoenflies_label
-        if label in pyscf.symm.param.CHARACTER_TABLE:
-            return self.point_group
-        return PointGroup.from_pyscf(
-            {
+        if label not in pyscf.symm.param.CHARACTER_TABLE:
+            label = {
                 "C3v": "Cs",
                 "C4v": "C2v",
                 "D2d": "D2",
@@ -1610,7 +1629,24 @@ class QuantumChemistryBase:
                 "Td": "D2",
                 "Oh": "D2h",
             }[label]
-        )
+        if self.parameters.geometry is not None:
+            pyscf_mol = self._pyscf_symmetry()
+            try:
+                pyscf.symm.geom.as_subgroup(pyscf_mol.topgroup, numpy.eye(3), label)
+            except pyscf.lib.exceptions.PointGroupSymmetryError:
+                # raises an error if the molecule does not have the point group
+                PointGroupRepresentation.get_geometric_representation(
+                    self.point_group, self.parameters.get_geometry()
+                )
+                subgroups = pyscf.symm.param.SUBGROUP
+                label = next(
+                    group
+                    for group in subgroups[label]
+                    if group in subgroups[pyscf_mol.groupname]
+                )
+        if label == self.point_group.schoenflies_label:
+            return self.point_group
+        return PointGroup.from_pyscf(label)
 
     def mo_representation(self):
         r"""Return the representation of the point group on the active orbitals.
@@ -1782,12 +1818,13 @@ class QuantumChemistryBase:
         --------
         >>> irreps = mol.compute_orbital_irreps()
         """
+        abelian_point_group = self.abelian_point_group
         pyscf_mol = pyscf.gto.M(
             atom=self.parameters.get_geometry(ghost="pyscf"),
             unit="angstrom",
             basis=self.parameters.basis_set,
             symmetry=True,
-            symmetry_subgroup=self.abelian_point_group.schoenflies_label,
+            symmetry_subgroup=abelian_point_group.schoenflies_label,
             charge=self.parameters.charge,
             verbose=0,
         )
@@ -1801,12 +1838,12 @@ class QuantumChemistryBase:
 
         # PySCF labels in its own frame (e.g. it turns water from the xz into the yz plane, swapping B1 and B2): write
         # the characters for the operations of the geometry's frame, the one mo_representation uses
-        table = self.abelian_point_group.character_table
+        table = abelian_point_group.character_table
         frame_operations = PointGroupRepresentation.get_geometric_representation(
-            self.abelian_point_group, self.parameters.get_geometry()
+            abelian_point_group, self.parameters.get_geometry()
         ).operations
         pyscf_operations = pyscf.symm.geom.symm_ops(
-            self.abelian_point_group.schoenflies_label
+            abelian_point_group.schoenflies_label
         )
         axes = pyscf_mol._symm_axes
         order = []
