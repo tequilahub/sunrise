@@ -1719,3 +1719,120 @@ def test_controlled_gates_raise():
     udud = sun.gates.UX([(0, 4)], "g", control=[2, 3])
     assert up_down.gates[0].generators == udud.gates[0].generators
     assert up_down.gates[0].control == udud.gates[0].control
+
+
+def _spex_reference(self, basis, bra, ket, angles_bra, angles_ket):
+    """The braket evaluated gate by gate and term by term with spex, instead of ``SpexExpval._evaluate``."""
+    import spex_tequila as spex
+
+    states = []
+    for initial, circuit, angles in [
+        (self._init_state_bra, bra, angles_bra),
+        (self._init_state_ket, ket, angles_ket),
+    ]:
+        state = {k: complex(v) for k, v in initial.items()}
+        for (_, ops, _), theta in zip(circuit.gates, angles):
+            for creation, annihilation, w in ops:
+                if annihilation is None:
+                    phase = np.exp(-0.5j * theta * w)
+                    state = {
+                        k: v * phase if k & creation == creation else v
+                        for k, v in state.items()
+                    }
+                else:
+                    term = spex.FermionTerm(creation, annihilation, w)
+                    state = spex.apply_fermion_excitation(state, term, theta)
+        states.append(state)
+    terms = self.operator
+    if callable(terms):
+        terms = [spex.FermionTerm([], [], 1.0)]
+    return spex.expectation_value_fermionic(*states, terms).real
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+@pytest.mark.parametrize("matrix", [True, False])
+def test_spex_brakets_against_gate_by_gate(monkeypatch, matrix):
+    # energy and gradient of a quotient of transition elements, with the brakets that are evaluated
+    from sunrise.expval.spex import spex_expval
+
+    if not matrix:
+        monkeypatch.setattr(spex_expval, "_MAX_MATRIX_DIM", 0)
+    mol = sun.Molecule(geometry=H4, basis_set="sto-3g", nature="f")
+    U = sun.FCircuit.from_edges([(0, 1), (2, 3)], n_orb=4)
+    U += sun.gates.UR(0, 1, "r") + sun.gates.UR(1, 2, "s") + sun.gates.UC(1, 2, "c")
+    U += sun.gates.UR(1, 2, -np.pi / 2) + sun.gates.Phase(2, "p")
+    U += sun.gates.FermionicExcitation([(1, 5), (0, 4)], "d")
+    hop = FermionOperator("2^ 4", 0.3 + 0.4j) + FermionOperator("4^ 2", 0.3 - 0.4j)
+    U += sun.gates.GenericFermionicOperation(hop + FermionOperator("6^ 6"), "g")
+    V = U + sun.gates.UR(0, 3, np.pi) + sun.gates.UR(1, 2, np.pi)
+    E = Braket(bra=U, ket=U, mol=mol) + Braket(bra=U, ket=V, mol=mol)
+    E = E / (1.5 + Braket(bra=U, ket=V, mol=mol, operator="I"))
+    variables = {v: 0.3 + 0.2 * k for k, v in enumerate(E.extract_variables())}
+    objectives = [E, *sun.grad(E).values()]
+
+    evaluated = []
+    fast = spex_expval.SpexExpval._evaluate
+
+    def run(evaluate):
+        def record(self, basis, bra, ket, *angles):
+            evaluated.append((bra.structure, ket.structure, angles, len(terms(self))))
+            return evaluate(self, basis, bra, ket, *angles)
+
+        def terms(self):
+            return [] if callable(self.operator) else self.operator
+
+        monkeypatch.setattr(spex_expval.SpexExpval, "_evaluate", record)
+        evaluated.clear()
+        values = [sun.simulate(o, variables, backend="spex") for o in objectives]
+        return values, list(evaluated)
+
+    expected, reference_list = run(_spex_reference)
+    values, fast_list = run(fast)
+    assert np.allclose(values, expected, rtol=0, atol=1e-10)
+    assert fast_list == reference_list
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+def test_spex_minimize_evaluates_each_braket_once(monkeypatch):
+    from sunrise.expval.spex.spex_expval import SpexExpval
+
+    mol = sun.Molecule(geometry=H4, basis_set="sto-3g", nature="f")
+    U = sun.FCircuit.from_edges([(0, 1), (2, 3)], n_orb=4) + sun.gates.UR(1, 2, "r")
+    V = U + sun.gates.UR(0, 3, np.pi)
+    E = Braket(bra=U, ket=V, mol=mol) / Braket(bra=U, ket=V, mol=mol, operator="I")
+    calls = []
+    evaluate = SpexExpval._evaluate
+
+    def record(self, basis, bra, ket, *angles):
+        calls.append((bra.structure, ket.structure, angles, callable(self.operator)))
+        return evaluate(self, basis, bra, ket, *angles)
+
+    monkeypatch.setattr(SpexExpval, "_evaluate", record)
+    result = sun.minimize(E, initial_values=0.3, maxiter=1, backend="spex")
+    assert len(calls) == len(set(calls))
+    # 2 brakets, and the 4 shifts of 3 variables in bra and ket
+    steps = len(result.history.energy_calls)
+    assert len(calls) == steps * (2 + 2 * 4 * 2 * 3)
+
+
+@pytest.mark.skipif(not HAS_SPEX, reason="spex not installed")
+def test_spex_more_than_64_spin_orbitals():
+    # the bitstrings do not fit in 64 bits
+    n, theta = 40, 0.7
+    U = sun.gates.UR(0, 39, theta)
+    state = tq.QubitWaveFunction(n_qubits=2 * n, numbering=tq.BitNumbering.LSB)
+    state[1 | 1 << n | 1 << 5] = 1.0
+    U.initial_state = state
+    wfn = sun.simulate(U, {}, backend="spex", n_orb=n)
+    # the electron in spatial orbital 5 gives the hop of the up electron a sign
+    c, s = np.cos(theta / 2), np.sin(theta / 2)
+    amplitudes = {int(k): v for k, v in wfn.items()}
+    expected = {
+        1 | 1 << 5 | 1 << n: c * c,
+        1 << 39 | 1 << 5 | 1 << n: -s * c,
+        1 | 1 << 5 | 1 << 79: c * s,
+        1 << 39 | 1 << 5 | 1 << 79: -s * s,
+    }
+    assert amplitudes.keys() == expected.keys()
+    for k, v in expected.items():
+        assert isclose(amplitudes[k], v)

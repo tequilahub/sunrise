@@ -476,7 +476,8 @@ class FCircuit:
         """
         u = []
         for gate in self.gates:
-            g = deepcopy(gate)
+            # a gate in this ordering is not converted, so its indices can be shared
+            g = copy.copy(gate) if gate.reordered else deepcopy(gate)
             if hasattr(g, "to_upthendown"):
                 g = g.to_upthendown(norb)
                 g.reordered = True
