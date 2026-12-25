@@ -126,6 +126,9 @@ class NWChemMixin:
             if str(kwargs.get("orbital_type")).lower() != "native":
                 kwargs["orbital_type"] = "hf"
             kwargs.setdefault("basis_convention", "nwchem")
+            kwargs.setdefault(
+                "cartesian", False
+            )  # "ao basis" spherical, see the input below
             kwargs.setdefault("nuclear_repulsion", float(values[constant][0]))
 
         super().__init__(parameters, *args, **kwargs)

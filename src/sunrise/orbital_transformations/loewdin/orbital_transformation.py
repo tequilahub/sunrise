@@ -12,6 +12,7 @@ from sunrise.molecules.qubit_base.qc_base import QuantumChemistryBase
 from sunrise.orbital_transformations.orbital_transformation import (
     get_active,
     get_core,
+    orthogonalize,
     orthogonalize_active_space,
 )
 
@@ -28,6 +29,8 @@ def get_native_coefficients(integral_manager) -> numpy.ndarray:
     -------
     numpy.ndarray
         Coefficient matrix :math:`S^{-1/2}`, the identity if the basis is already orthogonal.
+        With fewer orbitals than basis functions, the native functions projected onto the
+        orbital space, one per orbital.
 
     See Also
     --------
@@ -35,11 +38,19 @@ def get_native_coefficients(integral_manager) -> numpy.ndarray:
     """
     S = integral_manager.overlap_integrals
     if integral_manager.basis_is_orthogonal():
-        return numpy.eye(S.shape[0])
-    # not orthogonalize(eye, S): its rounding differs at 1e-16 and flips ties in get_active
-    sv, U = numpy.linalg.eigh(S)
-    s = numpy.diag(numpy.asarray([1.0 / numpy.sqrt(x) for x in sv]))
-    return U.dot(s.dot(U.transpose()))
+        d = numpy.eye(S.shape[0])
+    else:
+        # not orthogonalize(eye, S): its rounding differs at 1e-16 and flips ties in get_active
+        sv, U = numpy.linalg.eigh(S)
+        s = numpy.diag(numpy.asarray([1.0 / numpy.sqrt(x) for x in sv]))
+        d = U.dot(s.dot(U.transpose()))
+    C = integral_manager.orbital_coefficients
+    if C is None or C.shape[0] == C.shape[1]:
+        return d
+    # fewer orbitals than basis functions (e.g. spherical orbitals on cartesian functions):
+    # native functions projected onto the span of C, the n_mo most inside it, orthonormalized
+    d = C @ (C.T @ S @ d)
+    return orthogonalize(d[:, get_active(C, d, S, list(range(C.shape[1])))], S)
 
 
 def transform_to_native_orbitals(integral_manager) -> None:
@@ -189,6 +200,7 @@ def generate_loewdin_molecule(
         c_combined = c.copy()
         for act_idx in active:
             c_combined[:, to_active[act_idx]] = d[:, act_idx]
+        # TODO: if core was picked from active (get_core) the active orbitals can be linearly dependent after projection -> non orthonormal coeff. Use the frozen complement fallback of orbital_transformations/orbital_transformation.transform
         coeff = orthogonalize_active_space(c_combined, s, core, [*to_active.values()])
         if is_hybrid:
             if (
@@ -215,6 +227,9 @@ def generate_loewdin_molecule(
             orbital_coefficients=coeff,
             overlap_integrals=s,
             orbital_type=f"orthonormalized-{mol.integral_manager._basis_name}-basis",
+            # same AOs as the molecule: keep their order convention and cartesian/spherical d functions
+            basis_convention=mol.integral_manager._basis_convention,
+            cartesian=mol.integral_manager._cartesian,
         )
         if inplace:
             mol.integral_manager = integral_manager

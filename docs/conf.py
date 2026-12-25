@@ -49,7 +49,7 @@ autosummary_generate = True
 default_role = "py:obj"
 
 # optional backends, not installed with sunrise: mocked so that their modules can be documented
-autodoc_mock_imports = ["psi4", "fqe", "ffsim", "MEAO"]
+autodoc_mock_imports = ["psi4", "fqe", "ffsim", "MEAO", "frayedends"]
 
 intersphinx_mapping = {
     "python": ("https://docs.python.org/3", None),

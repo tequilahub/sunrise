@@ -23,6 +23,8 @@ from sunrise.molecules import (
     MoleculeFromPyscf,
     MoleculeToPyscf,
     load_molecule,
+    # TODO: use tequila.load_variables once merged, no duplicate in sunrise
+    load_variables,
 )
 from sunrise.molecules import load_molecule as open_molecule
 from sunrise.molecules.qubit_base import QuantumChemistryBase, ParametersQC, NBodyTensor
@@ -116,6 +118,8 @@ __all__ = [
     "graphical",
     "load_circuit",
     "load_molecule",
+    # TODO: use tequila.load_variables once merged, no duplicate in sunrise
+    "load_variables",
     "mcvbt",
     "measurement",
     "minimize",
