@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from dataclasses import dataclass
-from itertools import product
 from typing import Generic, TypeVar
 
 import numpy
@@ -96,9 +95,9 @@ class PointGroupRepresentation(Generic[T, S]):
         axes along x, y and z). If the geometry of a molecule is given, they are rotated onto the
         symmetry axes of the molecule. The given orientation is kept if it is the standard one,
         otherwise the symmetry axes are searched among the directions of the atoms, of the sums and of
-        the cross products of their positions, and the principal axes of the geometry. The directions of
-        the atoms are tried first, so the x-axis passes through an atom when the point group allows it
-        (e.g. the C2' axes of D6h through the atoms of benzene), which fixes labels like B1/B2.
+        the cross products of their positions. The directions of the atoms are tried first, so the
+        x-axis passes through an atom when the point group allows it (e.g. the C2' axes of D6h through
+        the atoms of benzene), which fixes labels like B1/B2.
 
         Parameters
         ----------
@@ -261,8 +260,6 @@ class PointGroupRepresentation(Generic[T, S]):
                 coordinates[i] + coordinates[j],
                 numpy.cross(coordinates[i], coordinates[j]),
                 numpy.eye(3),
-                # the C3 axis if no atom lies on it, e.g. in a prism
-                numpy.linalg.eigh(coordinates.T @ coordinates)[1].T,
             ]
         )
         norms = numpy.linalg.norm(directions, axis=1)
@@ -294,49 +291,3 @@ class PointGroupRepresentation(Generic[T, S]):
         raise ValueError(
             f"The molecule has no orientation in which the operations of {pg.schoenflies_label} are symmetries."
         )
-
-
-def detect_point_group(
-    names: list[str], coordinates: NDArray[numpy.float64], tolerance: float
-) -> PointGroup | None:
-    """Return the non-Abelian point group of a molecule that is not linear, None if sunrise does not define it.
-
-    The operations that map the nuclei onto each other are compared with the ones of each group. PySCF misses
-    axes and mirrors that do not pass through an atom, e.g. in rings with alternating distances.
-
-    Parameters
-    ----------
-    names : list of str
-        Name of each atom, only atoms with the same name are mapped onto each other.
-    coordinates : numpy.ndarray
-        Positions of the atoms, one row per atom.
-    tolerance : float
-        Largest distance between a moved atom and the atom it is mapped onto.
-    """
-    x = coordinates - numpy.mean(coordinates, axis=0)
-    same_atom = numpy.equal.outer(names, names)
-
-    # an operation is fixed by the images i, j of two atoms a, b not in line with the center, up to a reflection
-    a = numpy.argmax(numpy.linalg.norm(x, axis=1))
-    b = numpy.argmax(numpy.linalg.norm(numpy.cross(x[a], x), axis=1))
-    inverse = numpy.linalg.inv([x[a], x[b], numpy.cross(x[a], x[b])])
-    operations = []
-    for i, j, sign in product(range(len(x)), range(len(x)), (1, -1)):
-        op = inverse @ numpy.array([x[i], x[j], sign * numpy.cross(x[i], x[j])])
-        if numpy.allclose(op @ op.T, numpy.eye(3), atol=1e-3):
-            distances = numpy.linalg.norm((x @ op)[:, None] - x, axis=2)
-            if ((distances < tolerance) & same_atom).any(axis=1).all():
-                operations.append(op)
-
-    def kinds(operations):
-        # determinant and trace tell the kind of an operation, e.g. a mirror or a rotation by 120 degrees
-        return sorted(
-            (round(numpy.linalg.det(R)), round(numpy.trace(R), 1)) for R in operations
-        )
-
-    for pg in vars(PointGroup).values():
-        if isinstance(pg, PointGroup):
-            standard = PointGroupRepresentation.get_geometric_representation(pg)
-            if kinds(operations) == kinds(standard.operations.values()):
-                return pg
-    return None

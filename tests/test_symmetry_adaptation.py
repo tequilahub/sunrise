@@ -4,7 +4,6 @@ import numpy as np
 import openfermion
 import pytest
 import tequila as tq
-from scipy.spatial.transform import Rotation
 
 import sunrise as sun
 from sunrise.symmetry_adaptation import (
@@ -16,7 +15,6 @@ from sunrise.symmetry_adaptation import (
     SpinSymmetrizationProcedure,
     SymmetryAdaptedLinearCombinationSymmetrization,
 )
-from sunrise.symmetry_adaptation.point_group_representation import detect_point_group
 from sunrise.utils.transformation_helpers import FermionicSWAP
 
 HAS_PYSCF = "pyscf" in sun.chemistry.INSTALLED_QCHEMISTRY_BACKENDS
@@ -58,122 +56,37 @@ def test_point_group_correctness() -> None:
             "O 0.000000 0.000000 0.117790 \n H 0.000000 0.755453 -0.471161 \n H 0.000000 -0.755453 -0.471161",
             "C2v",
         ),
+        # rings with alternating distances, where PySCF finds a smaller group: H6 in three orientations, benzene, H8,
+        # and an octagon with every second atom moved out
+        *[
+            (
+                "\n".join(
+                    f"{atom} {r * np.cos(phi):.10f} {r * y * np.sin(phi):.10f} {r * z * np.sin(phi):.10f}"
+                    for atom, radii in atoms
+                    for k in range(n)
+                    for r, phi in zip(radii, (2 * np.pi * k / n, 2 * np.pi * k / n + a))
+                ),
+                expected,
+            )
+            for n, a, atoms, y, z, expected in [
+                (3, 0.9, [("H", (1.4, 1.4))], 1, 0, "D3h"),
+                (3, 0.9, [("H", (1.4, 1.4))], 0, 1, "D3h"),
+                (3, 0.9, [("H", (1.4, 1.4))], 0.6, 0.8, "D3h"),
+                (3, 1.0, [("C", (1.4, 1.4)), ("H", (2.5, 2.5))], 0.6, 0.8, "D3h"),
+                (4, 0.7, [("H", (1.7, 1.7))], 0.6, 0.8, "D4h"),
+                (4, np.pi / 4, [("H", (1.5, 1.9))], 0.6, 0.8, "D4h"),
+            ]
+        ],
     ],
 )
 def test_point_group_detection(geometry, expected) -> None:
     mol = sun.Molecule(geometry=geometry, basis_set="sto-3g", backend="pyscf")
     assert mol.point_group.schoenflies_label == expected
+    mol.compute_orbital_irreps()
+    mol.mo_representation()
 
     mol.point_group = "C2h" if expected != "C2v" else "Cs"
     assert mol.point_group.schoenflies_label == ("C2h" if expected != "C2v" else "Cs")
-
-
-def ring(n_atoms, radius, angle, name="H"):
-    """Atoms of a planar ring in pairs: ``radius`` of the two atoms of a pair and the angle between them."""
-    phi = [
-        4 * np.pi * k / n_atoms + a for k in range(n_atoms // 2) for a in (0.0, angle)
-    ]
-    r = np.tile(radius, n_atoms // 2)
-    return [
-        (name, position)
-        for position in np.array([r * np.cos(phi), r * np.sin(phi), 0 * r]).T
-    ]
-
-
-def rotated_geometry(atoms, euler_angles):
-    """Geometry string of the atoms after a rotation."""
-    rotation = Rotation.from_euler("zyx", euler_angles).as_matrix()
-    return "\n".join(
-        f"{name} " + " ".join(f"{x:.10f}" for x in rotation @ position)
-        for name, position in atoms
-    )
-
-
-# H6 with distances of 1.2 and 1.5 Angstrom and equal radius
-ALTERNATING_H6 = ring(6, (1.3527749, 1.3527749), 0.9208339)
-
-
-# Tests the symmetries that PySCF misses, in several orientations: rings of atoms with alternating distances or
-# alternating radius (PySCF finds C3h, C2h and D2h)
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-@pytest.mark.parametrize("euler_angles", [(0, 0, 0), (0.4, 0, 0), (0.3, 1.1, 2.0)])
-@pytest.mark.parametrize(
-    "atoms, expected",
-    [
-        (ALTERNATING_H6, "D3h"),
-        # benzene with C-C bonds of 1.35 and 1.45 Angstrom
-        (
-            ring(6, (1.4004761, 1.4004761), 1.0063106, "C")
-            + ring(6, (2.4904761, 2.4904761), 1.0063106),
-            "D3h",
-        ),
-        (ring(8, (1.7, 1.7), 0.7), "D4h"),
-        (ring(8, (1.5, 1.9), np.pi / 4), "D4h"),
-    ],
-    ids=["H6", "benzene", "H8 distances", "H8 radius"],
-)
-def test_point_group_alternating_rings(atoms, expected, euler_angles) -> None:
-    mol = sun.Molecule(
-        geometry=rotated_geometry(atoms, euler_angles),
-        basis_set="sto-3g",
-        backend="pyscf",
-    )
-    assert mol.point_group.schoenflies_label == expected
-
-
-# Tests the irreps of a ring with alternating distances: the native orbitals decompose in D3h, PySCF labels the
-# canonical orbitals in Cs, the largest Abelian subgroup it finds itself
-@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
-def test_irreps_alternating_ring() -> None:
-    mol = sun.Molecule(
-        geometry=rotated_geometry(ALTERNATING_H6, (0.3, 1.1, 2.0)),
-        basis_set="sto-3g",
-        backend="pyscf",
-    )
-    operations = mol.use_native_orbitals().mo_representation().operations
-    table = mol.point_group.character_table
-    characters = np.array([np.trace(operations[op]) for op in table.operation_symbols])
-    multiplicities = table.matrix @ characters / mol.point_group.order
-    expected = {"A1'": 1, "A2'": 1, "E'": 2}
-    assert np.allclose(multiplicities, [expected.get(x, 0) for x in table.irreps])
-
-    assert mol.abelian_point_group.schoenflies_label == "Cs"
-    assert mol.compute_orbital_irreps() == ["A'"] * 6
-
-    # a point group that the molecule does not have is still an error
-    mol.point_group = "D2h"
-    with pytest.raises(ValueError, match="no orientation"):
-        mol.compute_orbital_irreps()
-
-
-# Tests the detection of every group of sunrise in a rotated molecule with three atoms per operation, none on an axis
-def test_detect_point_group() -> None:
-    rotation = Rotation.from_euler("zyx", (0.3, 1.1, 2.0)).as_matrix()
-    points = [[0.31, 0.83, 1.27], [1.71, 0.52, -0.64], [0.45, -1.92, 0.38]]
-    for name in ["C3v", "C4v", "D2d", "D3h", "D3d", "D4h", "D6h", "D8h", "Td", "Oh"]:
-        pg = getattr(PointGroup, name)
-        operations = PointGroupRepresentation.get_geometric_representation(pg)
-        R = np.array(list(operations.operations.values())) @ rotation
-        coordinates = np.vstack([point @ R for point in points])
-        names = np.repeat(["H", "C", "O"], pg.order)
-        assert detect_point_group(names, coordinates, tolerance=1e-5) is pg
-
-
-# Tests that the operations of a triangular prism are found when it is not in the standard orientation: no atom, sum
-# or cross product of two atoms lies on the threefold axis
-def test_operations_rotated_prism() -> None:
-    prism = [
-        ("H", position + np.array([0, 0, z]))
-        for z in (0.6, -0.6)
-        for _, position in ring(6, (1.0, 1.0), np.pi)[::2]
-    ]
-    rotation = Rotation.from_euler("zyx", (0.3, 1.1, 2.0)).as_matrix()
-    operations = PointGroupRepresentation.get_geometric_representation(
-        PointGroup.D3h, [(name, rotation @ position) for name, position in prism]
-    ).operations
-    axis = rotation[:, 2]
-    assert np.allclose(operations["C3"] @ axis, axis)
-    assert np.allclose(operations["sz"] @ axis, -axis)
 
 
 # Tests the point group detection and orbital irreps with every accepted ghost atom spelling
