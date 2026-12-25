@@ -1555,7 +1555,7 @@ class QuantumChemistryBase:
 
         If it is not given with the ``point_group`` keyword, it is detected from the geometry as the
         largest point group defined in sunrise: the full point group if it is C3v, C4v, D2d, D3h, D3d,
-        D4h, D6h, D8h, Td or Oh, the largest Abelian subgroup otherwise. PySCF labels the orbitals in
+        D4h, D5h, D6h, D8h, Td or Oh, the largest Abelian subgroup otherwise. PySCF labels the orbitals in
         ``abelian_point_group``. It can be set with a PointGroup or its Schoenflies label, e.g. to work in
         a subgroup.
         """
@@ -1565,6 +1565,7 @@ class QuantumChemistryBase:
                 atom=self.parameters.get_geometry(ghost="pyscf"),
                 unit="angstrom",
                 charge=self.parameters.charge,
+                spin=None,
                 symmetry=True,
                 verbose=0,
             )
@@ -1573,17 +1574,23 @@ class QuantumChemistryBase:
                 if hasattr(PointGroup, pyscf_mol.topgroup)
                 else pyscf_mol.groupname
             )
-            # PySCF misses symmetries of rings with alternating distances, which have two equal moments of inertia
-            if pyscf_mol.topgroup in ("Cs", "C2h", "C3h", "C6h", "C8h", "D2h"):
-                moments = numpy.linalg.eigvalsh(numpy.cov(pyscf_mol.atom_coords().T))
-                if numpy.isclose(moments[1], moments[2], rtol=1e-4):
-                    for label in ("D3h", "D4h", "D6h", "D8h"):
+            # PySCF can miss symmetries, e.g. of rings with alternating distances, so the larger groups are tried too
+            coordinates = pyscf_mol.atom_coords()
+            coordinates -= numpy.mean(coordinates, axis=0)
+            if (
+                pyscf_mol.topgroup.startswith(("C", "S", "D2"))
+                and numpy.linalg.matrix_rank(coordinates, tol=1e-3) > 1  # not linear
+            ):
+                groups = [
+                    g for g in vars(PointGroup).values() if isinstance(g, PointGroup)
+                ]
+                for group in sorted(groups, key=lambda g: g.order):
+                    if group.order > self._point_group.order:
                         with suppress(ValueError):
                             PointGroupRepresentation.get_geometric_representation(
-                                getattr(PointGroup, label),
-                                self.parameters.get_geometry(),
+                                group, self.parameters.get_geometry()
                             )
-                            self.point_group = label
+                            self.point_group = group
         return self._point_group
 
     @point_group.setter
@@ -1605,7 +1612,7 @@ class QuantumChemistryBase:
         """PointGroup : the point group if it is Abelian, its largest Abelian subgroup otherwise.
 
         For example D2h for D4h and D6h, C2v for C4v. PySCF can only label the orbitals in Abelian groups
-        that it finds itself, for rings with alternating distances it is a smaller one (Cs for D3h).
+        that it finds itself, so it can be a smaller one (Cs for a D3h ring with alternating distances).
         """
         label = self.point_group.schoenflies_label
         if label in pyscf.symm.param.CHARACTER_TABLE:
@@ -1618,6 +1625,7 @@ class QuantumChemistryBase:
                 "D3h": "C2v",
                 "D3d": "C2h",
                 "D4h": "D2h",
+                "D5h": "C2v",
                 "D6h": "D2h",
                 "D8h": "D2h",
                 "Td": "D2",
@@ -1628,8 +1636,17 @@ class QuantumChemistryBase:
             atoms = self.parameters.get_geometry("bohr", ghost="pyscf")
             topgroup, _, axes = pyscf.symm.detect_symm(atoms)
             found, _ = pyscf.symm.geom.get_subgroup(topgroup, axes)
-            if found == {"C2v": "Cs", "D2h": "C2h"}.get(point_group.schoenflies_label):
-                return PointGroup.from_pyscf(found)
+            # atoms and linear molecules have all the Abelian subgroups
+            if (
+                found not in (point_group.schoenflies_label, "SO3", "Dooh", "Coov")
+                and PointGroup.from_pyscf(found).order <= point_group.order
+            ):
+                # not if the molecule does not have the given point group
+                with suppress(ValueError):
+                    PointGroupRepresentation.get_geometric_representation(
+                        self.point_group, self.parameters.get_geometry()
+                    )
+                    return PointGroup.from_pyscf(found)
         return point_group
 
     def mo_representation(self):
