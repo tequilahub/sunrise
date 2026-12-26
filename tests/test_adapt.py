@@ -4,6 +4,8 @@ Migrated from tequila (tests/test_adapt.py) together with the chemistry module.
 The purely qubit-based ADAPT tests stay in tequila.
 """
 
+from itertools import combinations
+
 import numpy
 import openfermion
 import pytest
@@ -105,3 +107,63 @@ def test_molecular_excited_example(nature):
         circuits.append(result.U)
         variables = {**variables, **result.variables}
         assert numpy.isclose(result.energy, energies[state], atol=1.0e-4)
+
+
+@pytest.mark.parametrize(
+    "nature, select, count",
+    [
+        ("qubit", "FFFF", 90),
+        ("fermionic", "FFFF", 90),
+        ("fermionic", "FFFFFF", 570),
+        ("hybrid", "FFFF", 90),
+        ("hybrid", "FFBF", 27),
+    ],
+)
+def test_unpaired_pools(nature, select, count):
+    n_orbitals = len(select)
+    mol = sun.Molecule(
+        backend="base",
+        one_body_integrals=numpy.eye(n_orbitals),
+        two_body_integrals=numpy.zeros([n_orbitals] * 4),
+        nuclear_repulsion=0.0,
+        n_electrons=4,
+        nature=nature,
+    )
+    if nature == "hybrid":
+        mol.update_select(select)
+
+    # all spin-conserving singles and doubles, as the two sets of orbitals they connect:
+    # bosonic orbitals (B) only take part in paired doubles
+    excitations = set()
+    for n in (1, 2):
+        for p, q in combinations(combinations(range(2 * n_orbitals), n), 2):
+            paired = n == 2 and all(x[0] % 2 == 0 and x[1] == x[0] + 1 for x in (p, q))
+            if (
+                not set(p) & set(q)
+                and sum(i % 2 for i in p) == sum(i % 2 for i in q)
+                and (paired or all(select[i // 2] == "F" for i in p + q))
+            ):
+                excitations.add(frozenset([frozenset(p), frozenset(q)]))
+    assert len(excitations) == count
+    occupied = set(range(4))
+    from_occupied = {
+        x
+        for x in excitations
+        if any(k <= occupied for k in x) and any(not k & occupied for k in x)
+    }
+
+    for indices, expected in [("UCCGSD", excitations), ("UCCSD", from_occupied)]:
+        pool = sun.ADAPT.MolecularPool(molecule=mol, indices=indices).generators
+        assert all(p % 2 == q % 2 for idx in pool for p, q in idx)
+        # nothing twice, nothing missing
+        assert len(pool) == len(expected)
+        assert {frozenset(frozenset(x) for x in zip(*idx)) for idx in pool} == expected
+
+
+@pytest.mark.parametrize("nature", ["qubit", "hybrid", "fermionic"])
+def test_molecular_adapt_default_pool(nature):
+    mol = make_test_molecule(nature)
+    if nature == "hybrid":
+        mol.update_select("FF")
+    result = sun.ADAPT.run_molecular_adapt(mol)
+    assert numpy.isclose(result.energy, mol.compute_energy("fci"), atol=1.0e-4)

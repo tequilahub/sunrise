@@ -1641,6 +1641,18 @@ def test_orbital_transformation(chemistry_backend):
     assert numpy.isclose(hf3, hf, atol=1.0e-4)
 
 
+def test_transform_without_orbital_type(chemistry_backend):
+    mol = sun.Molecule(
+        backend=chemistry_backend,
+        geometry="Li 0.0 0.0 0.0\nH 0.0 0.0 1.6",
+        basis_set="sto-3g",
+    )
+    mol, _ = sun.orbital_transformations.transform(mol, mol, active=[0, 1, 2])
+    assert mol.integral_manager._orbital_type == "unknown"
+    mol = mol.transform_orbitals(numpy.eye(3))
+    assert mol.integral_manager._orbital_type == "unknown-transformed"
+
+
 @pytest.mark.parametrize(
     "system", ["H 0.0 0.0 0.0\nHe 0.0 0.0 1.3\nH 0.0 0.0 2.6", "Be 0. 0. 0."]
 )
