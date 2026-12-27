@@ -38,6 +38,11 @@ def _run_janpa_pipeline(
     avisar: bool = True,
 ):
     """Run JANPA (NPA and CLPO) on PySCF orbitals through a temporary MOLDEN file and return the AHO and CLPO coefficients (n_ao, n_orb), the graph and the aviso list. UHF orbitals (alpha and beta stacked as in PySCF) give the CLPOs of the spin-averaged density."""
+    if pfmol.cart and any(pfmol.bas_angular(i) >= 2 for i in range(pfmol.nbas)):
+        raise ValueError(
+            "JANPA (HAO/CLPO) needs spherical basis functions, this molecule has cartesian d (or higher) functions. "
+            "Use a molecule with spherical ones (e.g. pyscf cart=False), MRA molecules run it on a spherical copy"
+        )
     with tempfile.TemporaryDirectory() as tmpdir, open(os.devnull, "w") as devnull:
         molden_in = os.path.join(tmpdir, "temp.molden")
         ctx = (

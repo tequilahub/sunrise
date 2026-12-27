@@ -6,6 +6,7 @@ import pytest
 import sunrise as sun
 
 HAS_PSI4 = "psi4" in sun.chemistry.INSTALLED_QCHEMISTRY_BACKENDS
+HAS_FRAYEDENDS = "frayedends" in sun.chemistry.INSTALLED_QCHEMISTRY_BACKENDS
 
 
 @pytest.mark.skipif(condition=not HAS_PSI4, reason="you don't have psi4")
@@ -51,6 +52,7 @@ data_path = "data/f12/"
 data_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), data_path)
 
 
+@pytest.mark.skipif(condition=not HAS_FRAYEDENDS, reason="you don't have frayedends")
 @pytest.mark.skipif(
     not (
         os.path.isfile(data_dir + "he-f12_gtensor.npy")
