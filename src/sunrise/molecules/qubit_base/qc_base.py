@@ -1726,8 +1726,10 @@ class QuantumChemistryBase:
                     l = pyscf_mol.bas_angular(sh_A)
                     ao_A = slice(pyscf_mol.ao_loc[sh_A], pyscf_mol.ao_loc[sh_A + 1])
                     ao_B = slice(pyscf_mol.ao_loc[sh_B], pyscf_mol.ao_loc[sh_B + 1])
-                    U_AO[ao_B, ao_A] = round(det) ** l * pyscf.symm.Dmatrix.Dmatrix(
-                        l, *euler_angles, reorder_p=True
+                    # one Wigner D matrix per contraction of the shell
+                    U_AO[ao_B, ao_A] = round(det) ** l * numpy.kron(
+                        numpy.eye(pyscf_mol.bas_nctr(sh_A)),
+                        pyscf.symm.Dmatrix.Dmatrix(l, *euler_angles, reorder_p=True),
                     )
 
             D = C_mo.T @ S_ao @ U_AO @ C_mo

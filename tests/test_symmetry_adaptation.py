@@ -309,6 +309,26 @@ def test_d_orbitals() -> None:
     assert irreps.count("A2") == mol.compute_orbital_irreps().count("A2") == 1
 
 
+# Tests shells with several contractions, which cc-pvdz has: every operation is orthogonal and commutes with the
+# one-electron integrals
+@pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        "O 0. 0. 0.1271 \n H 0.758 0. -0.5085 \n H -0.758 0. -0.5085",
+        "N 0. 0. 0. \n N 0. 0. 1.0977",
+    ],
+)
+def test_contracted_shells(geometry) -> None:
+    mol = sun.Molecule(
+        geometry=geometry, basis_set="cc-pvdz", frozen_core=False, backend="pyscf"
+    )
+    h = mol.get_integrals()[1]
+    for D in mol.mo_representation().operations.values():
+        assert np.allclose(D.T @ D, np.eye(mol.n_orbitals), atol=1e-6)
+        assert np.allclose(D @ h, h @ D, atol=1e-5)
+
+
 # Tests that the orbital irreps of PySCF are written in the frame of the geometry: PySCF turns water from the xz
 # into the yz plane, which would swap B1 and B2 against mo_representation
 @pytest.mark.skipif(condition=not HAS_PYSCF, reason="pyscf not found")
