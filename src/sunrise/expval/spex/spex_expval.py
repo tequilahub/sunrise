@@ -1,7 +1,7 @@
 """Fermionic backend ``"spex"``: sunrise's own sparse wavefunction simulator.
 
-States are stored as sparse dictionaries {bitstring: amplitude} in
-up-then-down spin orbital ordering. The wavefunctions it takes and returns are
+States are vectors of amplitudes on the basis states that the circuits can reach,
+in up-then-down spin orbital ordering. The wavefunctions it takes and returns are
 sparse ``FermionicWaveFunction`` objects: only the electron number is fixed, so
 gates that flip a spin are fine.
 """
@@ -12,15 +12,37 @@ from collections import OrderedDict
 from collections.abc import Callable
 from hashlib import sha1
 from numbers import Number
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 import spex_tequila as spex
-from numpy import ceil, exp, pi, real, zeros
+from numpy import (
+    array,
+    asarray,
+    bitwise_or,
+    ceil,
+    concatenate,
+    cos,
+    exp,
+    flatnonzero,
+    int64,
+    iscomplexobj,
+    minimum,
+    nonzero,
+    ones,
+    real,
+    searchsorted,
+    sin,
+    sort,
+    union1d,
+    vdot,
+    zeros,
+)
 from openfermion import FermionOperator, normal_ordered
-from scipy.sparse import csc_matrix
+from scipy.sparse import csr_matrix
 from scipy.sparse.linalg import expm_multiply
 from tequila import QubitHamiltonian, QubitWaveFunction, TequilaException, Variable
 from tequila.hamiltonian import paulis
-from tequila.objective.objective import Objective, Variables
+from tequila.objective.objective import Objective, Variables, identity
 from tequila.utils.bitstrings import BitNumbering, reverse_int_bits
 
 from sunrise.fermionic_operations.circuit import FCircuit
@@ -31,19 +53,30 @@ from ..fermionic_braket import FermBraketImpl
 
 _ZERO_TOL = 1e-12
 
-# (operator name, norb, core energy, integrals hash) -> terms, least recently used
+# (operator name, norb, core energy, integrals hash) or ("FermionOperator", norb, terms) -> terms, least recently used
 # entries dropped first, see SpexExpval._cached_terms
 _OPERATOR_CACHE: OrderedDict = OrderedDict()
 _OPERATOR_CACHE_SIZE = 8
+# integral manager -> (orbitals and active space, hash of the transformed integrals), so that the
+# brakets of a gradient do not transform the integrals of their molecule again
+_DIGESTS: WeakKeyDictionary = WeakKeyDictionary()
+
+# (initial states, excitations of the circuits, number of qubits) -> _Basis, shared by the brakets
+# that differ only in the angles (the shifted brakets of a gradient) and freed with the last of them
+_BASES: WeakValueDictionary = WeakValueDictionary()
+# shortcut: above this number of basis states the operator is not stored as a matrix (about 1 GB for
+# the 63504 basis states of 10 electrons in 10 orbitals), spex applies it term by term instead
+_MAX_MATRIX_DIM = 20000
 
 
 class SpexExpval:
     """Braket (overlap, expectation value or transition element) evaluated with the ``"spex"`` backend.
 
     The molecular Hamiltonian is built from the molecule's integrals and cached, so brakets of a
-    molecule with the same integrals share it. Circuits are compiled once into spex terms and
-    applied to the initial state (Hartree-Fock unless a circuit defines one) as sequences of
-    fermionic excitations.
+    molecule with the same integrals share it. Circuits are compiled once into sequences of
+    fermionic excitations and applied to the initial state (Hartree-Fock unless a circuit defines
+    one). Brakets that differ only in the angles share the compiled excitations and operator, and
+    a braket that is evaluated twice at the same angles is computed once.
 
     Parameters
     ----------
@@ -68,6 +101,9 @@ class SpexExpval:
         self._bra = None
         self._compiled_ket: _CompiledCircuit = None
         self._compiled_bra: _CompiledCircuit = None
+        self._basis_key, self._current_basis = None, None
+        # computed once per pair of circuits, reset by the setters of bra and ket
+        self._is_diagonal = self._variables = None
         self._name = None
         self._molecule = None
         # Molecule Data
@@ -105,22 +141,43 @@ class SpexExpval:
         the terms and a molecule with rotated orbitals gets new ones. The last 8 operators are kept.
         """
         # Every braket of a molecule needs the same term list, so it is built once and
-        # reused. The key is the content of the integrals, not the molecule object:
-        # the gradient deep-copies the brakets (molecule included), and a molecule whose
-        # orbitals were rotated must not reuse the old terms.
-        c, h, g = self.molecule.get_integrals()
-        g = g.reorder("chem").elems
-        digest = sha1(h.tobytes())
-        digest.update(g.tobytes())
-        key = (name, self.norb, complex(c), digest.hexdigest())
+        # reused. The key is the content of the integrals, not the molecule object: copies
+        # of a molecule share the terms, and a molecule whose orbitals were rotated must not
+        # reuse the old ones.
+        manager, integrals = self.molecule.integral_manager, None
+        active = manager.active_space
+        orbitals = (
+            manager.orbital_coefficients.tobytes(),
+            active
+            and (*active.frozen_reference_orbitals, None, *active.active_orbitals),
+        )
+        known, digest = _DIGESTS.get(manager, (None, None))
+        if known != orbitals:
+            integrals = self._chem_integrals()
+            c, h, g = integrals
+            digest = sha1(h.tobytes())
+            digest.update(g.tobytes())
+            digest = (complex(c), digest.hexdigest())
+            _DIGESTS[manager] = orbitals, digest
+        key = (name, self.norb, *digest)
         if key in _OPERATOR_CACHE:
             _OPERATOR_CACHE.move_to_end(key)
             return _OPERATOR_CACHE[key]
-        terms = build(c, h, g)
+        terms = build(*(integrals or self._chem_integrals()))
+        return self._store_terms(key, terms)
+
+    @staticmethod
+    def _store_terms(key: tuple, terms: list) -> list[spex.FermionTerm]:
+        """Keep ``terms`` for the next brakets with the same operator, and drop the least recent operator."""
         _OPERATOR_CACHE[key] = terms
         if len(_OPERATOR_CACHE) > _OPERATOR_CACHE_SIZE:
             _OPERATOR_CACHE.popitem(last=False)
         return terms
+
+    def _chem_integrals(self) -> tuple:
+        """Return the constant, one-body and two-body integrals (arrays) in chemists' ordering."""
+        c, h, g = self.molecule.get_integrals()
+        return c, h, g.reorder("chem").elems
 
     def _build_hamiltonian(self, c, h, g) -> list[spex.FermionTerm]:
         # Integrals in chemists notation g[p,q,r,s]=(pq|rs); spatial orbital p maps to
@@ -207,6 +264,7 @@ class SpexExpval:
         bra = bra.to_upthendown(self.norb)
         self._bra = bra
         self._compiled_bra = _CompiledCircuit(bra)
+        self._is_diagonal = self._variables = None
 
     @property
     def ket(self) -> FCircuit:
@@ -222,6 +280,7 @@ class SpexExpval:
         ket = ket.to_upthendown(self.norb)
         self._ket = ket
         self._compiled_ket = _CompiledCircuit(ket)
+        self._is_diagonal = self._variables = None
 
     @property
     def variables(self) -> list[Variable]:
@@ -245,7 +304,11 @@ class SpexExpval:
     @property
     def is_diagonal(self):
         """bool : True if bra and ket are the same, i.e. the braket is an expectation value."""
-        return self.bra is None or self.ket is None or self.bra == self.ket
+        if self._is_diagonal is None:
+            self._is_diagonal = (
+                self.bra is None or self.ket is None or self.bra == self.ket
+            )
+        return self._is_diagonal
 
     @property
     def U(self):
@@ -299,7 +362,7 @@ class SpexExpval:
 
         def from_string(operator: str) -> Callable | list[spex.FermionTerm]:
             if operator.upper() == "I":
-                return lambda x: x
+                return identity
             elif operator.upper() == "H":
                 return self._cached_terms("H", self._build_hamiltonian)
             elif operator.upper() == "HCB":
@@ -337,6 +400,10 @@ class SpexExpval:
         elif isinstance(operator, FermionOperator):
             # openfermion's terms dict already merges identical terms
             operator = normal_ordered(operator)
+            key = ("FermionOperator", self.norb, frozenset(operator.terms.items()))
+            if key in _OPERATOR_CACHE:
+                _OPERATOR_CACHE.move_to_end(key)
+                return _OPERATOR_CACHE[key]
             terms: list[spex.FermionTerm] = []
             for term, weight in operator.terms.items():
                 if abs(weight) < _ZERO_TOL:
@@ -357,7 +424,7 @@ class SpexExpval:
                         list(reversed(creation)), list(reversed(annihilation)), weight
                     )
                 )
-            operator = terms
+            operator = self._store_terms(key, terms)
         elif isinstance(operator, QubitHamiltonian):
             # spex evaluates <phi|H|psi> for a Pauli hamiltonian in one call, so
             # hand it the terms directly rather than building H|psi> in python.
@@ -434,64 +501,72 @@ class SpexExpval:
             if isinstance(k, Variable):
                 dvars[k] = val
 
-        check_variables = {
-            k: (k in dvars or getattr(k, "name", None) in dvars)
-            for k in self.extract_variables()
-        }
-        if not all(check_variables.values()):
-            missing = [k for k, v in check_variables.items() if not v]
-            raise TequilaException(
-                f"Objective did not receive all variables: {variables} given, missing {missing}"
-            )
+        ket = self._compiled_ket
+        bra = ket if self.is_diagonal else self._compiled_bra
+        basis = self._basis(bra, ket)
+        angles = bra.angles(dvars), ket.angles(dvars)
+        if basis.last_variables != dvars:
+            basis.last_variables, basis.values = dict(dvars), {}
+        # the same circuits, angles and operator at the same variables: the value is known
+        # (the operator is stored too, so that its id is not used again)
+        key = (*angles, id(self.operator))
+        if key not in basis.values:
+            basis.values[key] = self._evaluate(basis, bra, ket, *angles), self.operator
+        return basis.values[key][0]
 
-        ket_state = self._apply_circuit(self._init_state_ket, self._compiled_ket, dvars)
-        if self.is_diagonal:
-            bra_state = ket_state
-        else:
-            bra_state = self._apply_circuit(
-                self._init_state_bra, self._compiled_bra, dvars
-            )
+    def _basis(self, bra: _CompiledCircuit, ket: _CompiledCircuit) -> _Basis:
+        """Return the basis of the braket, shared with the brakets of the same circuits up to the angles."""
+        initial_bra = self._init_state_ket if bra is ket else self._init_state_bra
+        key = (
+            tuple(initial_bra.items()),
+            tuple(self._init_state_ket.items()),
+            bra.structure,
+            ket.structure,
+            2 * self.norb,
+        )
+        if self._basis_key != key:
+            basis = _BASES.get(key)
+            if basis is None:
+                runs = [(self._init_state_ket, ket)]
+                if bra is not ket:
+                    runs.append((initial_bra, bra))
+                basis = _BASES[key] = _Basis(runs, 2 * self.norb)
+            self._basis_key, self._current_basis = key, basis
+        return self._current_basis
 
-        if callable(self.operator):
-            ket_state = self.operator(ket_state)
-        if (
-            isinstance(self.operator, list)
-            and self.operator
-            and isinstance(self.operator[0], tuple)
-        ):
+    def _evaluate(self, basis, bra, ket, angles_bra, angles_ket) -> float:
+        """Run the circuits and return the real part of the braket."""
+        ket_state = ket(basis.to_vector(self._init_state_ket), angles_ket, basis)
+        bra_state = ket_state
+        if bra is not ket:
+            bra_state = bra(basis.to_vector(self._init_state_bra), angles_bra, basis)
+
+        if callable(self.operator):  # identity
+            return float(real(vdot(bra_state, ket_state)))
+        if self.operator and isinstance(self.operator[0], tuple):
             # list of (ExpPauliTerm, weight): a qubit hamiltonian, evaluated by spex
+            bra_state, ket_state = basis.to_dict(bra_state), basis.to_dict(ket_state)
             if not bra_state or not ket_state:
                 return 0.0
             result = spex.expectation_value(
                 bra_state, ket_state, self.operator, 2 * self.norb
             )
-        elif isinstance(self.operator, list):
-            result = spex.expectation_value_fermionic(
-                bra_state, ket_state, self.operator
-            )
+        elif (matrix := basis.matrix(self.operator)) is not None:
+            result = vdot(bra_state, matrix @ ket_state)
         else:
             result = spex.expectation_value_fermionic(
-                bra_state, ket_state, [spex.FermionTerm([], [], 1.0)]
+                basis.to_dict(bra_state), basis.to_dict(ket_state), self.operator
             )
         return float(real(result))
 
     def extract_variables(self) -> list[Variable]:
         """Return the unique variables of bra and ket."""
-        variables_bra = []
-        variables_ket = []
-        uniques_bra = []
-        if self.bra is not None:
-            variables_bra = self.bra.extract_variables()
-        if self.ket is not None:
-            variables_ket = self.ket.extract_variables()
-        for v in variables_bra:
-            if v not in variables_ket:
-                uniques_bra.append(v)
-        return uniques_bra + variables_ket
-
-    def _apply_circuit(self, state: dict, circuit, dvars: dict) -> dict:
-        """Apply ``circuit`` to the state dictionary ``state``."""
-        return _apply_circuit_to_state(state, circuit, dvars)
+        if self._variables is None:
+            bra = [] if self.bra is None else self.bra.extract_variables()
+            ket = [] if self.ket is None else self.ket.extract_variables()
+            in_ket = set(ket)
+            self._variables = [v for v in bra if v not in in_ket] + ket
+        return list(self._variables)
 
     def __str__(self):
         res = ""
@@ -551,55 +626,159 @@ def _civect_to_qwvf(state_dict: dict, n_qubits: int) -> QubitWaveFunction:
     return wvf
 
 
-def _expm_generator(ops: list, theta: float, state: dict) -> dict:
-    r"""Apply :math:`e^{-i \theta G / 2}` to ``state``, for a generator whose terms do not commute.
+def _act(basis, creation, annihilation):
+    """Apply products of creation and annihilation operators to every basis state.
 
-    ``ops`` are the compiled terms of :math:`G`. spex only exponentiates one term at a time, so
-    :math:`G` is built as a sparse matrix on the determinants :math:`G` connects to ``state``
-    (the electron number and :math:`S_z` sector, never the whole Fock space) and exponentiated
-    with ``scipy.sparse.linalg.expm_multiply``. A term :math:`g = (w A + \bar w A^\dagger) / |w|`
-    has :math:`g^3 = g`, so :math:`e^{-i \varphi g} = 1 - i \sin\varphi\, g + (\cos\varphi - 1) g^2`
-    and the exponentials at :math:`\varphi = \pm\pi/2` give :math:`g = (E_- - E_+) / 2i`.
+    ``creation`` and ``annihilation`` have one row per product. The operators act in row order,
+    annihilation first, as in spex. Return, for every product and state that is not destroyed, the
+    row of the product, the position of the state, the state it becomes and the sign.
+    """
+    creation = asarray(creation, dtype=basis.dtype)
+    annihilation = asarray(annihilation, dtype=basis.dtype)
+    alive = True
+    masks = []
+    for orbitals in (annihilation, creation):
+        # an operator that appears twice destroys every state
+        ordered = sort(orbitals, axis=1)
+        distinct = (ordered[:, 1:] != ordered[:, :-1]).all(axis=1)
+        alive = alive & asarray(distinct, dtype=bool)[:, None]
+        masks.append(bitwise_or.reduce(1 << orbitals, axis=1, initial=0)[:, None])
+    destroyed, created = masks
+    alive = alive & asarray(basis & destroyed == destroyed, dtype=bool)
+    alive = alive & asarray((basis ^ destroyed) & created == 0, dtype=bool)
+    row, where = nonzero(alive)
+    state, sign = basis[where], ones(len(where))
+    for orbitals in (annihilation, creation):
+        for p in orbitals[row].T:
+            # parity of the electrons below p
+            parity = state & ((1 << p) - 1)
+            shift = 1 << int(p.max(initial=0)).bit_length()
+            while shift > 1:
+                shift //= 2
+                parity = parity ^ (parity >> shift)
+            sign = sign * (1 - 2 * (parity & 1).astype(float))
+            state = state ^ (1 << p)
+    return row, where, state, sign
+
+
+class _Basis:
+    """Basis states that circuits reach from their initial states, with the excitations and operators on them.
+
+    States are vectors of amplitudes on ``states`` (sorted bitstrings). What does not depend on the
+    angles is computed once: which amplitudes an excitation mixes, and the matrix of an operator.
+
+    Parameters
+    ----------
+    runs : list of tuple
+        Pairs (initial state ``{bitstring: amplitude}``, ``_CompiledCircuit``).
+    n_qubits : int
+        Number of spin orbitals.
     """
 
-    def apply_G(psi):
-        out = {}
-        for diagonal, term in ops:
-            if term is None:
-                mask, weight = diagonal
-                terms = {k: weight * v for k, v in psi.items() if k & mask == mask}
-            else:
-                w = abs(term.weight)
-                plus = spex.apply_fermion_excitation(psi, term, pi / w)
-                minus = spex.apply_fermion_excitation(psi, term, -pi / w)
-                terms = {
-                    k: w * (minus.get(k, 0) - plus.get(k, 0)) / 2j
-                    for k in {*plus, *minus}
-                }
-            for k, v in terms.items():
-                out[k] = out.get(k, 0) + v
-        return out
+    def __init__(self, runs: list, n_qubits: int):
+        self._pairs = {}
+        self._matrices = {}
+        # values of the brakets at the last variables, see SpexExpval.simulate
+        self.last_variables, self.values = None, {}
+        # bitstrings that do not fit in 64 bits are python integers
+        dtype = int64 if n_qubits < 63 else object
+        self.states = array([], dtype=dtype)
+        for initial, circuit in runs:
+            reached = array(sorted(initial), dtype=dtype)
+            for _, ops, commuting in circuit.gates:
+                size = -1
+                while size != len(reached):
+                    size = len(reached)
+                    for creation, annihilation, _ in ops:
+                        if annihilation is None:
+                            continue
+                        new = [
+                            _act(reached, [to], [origin])[2]
+                            for to, origin in (
+                                (creation, annihilation),
+                                (annihilation[::-1], creation[::-1]),
+                            )
+                        ]
+                        reached = union1d(reached, concatenate(new))
+                    if commuting:  # each term acts once
+                        break
+            self.states = union1d(self.states, reached)
 
-    columns, frontier = {}, list(state)
-    while frontier:
-        k = frontier.pop()
-        columns[k] = {i: v for i, v in apply_G({k: 1.0}).items() if abs(v) > _ZERO_TOL}
-        frontier += [i for i in columns[k] if i not in columns and i not in frontier]
-    index = {k: n for n, k in enumerate(columns)}
-    entries = [
-        (index[i], index[k], v) for k, c in columns.items() for i, v in c.items()
-    ]
-    rows, cols, data = zip(*entries) if entries else ((), (), ())
-    G = csc_matrix((data, (rows, cols)), shape=(len(index),) * 2, dtype=complex)
-    vec = zeros(len(index), dtype=complex)
-    for k, v in state.items():
-        vec[index[k]] = v
-    vec = expm_multiply(-0.5j * theta * G, vec)
-    return {k: complex(vec[n]) for k, n in index.items() if abs(vec[n]) > _ZERO_TOL}
+    def _find(self, states):
+        """Return the positions of ``states`` in the basis and whether they are in it."""
+        position = minimum(
+            searchsorted(self.states, states), max(len(self.states) - 1, 0)
+        )
+        return position, self.states[position] == states
+
+    def pairs(self, creation: tuple, annihilation: tuple) -> tuple:
+        """Return positions k, l and signs s with ``A|k> = s|l>`` for the excitation A."""
+        key = (creation, annihilation)
+        if key not in self._pairs:
+            _, k, states, sign = _act(self.states, [creation], [annihilation])
+            # a partner outside of the basis has amplitude zero whenever A acts
+            l, inside = self._find(states)
+            self._pairs[key] = k[inside], l[inside], sign[inside]
+        return self._pairs[key]
+
+    def matrix(self, terms: list) -> csr_matrix | None:
+        """Return the sparse matrix of a list of spex FermionTerms, kept for the next call.
+
+        None at the first call and for a large basis: building the matrix takes longer than one
+        evaluation with spex.
+        """
+        if len(self.states) > _MAX_MATRIX_DIM:
+            return None
+        if id(terms) not in self._matrices:
+            # the list is stored too, so that its id is not used again
+            self._matrices[id(terms)] = terms, None
+            return None
+        if self._matrices[id(terms)][1] is None:
+            groups = {}
+            for term in terms:
+                op = (term.creation_idx, term.annihilation_idx, term.weight)
+                groups.setdefault((len(op[0]), len(op[1])), []).append(op)
+            rows, cols, data = [zeros(0, dtype=int)], [zeros(0, dtype=int)], [zeros(0)]
+            # many terms at once, in blocks of about 1e6 pairs of a term and a state
+            block = 1 + 10**6 // max(len(self.states), 1)
+            for group in groups.values():
+                for start in range(0, len(group), block):
+                    creation, annihilation, weights = zip(*group[start : start + block])
+                    row, k, states, sign = _act(self.states, creation, annihilation)
+                    l, inside = self._find(states)
+                    rows.append(l[inside])
+                    cols.append(k[inside])
+                    data.append((array(weights)[row] * sign)[inside])
+            data = concatenate(data)
+            if not data.imag.any():
+                data = data.real
+            matrix = csr_matrix(
+                (data, (concatenate(rows), concatenate(cols))),
+                shape=(len(self.states),) * 2,
+            )
+            self._matrices[id(terms)] = terms, matrix
+        return self._matrices[id(terms)][1]
+
+    def to_vector(self, state: dict):
+        """Convert ``{bitstring: amplitude}`` to a vector, real if all amplitudes are."""
+        amplitudes = array(list(state.values()), dtype=complex)
+        if not amplitudes.imag.any():
+            amplitudes = amplitudes.real
+        vector = zeros(len(self.states), dtype=amplitudes.dtype)
+        if state:
+            vector[self._find(array(list(state), dtype=self.states.dtype))[0]] = (
+                amplitudes
+            )
+        return vector
+
+    def to_dict(self, vector) -> dict:
+        """Convert a vector to ``{bitstring: amplitude}`` without the zeros."""
+        where = flatnonzero(abs(vector) > _ZERO_TOL)
+        return {int(k): complex(v) for k, v in zip(self.states[where], vector[where])}
 
 
 class _CompiledCircuit:
-    """Gates of an (up-then-down) FCircuit translated once into spex terms.
+    """Gates of an (up-then-down) FCircuit translated once into excitations.
 
     Simulating the circuit then only has to resolve the angles.
 
@@ -610,87 +789,111 @@ class _CompiledCircuit:
     """
 
     def __init__(self, circuit: FCircuit | None):
-        # list of (parameter, [((phase mask, weight), None) or (None, FermionTerm)], terms commute) per gate
+        from ..minimize import compile
+
+        # list of (parameter, ((creation, annihilation, weight) or (phase mask, None, weight), ...), terms commute) per gate
         self.gates = []
-        if circuit is None:
-            return
-        for gate in circuit.gates:
+        for gate in [] if circuit is None else circuit.gates:
             ops = []
             if gate.indices is None:
                 # generic generator, normal ordered: apply each term w*A + h.c. (the terms commute, see GenericFermionicOperation)
                 G = gate.generators[0]
                 for term, w in G.terms.items():
-                    creation = [p for p, a in term if a]
-                    annihilation = [p for p, a in term if not a]
+                    creation = tuple(p for p, a in term if a)
+                    annihilation = tuple(p for p, a in term if not a)
                     if creation == annihilation:
-                        # diagonal term: w * (-1)^(k(k-1)/2) * n_p1 ... n_pk, applied as a phase by hand as below
+                        # diagonal term: w * (-1)^(k(k-1)/2) * n_p1 ... n_pk, a phase
                         k = len(creation)
                         ops.append(
                             (
-                                (
-                                    sum(1 << p for p in creation),
-                                    w.real * (-1) ** (k * (k - 1) // 2),
-                                ),
+                                sum(1 << p for p in creation),
                                 None,
+                                w.real * (-1) ** (k * (k - 1) // 2),
                             )
                         )
                     elif (
                         creation > annihilation
-                    ):  # the adjoint term is skipped, spex adds h.c.
-                        ops.append(
-                            (None, spex.FermionTerm(creation, annihilation, complex(w)))
-                        )
-                self.gates.append((gate.variables, ops, gate.commuting))
-                continue
-            if not gate.indices:
-                continue
-            # each excitation maps to FermionTerm(creation_idx=[to...], annihilation_idx=[from...], 1j): (p, q) destroys p and creates q
-            for term_pairs in gate.indices:
-                creation = [p[1] for p in term_pairs]
-                annihilation = [p[0] for p in term_pairs]
-                if creation == annihilation:
-                    # spex drops a+_p a_p terms (generator a+_p a_p - h.c. = 0), so apply exp(-i*theta/2*n_p) by hand
-                    ops.append(((sum(1 << p for p in creation), 1.0), None))
-                    continue
-                n_pairs = len(term_pairs)
-                weight = 1.0j * ((-1) ** (n_pairs * (n_pairs - 1) // 2))
-                ops.append((None, spex.FermionTerm(creation, annihilation, weight)))
-            self.gates.append((gate.variables, ops, True))
-
-    def __call__(self, state: dict, dvars: dict) -> dict:
-        """Apply the compiled gates to ``state`` (``{bitstring: amplitude}``) with the angles in ``dvars``."""
-        from sunrise import simulate
-
-        state = {} if state is None else state
-        result = {int(k): complex(v) for k, v in state.items() if abs(v) > _ZERO_TOL}
-        for parameter, ops, commuting in self.gates:
-            if isinstance(parameter, Variable):
-                theta = float(parameter.map_variables(dvars))
-            elif isinstance(parameter, Objective):
-                theta = float(simulate(parameter, dvars))
+                    ):  # the adjoint term is skipped, the pairs contain it
+                        ops.append((creation, annihilation, complex(w)))
             else:
-                theta = parameter
+                # each excitation maps to (creation=[to...], annihilation=[from...], 1j): (p, q) destroys p and creates q
+                for term_pairs in gate.indices:
+                    creation = tuple(p[1] for p in term_pairs)
+                    annihilation = tuple(p[0] for p in term_pairs)
+                    if creation == annihilation:
+                        # generator a+_p a_p - h.c. = 0, so the gate is exp(-i*theta/2*n_p)
+                        ops.append((sum(1 << p for p in creation), None, 1.0))
+                        continue
+                    n_pairs = len(term_pairs)
+                    weight = 1.0j * ((-1) ** (n_pairs * (n_pairs - 1) // 2))
+                    ops.append((creation, annihilation, weight))
+            parameter = gate.variables
+            if isinstance(parameter, Objective) and parameter.has_expectationvalues():
+                parameter = compile(parameter)
+            self.gates.append(
+                (parameter, tuple(ops), gate.indices is not None or gate.commuting)
+            )
+        # equal for circuits that differ only in the angles
+        self.structure = tuple(gate[1:] for gate in self.gates)
+
+    def angles(self, dvars: dict) -> tuple:
+        """Return the angle of every gate for the variables in ``dvars``."""
+        return tuple(
+            float(parameter.map_variables(dvars))
+            if isinstance(parameter, Variable)
+            else float(parameter(dvars))
+            if isinstance(parameter, Objective)
+            else float(parameter)
+            for parameter, _, _ in self.gates
+        )
+
+    def __call__(self, vector, angles: tuple, basis: _Basis):
+        """Return ``vector`` (amplitudes on ``basis``) after all gates, with one angle per gate."""
+        vector = vector.copy()
+        for (_, ops, commuting), theta in zip(self.gates, angles):
             if not commuting:
-                result = _expm_generator(ops, theta, result)
+                vector = expm_multiply(
+                    -0.5j * theta * self._generator(ops, basis), vector.astype(complex)
+                )
                 continue
-            for diagonal, term in ops:
-                if term is None:
-                    mask, weight = diagonal
-                    phase = exp(-0.5j * theta * weight)
-                    result = {
-                        k: v * phase if k & mask == mask else v
-                        for k, v in result.items()
-                    }
-                else:
-                    result = spex.apply_fermion_excitation(result, term, theta)
-        return result
+            for creation, annihilation, weight in ops:
+                if annihilation is None:
+                    filled = asarray(basis.states & creation == creation, dtype=bool)
+                    vector = vector * exp(-0.5j * theta * weight * filled)
+                    continue
+                # exp(-i theta/2 (w A + h.c.)) rotates every pair |k>, A|k> = s|l>
+                k, l, sign = basis.pairs(creation, annihilation)
+                size = abs(weight)
+                c = cos(0.5 * theta * size)
+                mix = -1j * sin(0.5 * theta * size) * weight / size
+                if mix.imag == 0:
+                    mix = mix.real
+                elif not iscomplexobj(vector):
+                    vector = vector.astype(complex)
+                vk, vl = vector[k], vector[l]
+                vector[k] = c * vk - mix.conjugate() * sign * vl
+                vector[l] = c * vl + mix * sign * vk
+        return vector
 
+    @staticmethod
+    def _generator(ops: tuple, basis: _Basis) -> csr_matrix:
+        """Return the matrix of a generator whose terms do not commute.
 
-def _apply_circuit_to_state(state: dict, circuit, dvars: dict) -> dict:
-    """Apply all gates of ``circuit`` (an FCircuit or ``_CompiledCircuit``) to ``state``, with variables from ``dvars``."""
-    if not isinstance(circuit, _CompiledCircuit):
-        circuit = _CompiledCircuit(circuit)
-    return circuit(state, dvars)
+        spex has no such gate. The basis contains every state the generator connects to the state
+        (the electron number and :math:`S_z` sector at most, never the whole Fock space).
+        """
+        G = csr_matrix((len(basis.states),) * 2, dtype=complex)
+        for creation, annihilation, weight in ops:
+            if annihilation is None:
+                filled = basis.states & creation == creation
+                k = l = flatnonzero(filled)
+                data = 0.5 * weight * ones(len(k))
+            else:
+                k, l, sign = basis.pairs(creation, annihilation)
+                data = weight * sign
+            term = csr_matrix((data, (l, k)), shape=G.shape)
+            G = G + term + term.conj().T
+        return G
 
 
 def spex_circuit_simulator(
@@ -739,7 +942,7 @@ def spex_circuit_simulator(
     # the sector of the first determinant of the initial state, alpha in the low n_orb bits
     key = next(iter(state), 0)
     nelec = ((key & ((1 << n_orb) - 1)).bit_count(), (key >> n_orb).bit_count())
-    state = _apply_circuit_to_state(state, U, dvars)
-    return FermionicWaveFunction(
-        {k: v for k, v in state.items() if abs(v) > _ZERO_TOL}, n_orb, nelec
-    )
+    circuit = _CompiledCircuit(U)
+    basis = _Basis([(state, circuit)], n_qubits)
+    vector = circuit(basis.to_vector(state), circuit.angles(dvars), basis)
+    return FermionicWaveFunction(basis.to_dict(vector), n_orb, nelec)

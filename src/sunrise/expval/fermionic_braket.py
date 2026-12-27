@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from copy import deepcopy
+from copy import copy, deepcopy
 from math import pi, sqrt
 from typing import Any
 
@@ -302,15 +302,16 @@ def _grad_FermBraket(objective: FermBraketImpl, variable: Variable = None) -> Ob
             inner = _grad_phase(gate.variables, variable)
             for shifted, scale in _shifted_gates(gate):
                 for shift, w in _SHIFTS:
-                    Us = deepcopy(U)
-                    Us.gates = Us.gates[:i] + shifted(shift) + Us.gates[i + 1 :]
-                    e = deepcopy(
-                        objective, {id(objective.molecule): objective.molecule}
+                    # the setters of bra and ket copy the gates
+                    Us = FCircuit(
+                        gates=U.gates[:i] + shifted(shift) + U.gates[i + 1 :],
+                        initial_state=U.initial_state,
                     )
+                    e = copy(objective)
                     if is_bra:
                         e.bra = Us
                     else:
-                        e.bra = deepcopy(
+                        e.bra = (
                             objective.bra
                         )  # pin the bra, otherwise a diagonal braket shifts both
                         e.ket = Us
