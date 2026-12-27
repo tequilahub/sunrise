@@ -87,7 +87,7 @@ def generate_CLPO_molecule_edges(
         If True, use MP2 to initialize JANPA, otherwise Hartree-Fock.
     backend : {"pyscf", "psi4", "nwchem"}, optional
         Chemistry backend for the HF/MP2 calculation and the MOLDEN file. "nwchem" is only for NWChem
-        molecules and their default, the others are guessed from the molecule type, the kwargs or the installed backends.
+        molecules and their default, the others are guessed from the basis convention of the molecule, its type, the kwargs or the installed backends.
     **kwargs
         ``edges`` is the former name of ``atom_edges`` and is still accepted.
         Passed to the backend. PySCF: ``pyscf_object`` or ``mo_coeff`` + ``mo_occ`` + ``mo_energy``
@@ -481,13 +481,18 @@ def __use_nwchem(mol: QuantumChemistryBase, **kwargs) -> bool:
 
 
 def __pick_chem_backend(mol: QuantumChemistryBase, **kwargs) -> str:
-    """Return "nwchem" for NWChem molecules, otherwise "pyscf" or "psi4" from the installed backends, the molecule type or the kwargs (default "pyscf")."""
+    """Return "nwchem" for NWChem molecules, otherwise "pyscf" or "psi4" from the installed backends, the basis convention of the
+    molecule, its type or the kwargs (default "pyscf")."""
     if __use_nwchem(mol, **kwargs):
         return "nwchem"
     if not HAS_PSI4 and HAS_PYSCF:
         return "pyscf"
     if not HAS_PYSCF and HAS_PSI4:
         return "psi4"
+    # kept when the orbitals are transformed (e.g. native orbitals), unlike the type
+    convention = getattr(mol.integral_manager, "_basis_convention", None)
+    if convention in ("pyscf", "psi4"):
+        return convention
     if "psi4" in type(mol).__name__.lower():
         return "psi4"
     if "pyscf" in type(mol).__name__.lower():

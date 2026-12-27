@@ -68,6 +68,7 @@ from sunrise.orbital_transformations.MEAO import generate_MEAO_molecule
 from sunrise.valence_bond import MCVBT
 from sunrise.valence_bond import fastspa as SPAFP
 from sunrise.valence_bond.MCVBT.gnm import mcvbt
+from sunrise.valence_bond.multi_spa_readout import multi_spa_readout
 from sunrise import ADAPT
 from sunrise import ADAPT as adapt
 from sunrise import graph_selection
@@ -120,6 +121,7 @@ __all__ = [
     "measurement",
     "minimize",
     "molecules",
+    "multi_spa_readout",
     "number_op",
     "open_molecule",
     "operators",
