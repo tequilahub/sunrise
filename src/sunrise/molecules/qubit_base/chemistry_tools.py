@@ -1835,7 +1835,7 @@ class IntegralManager:
         self._two_body_integrals = two_body_integrals
         self._constant_term = constant_term
         self._basis_name = basis_name
-        self._orbital_type = orbital_type
+        self._orbital_type = "unknown" if orbital_type is None else orbital_type
         if basis_convention not in (
             "pyscf",
             "psi4",

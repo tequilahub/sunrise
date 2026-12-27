@@ -637,15 +637,16 @@ class MolecularPool(AdaptPoolBase):
             for q in range(self.molecule.n_electrons // 2, self.molecule.n_orbitals):
                 indices.append([(2 * p, 2 * q), (2 * p + 1, 2 * q + 1)])
 
-        if not generalized:
+        if paired and not generalized:
             return indices
 
-        for p in range(self.molecule.n_orbitals):
-            for q in range(p + 1, self.molecule.n_orbitals):
-                idx = [(2 * p, 2 * q), (2 * p + 1, 2 * q + 1)]
-                if idx in indices:
-                    continue
-                indices.append(idx)
+        if generalized:
+            for p in range(self.molecule.n_orbitals):
+                for q in range(p + 1, self.molecule.n_orbitals):
+                    idx = [(2 * p, 2 * q), (2 * p + 1, 2 * q + 1)]
+                    if idx in indices:
+                        continue
+                    indices.append(idx)
 
         if not paired:
             indices += self.make_indices_doubles_all(generalized=generalized)
@@ -658,35 +659,41 @@ class MolecularPool(AdaptPoolBase):
         Parameters
         ----------
         generalized : bool, optional
-            Use generalized singles (all orbital pairs, not only occupied to virtual). Default is False.
+            Use generalized singles (all orbital pairs, not only occupied to virtual), combined in
+            both relative directions. Default is False.
+
+        Returns
+        -------
+        list
         """
         singles = self.make_indices_singles(generalized=generalized)
         unwrapped = [x[0] for x in singles]
         # now make all combinations of singles
+        indices = [x for x in combinations(unwrapped, 2)]
+        if generalized:
+            # the singles are stored as (p, q) with p<q, (q, p) gives other doubles
+            indices += [(x, y[::-1]) for x, y in indices]
         if self.is_hybrid:
-            indices = [
-                x
-                for x in combinations(unwrapped, 2)
-                if self.molecule.verify_excitation(x)
-            ]
-        else:
-            indices = [x for x in combinations(unwrapped, 2)]
+            indices = [x for x in indices if self.molecule.verify_excitation(x)]
         return self.sort_and_filter_unique_indices(indices)
 
     def sort_and_filter_unique_indices(self, indices):
-        """Return the excitations in a canonical order (sorted pairs), without repetitions or orbitals appearing twice.
+        """Return the excitations in a canonical order, without repetitions or orbitals appearing twice.
+
+        Excitations that connect the same two sets of orbitals ``{p, ...}`` and ``{q, ...}`` have the
+        same generator up to the sign, only one of them is kept.
 
         Parameters
         ----------
         indices : list
             Excitations, each a tuple of ``(p, q)`` pairs.
+
+        Returns
+        -------
+        list
         """
-        # sort as: [[(a,b),(c,d),(e,f)...],...]with a<c, a<b, c<d
         sorted_indices = []
         for idx in indices:
-            idx = tuple(
-                [tuple(sorted(pair)) for pair in idx]
-            )  # sort internal pairs (a<b, c<d, etc)
             # avoid having orbitals show up multiple times in excitatin strings
             idx = tuple(
                 [
@@ -698,7 +705,8 @@ class MolecularPool(AdaptPoolBase):
             )
             if len(idx) == 0:
                 continue
-            idx = tuple(set(idx))  # avoid repetitions (like ((0,2),(0,2)))
+            # sort both sets (by spin first, so the pairs conserve it), smaller set first
+            idx = zip(*sorted(sorted(x, key=lambda i: (i % 2, i)) for x in zip(*idx)))
             idx = tuple(
                 sorted(idx, key=lambda x: x[0])
             )  # sort pairs by first entry (a<c)
